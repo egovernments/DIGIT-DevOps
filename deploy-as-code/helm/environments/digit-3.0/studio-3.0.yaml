@@ -96,8 +96,8 @@ cluster-configs:
         public-service-init: "http://public-service-init.studio-3-0:8080/"
         studio-pdf-helper-service: "http://studio-pdf-helper-service.studio-3-0:8080/"
         service-request: "http://studio-service-request.studio-3-0:8080/"
-        # pdf-v3 (digitnxt/license-certificate), deployed in studio-3-0 (see the pdf-v3 block below).
-        pdf-service: "http://pdf-v3.studio-3-0:8080/"
+        # pdf-v3 (digitnxt/license-certificate), deployed in the utilities-3-0 module.
+        pdf-service: "http://pdf-v3.utilities-3-0:8080/"
 
   secrets:
     db:
@@ -298,7 +298,7 @@ studio-pdf-helper-service:
   extraEnv:
     app: |
       - name: EGOV_PDF_HOST
-        value: "http://pdf-v3.studio-3-0:8080"
+        value: "http://pdf-v3.utilities-3-0:8080"
       - name: PDF_IMAGE_HOSTS
         value: "digit-filestore-bucket.s3.ap-south-1.amazonaws.com,s3.ap-south-1.amazonaws.com"
       - name: KUBE_API_URL
@@ -383,34 +383,3 @@ studio-service-request:
   heap: "-Xmx320m -Xms256m"
   memory_limits: "512Mi"
   cpu_limits: "200m"
-
-# ==========================================================================
-#  UTILITIES
-#  Shared helper services (published under digit3/utilities)
-# ==========================================================================
-
-inbox: # Unified task list; public-service pushes items on inbox-item-upsert, inbox stores/serves them
-  chart-version: "3.0.0"
-  replicas: 1
-  image:
-    tag: 'feature-inbox-postgres-store-ccc8c7d'
-  # Off: egov-config otel-exporter-otlp-endpoint has no scheme and the inbox OTel SDK
-  # rejects it (crashloop). No other service on this env runs tracing either.
-  tracing-enabled: false
-  ingress:
-    enabled: true
-    gateway: true
-
-pdf-v3: # PDF generation (Playwright); studio-pdf-helper saves designs as pdf-v3 templates
-  chart-version: "3.0.0"
-  replicas: 1
-  image:
-    tag: 'dev-0abe325-8'
-  initContainers:
-    dbMigration:
-      enabled: true
-      image:
-        tag: 'dev-0abe325-8'
-  ingress:
-    enabled: true
-    gateway: true

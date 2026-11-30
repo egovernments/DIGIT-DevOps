@@ -617,12 +617,13 @@ function fill(sel, items, placeholder){
 
 /* ---- searchable branch combobox over the hidden #selBranch (its value + change
    event stay the source of truth; this only renders a nicer, filterable picker
-   with master + develop pinned on top). ---- */
+   with the default + develop/master/main pinned on top). ---- */
 const bBtn=$("branchBtn"), bVal=$("branchVal"), bPop=$("branchPop"), bSearch=$("branchSearch"), bList=$("branchList");
 let B_ALL=[], B_PIN=[], bRows=[], bActive=-1;
 const PIN_SVG='<span class="pin" aria-label="pinned"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2h6a1 1 0 0 1 .7 1.7L14 5.4V10l3 2.3a1 1 0 0 1-.6 1.8H13v6l-1 2-1-2v-6H7.6a1 1 0 0 1-.6-1.8L10 10V5.4L8.3 3.7A1 1 0 0 1 9 2z"/></svg></span>';
+const PERMANENT_BRANCHES=["develop","master","main"]; // pinned on top when they exist
 function orderBranches(all){
-  const pins=[]; [DEFAULT_BRANCH,"develop"].forEach(v=>{ if(v && all.includes(v) && !pins.includes(v)) pins.push(v); });
+  const pins=[]; [DEFAULT_BRANCH,...PERMANENT_BRANCHES].forEach(v=>{ if(v && all.includes(v) && !pins.includes(v)) pins.push(v); });
   const rest = all.filter(b=>!pins.includes(b)).sort((a,b)=>a.localeCompare(b));
   return {pins, ordered: pins.concat(rest)};
 }
@@ -690,12 +691,20 @@ async function loadBranches(){
   branchLoading();
   try{
     let page=1, all=[], more=true;
-    while(more && page<=5){
+    while(more && page<=20){
       const r = await api("/repos/"+OWNER+"/"+REPO+"/branches?per_page=100&page="+page);
       if(!r.ok) break;
       const arr = await r.json();
       all = all.concat(arr.map(b => b.name));
       more = arr.length === 100; page++;
+    }
+    // Guarantee the pinned branches regardless of branch count: the default is known and
+    // develop/master/main are probed directly, so repos with thousands of branches (where
+    // these sort past the paginated list) still show and can build them.
+    if(DEFAULT_BRANCH && !all.includes(DEFAULT_BRANCH)) all.push(DEFAULT_BRANCH);
+    for(const b of PERMANENT_BRANCHES){
+      if(all.includes(b)) continue;
+      try{ const d = await api("/repos/"+OWNER+"/"+REPO+"/branches/"+b); if(d.ok) all.push(b); }catch(e){}
     }
     setBranches(all);                 // pins default + develop on top, builds the combobox
     await restoreSelection(all);

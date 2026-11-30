@@ -95,10 +95,11 @@ cluster-configs:
     db:
       name: db
       namespace: [crest]
-    # CREST's own credentials - the OpenAI key the service calls out with. Separate
-    # from `db` above, which the postgresql chart's reconciler also reads. The value
-    # lives in crest-lts-secrets.yaml under the same path; only the Secret name and
-    # its namespaces are declared here.
+    # CREST's own credentials - the OpenAI key the service calls out with and the fake
+    # source's connection token (ingestionFakeToken, not set yet). Separate from `db`
+    # above, which the postgresql chart's reconciler also reads. The values live in
+    # crest-lts-secrets.yaml under the same path; only the Secret name and its
+    # namespaces are declared here.
     crest:
       name: crest
       namespace: [crest]
@@ -146,9 +147,15 @@ crest:
       nginx.ingress.kubernetes.io/cors-allow-methods: "GET, POST, PUT, PATCH, DELETE, OPTIONS"
       nginx.ingress.kubernetes.io/cors-allow-headers: "Authorization, Content-Type, Accept"
       nginx.ingress.kubernetes.io/cors-max-age: "3600"
+  # Adapter submissions carry CREST's connection token, not a Keycloak JWT, so kong lets
+  # them through without dynamic-jwt and CREST checks the token itself. The regex covers
+  # only /ingestion/{connection}/submissions and below, all of which CREST's adapter
+  # security chain claims and which ignore X-User-ID. The cross-connection audit list
+  # (/ingestion/submissions) and every other path stay protected.
   service:
     additionalAnnotations: |
       gateway/route-auth: protected
+      gateway/open-paths: "~/crest/api/v1/ingestion/[^/]+/submissions(/[^/]+(/retry)?)?$ (GET,POST)"
   # Probes hit the pod directly; context-path /crest moves them under /crest.
   healthChecks:
     enabled: true
@@ -178,6 +185,16 @@ crest:
           secretKeyRef:
             name: crest
             key: openai-api-key
+      # The fake source's connection token, checked by CREST on the open submission paths
+      # above. optional: until ingestionFakeToken is added to crest-lts-secrets.yaml the
+      # key is missing, the variable stays unset and CREST falls back to its public
+      # default token. Restart the pod after adding it: env is read only at start.
+      - name: CREST_INGESTION_FAKE_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: crest
+            key: ingestion-fake-token
+            optional: true
       - name: SERVER_SERVLET_CONTEXT_PATH
         value: /crest
 crest-ui:

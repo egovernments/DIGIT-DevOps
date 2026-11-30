@@ -111,8 +111,13 @@ cluster-configs:
 # ==========================================================================
 digit-studio:
   chart-version: "3.0.2"
-  # The chart's default js-injection loads globalConfigsStudioLTS.js (tenant STUDIO); the
-  # tenant on this environment is STUDIO too, so it is used as is.
+  # The UI's runtime config, injected into index.html by nginx. globalConfigsStudioLTS.js fixes
+  # KEYCLOAK_URL to test-lts, so on its own the UI here signs in on test-lts's Keycloak (which
+  # rejects this host's redirect_uri). The inline script after it answers KEYCLOAK_URL with this
+  # host's own Keycloak; every other key stays the file's. No '$' in it: nginx would expand it.
+  jsInjection:
+    subFilter: |
+      sub_filter  '<head>' '<head> <script src=https://egov-dev-assets.s3.ap-south-1.amazonaws.com/analytics/analytics.js type=text/javascript async></script> <script src=https://egov-dev-assets.s3.ap-south-1.amazonaws.com/globalConfigsStudioLTS.js type=text/javascript></script> <script type=text/javascript>(function(){var get=window.globalConfigs.getConfig;window.globalConfigs.getConfig=function(key){return key==="KEYCLOAK_URL"?window.location.origin+"/keycloak":get(key);};})();</script> ';
   ingress:
     additionalAnnotations: |
       cert-manager.io/cluster-issuer: letsencrypt-prod

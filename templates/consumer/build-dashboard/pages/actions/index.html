@@ -690,12 +690,19 @@ async function loadBranches(){
   branchLoading();
   try{
     let page=1, all=[], more=true;
-    while(more && page<=5){
+    while(more && page<=20){
       const r = await api("/repos/"+OWNER+"/"+REPO+"/branches?per_page=100&page="+page);
       if(!r.ok) break;
       const arr = await r.json();
       all = all.concat(arr.map(b => b.name));
       more = arr.length === 100; page++;
+    }
+    // Guarantee the pinned branches regardless of branch count: the default is known and
+    // develop is probed directly, so repos with thousands of branches (where develop/master
+    // fall past the paginated list) still show and can build them.
+    if(DEFAULT_BRANCH && !all.includes(DEFAULT_BRANCH)) all.push(DEFAULT_BRANCH);
+    if(!all.includes("develop")){
+      try{ const d = await api("/repos/"+OWNER+"/"+REPO+"/branches/develop"); if(d.ok) all.push("develop"); }catch(e){}
     }
     setBranches(all);                 // pins default + develop on top, builds the combobox
     await restoreSelection(all);

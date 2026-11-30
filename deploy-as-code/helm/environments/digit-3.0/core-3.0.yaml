@@ -414,7 +414,8 @@ keycloak:  # Identity (Keycloak)
 
 kong:  # API gateway (Kong)
   chart-version: 3.1.7
-  fullnameOverride: kong-kong
+  # Chart default fullnameOverride is "kong" -> Services kong-proxy/kong-admin,
+  # matching the common chart's default ingress backend (kong-proxy) and digit-lts.
   namespace: core-3-0
   initContainers:
     extraInitContainers: |
@@ -459,8 +460,14 @@ kong:  # API gateway (Kong)
   # keycloak app realm + auth client are bootstrapped (a separate prerequisite).
   gatewaySync:
     enabled: true
+    # Create a local kong-proxy ExternalName in each watched namespace (except kong's
+    # own core-3-0, which has the real kong-proxy) so module Ingresses resolve their
+    # default kong-proxy backend.
+    ensureGatewayProxy: true
+    gatewayProxyUpstream: kong-proxy.core-3-0.svc.cluster.local
+    gatewayProxyPort: 8000
     domain: digit-3.unified-dev.digit.org
-    kongAdminUrl: http://kong-kong-admin.core-3-0:8001
+    kongAdminUrl: http://kong-admin.core-3-0:8001
     keycloakBaseUrl: http://keycloak.core-3-0:8080/keycloak
     clientId: auth-server
     namespaces:

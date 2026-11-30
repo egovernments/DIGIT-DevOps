@@ -107,6 +107,72 @@ Put each default as a short kebab-case top-level key in `values.yaml`, reference
 goes in the chart; shared infra (db, brokers, redis, otel endpoint) comes from
 `egov-config` via `valueFrom`.
 
+### Extension points: init containers, sidecars, volumes
+
+`common` exposes a fixed set of keys for adding containers and storage to a service **without
+touching its templates**. They work as chart `values.yaml` defaults and, more commonly, as
+per-service overrides in the env file (see the [`module-env.yaml`](../Templates/environments/module-env.yaml)
+sample). Every one is a **`tpl`-rendered string** - write a `|` block (a map fails to render); you can
+reference `.Values`/env inside it.
+
+| Key (under the service section) | Adds |
+|---|---|
+| `extraEnv.app` | extra environment variables on the app container (merged after the shared `java` env) |
+| `initContainers.dbMigration.extraEnv` | env appended to the `db-migration` init container, without redefining its whole `env` |
+| `initContainers.extraInitContainers` | extra init container(s), run before the app **and** before `db-migration` |
+| `initContainers.gitSync.enabled` (+ `repo`, `branch`) | the built-in `git-sync` init container and a shared `/work-dir` volume |
+| `extraContainers` | sidecar container(s) alongside the app |
+| `extraVolumes` / `extraVolumeMounts` | pod volumes, and their mounts into the **app** container |
+
+Two gotchas:
+
+- `extraInitContainers` is read at `initContainers.extraInitContainers` (nested), **not** at the top
+  level.
+- There is **no `extraInitVolumeMounts`** key: `extraVolumeMounts` mounts into the app container only.
+  Because `extraInitContainers` is a full container spec, an extra init container mounts a volume by
+  declaring its **own `volumeMounts:` inline** (the volume itself still comes from `extraVolumes`).
+  The built-in `db-migration` / `git-sync` init containers have fixed mounts and no extra-mount key.
+
+Credentials a sidecar or init container needs are declared as a Secret in `cluster-configs` and
+referenced with `valueFrom` / a `secret` volume - never inlined. Reference block (illustrative only,
+do **not** copy the images/values verbatim):
+
+```yaml
+# environments/<env>.yaml  -- REFERENCE ONLY
+<service>:
+  extraEnv:
+    app: |
+      - name: THREAD_COUNT
+        value: "100"
+  initContainers:
+    dbMigration:
+      extraEnv: |
+        - name: FLYWAY_IGNORE_MIGRATION_PATTERNS
+          value: "*:missing"
+    extraInitContainers: |
+      - name: seed-data
+        image: busybox:1.36
+        command: ['sh', '-c', 'cp /seed/* /data/']
+        volumeMounts:                 # init-container mounts go INLINE (no extraInitVolumeMounts key)
+          - { name: shared-data, mountPath: /data }
+  extraContainers: |
+    - name: metrics-sidecar
+      image: "<repo>/metrics-sidecar:<tag>"
+      ports:
+        - { containerPort: 9100, name: metrics }
+      volumeMounts:
+        - { name: shared-data, mountPath: /data }
+  extraVolumes: |
+    - name: shared-data
+      emptyDir: {}
+  extraVolumeMounts: |
+    - { name: shared-data, mountPath: /data }
+```
+
+Cron charts (`common.cronjob`) expose the same `extraContainers` / `extraVolumes` /
+`extraVolumeMounts` under a `cron:` block. Full detail is in the
+[chart repo doc](https://github.com/egovernments/helm-charts/blob/master/docs/onboarding-a-service.md#3g-extension-points---init-containers-sidecars-volumes).
+
 ### Health checks
 
 Use a plain `/health` path for both probes; `common` prepends `ingress.context`, so the

@@ -68,6 +68,69 @@ through SOPS (never plaintext).
 > **Guardrail (Rule 5):** the module should already be `global.mode: prod`, so the service uses the
 > released image baked into its chart automatically. You do not add an `image.tag`.
 
+### Optional - init containers, sidecars, extra env and volumes
+
+The `common` library lets a service add containers, env and storage **from the values file**, under
+its own block - no chart change needed. These are the same override keys `localization` and `mdms-v2`
+already use for `extraEnv.app` in `core-3.0.yaml`. Every one of them is a **string block** (`|`); a
+map fails to render.
+
+| Key (under the service block) | Adds |
+|---|---|
+| `extraEnv.app` | extra environment variables on the app container (merged after the shared `java` env) |
+| `initContainers.dbMigration.extraEnv` | extra env on the `db-migration` init container, e.g. `FLYWAY_IGNORE_MIGRATION_PATTERNS`, without redefining the whole block |
+| `initContainers.extraInitContainers` | extra init container(s), run before the app and before `db-migration` |
+| `initContainers.gitSync.enabled` (+ `repo`, `branch`) | the built-in `git-sync` init container + a shared `/work-dir` volume |
+| `extraContainers` | sidecar container(s) |
+| `extraVolumes` / `extraVolumeMounts` | pod volumes and their mounts into the app container |
+
+Reference block (illustrative only - **do not copy the images/values verbatim**; see the live
+[`core-3.0.yaml`](../../deploy-as-code/helm/environments/digit-3.0/core-3.0.yaml) /
+[`core-3.0-secrets.yaml`](../../deploy-as-code/helm/environments/digit-3.0/core-3.0-secrets.yaml)
+for real, in-use examples):
+
+```yaml
+# environments/digit-3.0/<module>.yaml  -- REFERENCE ONLY
+<service>:
+  chart-version: "<newest-from-index>"
+  extraEnv:
+    app: |
+      - name: THREAD_COUNT
+        value: "100"
+  initContainers:
+    dbMigration:
+      extraEnv: |
+        - name: FLYWAY_IGNORE_MIGRATION_PATTERNS
+          value: "*:missing"
+    extraInitContainers: |
+      - name: seed-data
+        image: busybox:1.36
+        command: ['sh', '-c', 'cp /seed/* /data/']
+        volumeMounts:                 # init-container mounts go INLINE (there is no extraInitVolumeMounts key)
+          - { name: shared-data, mountPath: /data }
+  extraContainers: |
+    - name: metrics-sidecar
+      image: "<repo>/metrics-sidecar:<tag>"
+      ports:
+        - { containerPort: 9100, name: metrics }
+      volumeMounts:
+        - { name: shared-data, mountPath: /data }
+  extraVolumes: |
+    - name: shared-data
+      emptyDir: {}
+  extraVolumeMounts: |
+    - { name: shared-data, mountPath: /data }
+```
+
+Credentials a sidecar or init container needs are declared as a Secret in
+`environments/digit-3.0/<module>-secrets.yaml` through SOPS and referenced with `valueFrom` / a
+`secret` volume - never inlined in the values file.
+
+> **Note:** `extraInitContainers` is read at `initContainers.extraInitContainers` (nested), not at
+> the top level. There is **no `extraInitVolumeMounts` key** - `extraVolumeMounts` mounts into the
+> app container only, so an extra init container declares its own `volumeMounts:` inline (shown
+> above); the volume itself still comes from `extraVolumes`.
+
 ## Step 3 - Validate locally
 
 ```bash

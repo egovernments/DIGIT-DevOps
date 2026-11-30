@@ -397,6 +397,68 @@ workflow:  # Configurable workflow engine
     tag: 'master-154c0db'
 
 # ==========================================================================
+#  UTILITIES
+#  Shared DIGIT 3.0 services any product uses (studio-3-0, hcm-3-0, ...);
+#  charts from helm.digit.org/digit3/utilities. Data is per tenant schema.
+# ==========================================================================
+
+inbox:  # Employee inbox (Postgres item store)
+  chart-version: '3.0.0'
+  # Products send items on inbox-item-upsert; the inbox keeps them in inbox_item in each tenant's
+  # schema. The chart sets the store URL, platform and item topics; the store's user, schema per
+  # tenant and the MDMS / workflow v3 hosts are set here (the app's defaults are localhost and
+  # DIGIT 2.x paths).
+  extraEnv:
+    app: |
+      - name: INBOX_POSTGRES_STORE_USERNAME
+        valueFrom:
+          secretKeyRef:
+            name: db
+            key: username
+      - name: INBOX_POSTGRES_STORE_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: db
+            key: password
+      - name: INBOX_POSTGRES_STORE_SCHEMA_PER_TENANT
+        value: "true"
+      - name: EGOV_MDMS_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: mdms-v2
+      - name: EGOV_MDMS_SEARCH_ENDPOINT
+        value: "/mdms-v2/v2"
+      - name: WORKFLOW_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: workflow
+      - name: WORKFLOW_BUSINESSSERVICE_SEARCH_PATH
+        value: "/workflow/v3/process/definition"
+  image:
+    tag: 'feature-inbox-postgres-store-ccc8c7d'
+
+pdf-v3:  # PDF generation (Playwright)
+  chart-version: '3.0.0'
+  # The app reads EGOV_FILESTORE_HOST as the filestore files API (it appends /upload) and
+  # LOCALIZATION_SERVICE_URL (it appends /localization/v3/messages); the chart passes the bare
+  # egov-service-host filestore URL and LOCALIZATION_SERVICE_HOST, which the app does not read
+  # (its default is the public digit-lts URL).
+  extraEnv:
+    app: |
+      - name: EGOV_FILESTORE_HOST
+        value: "http://filestore.core-3-0:8080/filestore/v3/files"
+      - name: LOCALIZATION_SERVICE_URL
+        value: "http://localization.core-3-0:8080"
+  image:
+    tag: 'dev-0abe325-8'
+  initContainers:
+    dbMigration:
+      image:
+        tag: 'dev-0abe325-8'
+
+# ==========================================================================
 #  API GATEWAY & IDENTITY
 #  Kong gateway and Keycloak identity
 # ==========================================================================

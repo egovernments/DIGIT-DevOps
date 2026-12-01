@@ -76,6 +76,10 @@ cluster-configs:
       namespace: [hcm-3-0]
     project-factory:
       namespace: [hcm-3-0]
+    # SSH deploy key for the persister's config-sync (HCMNXT is private); keys ssh + known_hosts
+    # in hcm-3.0-secrets.yaml. Rendered only once those values exist.
+    git-creds:
+      namespace: [hcm-3-0]
 # ==========================================================================
 #  HCM SERVICES
 #  Application micro-services (alphabetical)
@@ -99,6 +103,17 @@ facility: # Facility master data & project mapping
     gateway: true
     additionalAnnotations: |
       cert-manager.io/cluster-issuer: letsencrypt-prod
+persister: # Kafka -> Postgres persister: writes HCM records (product, facility) to coredb
+  # chart-version / image.tag are written by Kargo on promotion (the app appears after the first one).
+  # Kafka + DB come from egov-config above: kafka-kraft-controller-headless.backbone-3-0:9092,
+  # postgresql-18-rw.backbone-3-0:5432/coredb.
+  replicas: 1
+  configSync:
+    enabled: true
+    repo: "git@github.com:egovernments/HCMNXT.git"
+    ref: "develop"
+    link: "hcmnxt"
+  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml"
 product: # Product & product-variant master data
   chart-version: "3.0.1"
   replicas: 1

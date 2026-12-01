@@ -45,6 +45,12 @@ jobs:
         with:
           ref: ${{ github.event.inputs.branch }}
 
+      # upload-sarif needs ref + sha to file the results against the branch that
+      # was actually scanned; without them every run lands on master's alert list.
+      - name: Resolve scanned commit
+        id: scanned
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       # The Trivy scan config (trivy.yaml + .trivyignore.yaml) is scan policy that
       # lives with this workflow, not with the scanned branch - older branches may
       # not have a .trivy/ dir at all. Fetch it from the ref this workflow runs on
@@ -143,6 +149,8 @@ jobs:
         with:
           sarif_file: trivy-helm.sarif
           category: trivy-helm-${{ github.event.inputs.branch }}
+          ref: refs/heads/${{ github.event.inputs.branch }}
+          sha: ${{ steps.scanned.outputs.sha }}
 
       - name: Upload Helm results (JSON)
         if: always()

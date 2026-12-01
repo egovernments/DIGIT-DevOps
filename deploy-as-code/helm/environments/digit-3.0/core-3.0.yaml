@@ -106,6 +106,12 @@ cluster-configs:
       name: postgresql-18-superuser-db
       type: kubernetes.io/basic-auth
       namespace: [backbone-3-0]
+    # Read-only role coreread (pg_read_all_data), used by the pgAdmin READ server;
+    # CNPG sets its password from this Secret. Value in core-3.0-secrets.yaml.
+    postgresql-18-read:
+      name: postgresql-18-read-db
+      type: kubernetes.io/basic-auth
+      namespace: [backbone-3-0]
     # KRaft cluster id; value in core-3.0-secrets.yaml.
     kafka-kraft-cluster-id:
       name: kafka-kraft-cluster-id
@@ -532,6 +538,16 @@ postgresql-18:  # In-cluster Postgres 18
         replication: true
         passwordSecret:
           name: postgresql-18-db
+      # Read-only login for pgAdmin's postgresql-18 READ server: reads every table in
+      # every database (pg_read_all_data), writes nothing. Password: postgresql-18-read-db.
+      - name: coreread
+        ensure: present
+        login: true
+        inherit: true
+        inRoles:
+          - pg_read_all_data
+        passwordSecret:
+          name: postgresql-18-read-db
     initdb:
       # owner MUST equal the username in postgresql-18-db; initdb runs ONCE.
       database: coredb

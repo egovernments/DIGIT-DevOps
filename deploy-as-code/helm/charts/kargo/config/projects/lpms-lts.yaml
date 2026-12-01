@@ -1,0 +1,104 @@
+# LPMS (L&P) Kargo pipeline on digit-lts. See ../../../argo-cd/kargo/README.md.
+kargo:
+  # Dedicated project namespace, not the app ns `lpms` (Kargo creates+labels its own).
+  project: lpms-lts
+  registry: docker.io/egovio
+  argocdAppPrefix: lpms-
+  git:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+  chartRepo: https://helm.digit.org/digit3/lpms
+  chartSemver: "^3.0.0"
+  # egovio dev builds: <branch>-<sha>[-n]. Any build is promotable on digit-lts.
+  allowTags: '^.+-[0-9a-f]{7,}(-[0-9]+)?$'
+  masterOnlyStages: []
+  envFileWrite: merge
+  verify:
+    enabled: true
+    namespace: lpms
+
+  services:
+    - name: license-certificate
+      chart: license-certificate
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: calculator
+      chart: calculator
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: schema-registry
+      chart: schema-registry
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: vc
+      chart: vc
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: ui-access-control
+      chart: ui-access-control
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: license-admin
+      chart: license-admin
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: license-citizen
+      chart: license-citizen
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: license-employee
+      chart: license-employee
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: license-validator
+      chart: license-validator
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+
+  stages:
+    - name: digit-lts
+      color: "#7C3BC2"
+      branch: digit-lts
+      envFile: deploy-as-code/helm/environments/lpms-lts.yaml
+      verifyKubeconfigSecret: verify-kubeconfig-digit-lts
+      autoPromotion: false
+
+  teams:
+    - name: kargo-lpms                # view + create Freight + promote (not admin)
+      role: promoter
+      promoteStages: [digit-lts]
+      manageFreight: true
+      groups: [egovernments:kargo-lpms]
+    - name: devops                    # micro-service-devops needs lpms admin
+      role: admin
+      groups: [egovernments:micro-service-devops]

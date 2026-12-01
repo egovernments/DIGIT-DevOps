@@ -1,0 +1,163 @@
+# LPMS (L&P) on the digit-lts AKS cluster, namespace lpms, host test-lts.digit.org.
+#
+# Read by:
+#   digit-lts-cluster-configs-lpms  - this file + the cluster-configs chart values,
+#                                     renders the namespace, egov-config and the Secrets
+#   lpms-<service>                  - this file as the values override for the charts
+#                                     pulled from helm.digit.org/digit3/lpms + /backbone
+#
+# Never layered onto test-lts.yaml: egov-config here would replace egov's.
+# Kargo (config/projects/lpms-lts.yaml) writes each service's image.tag + chart-version
+# below; seed both before the first promotion.
+
+global:
+  domain: test-lts.digit.org
+  setup: fullsetup
+  namespace: lpms
+  containerRegistry: egovio
+  # dev: each service runs the image.tag pinned below, not the chart appVersion.
+  mode: dev
+
+cluster-configs:
+  # The cluster-wide RBAC, root ingress and egov db Service belong to
+  # digit-lts-cluster-configs; switch them off here. LPMS uses postgres.egov cross-ns.
+  cluster-roles:
+    enabled: false
+  root-ingress: null
+  db: null
+  nginx-errors: null
+  namespaces:
+    create: true
+    values: [lpms]
+  configmaps:
+    egov-config:
+      name: egov-config
+      namespace: [lpms]
+      data:
+        # Shared postgres in egov (LPMS has no DB of its own). Reached cross-namespace.
+        db-url: jdbc:postgresql://postgres.egov:5432/postgres
+        db-host: postgres.egov:5432
+        db-name: postgres
+        flyway-locations: "filesystem:/flyway/sql,filesystem:/flyway/seed,filesystem:/flyway/qa"
+        db-pool-max-size: "5"
+        db-pool-min-idle: "1"
+        db-pool-connection-timeout-ms: "30000"
+        # Node UIs proxy API calls to the in-cluster kong.
+        gateway-proxy-target: http://kong-proxy.egov:8000
+        kafka-brokers: release-name-kafka-controller-headless.backbone:9092
+        otel-enabled: "true"
+        otel-exporter-otlp-endpoint: http://open-telemetry-opentelemetry-collector.monitoring.svc.cluster.local:4318
+        server-tomcat-max-connections: "500"
+        server-tomcat-threads-max: "200"
+        server-tomcat-max-threads: "10"
+        spring-datasource-tomcat-initialSize: "1"
+        spring-datasource-tomcat-max-active: "2"
+        spring-jpa-show-sql: "true"
+        timezone: "Asia/Kolkata"
+    egov-service-host: null
+    hcm-moz-impl: null
+  secrets:
+    # name + namespace only; sensitive keys live in lpms-lts-secrets.yaml (SOPS).
+    # posthog (UI analytics) is created there via the generic list.
+    db:
+      name: db
+      namespace: [lpms]
+    license-certificate:
+      name: license-certificate
+      namespace: [lpms]
+    egov-metabase:
+      name: egov-metabase
+      namespace: [lpms]
+    metabase:
+      name: metabase
+      namespace: [lpms]
+    vault-approle:
+      name: vault-approle
+      namespace: [lpms]
+    # Off: chart defaults that belong to egov, not LPMS.
+    kc-db: null
+    kc-admin: null
+    egov-notification-sms: null
+    egov-notification-mail: null
+    wordpress: null
+    kafka-kraft: null
+    hmac-secret: null
+    minio: null
+
+# Per-service values, one section per chart. chart-version pins the published chart;
+# image.tag is the running build (global.mode: dev honours it). Kargo updates both.
+# Backend services (java) migrate via the dbMigration initContainer, pinned to the build.
+
+license-certificate:
+  chart-version: "3.0.0"
+  image:
+    tag: "dev-test-10e642c"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "dev-test-10e642c"
+
+calculator:
+  chart-version: "3.0.0"
+  image:
+    tag: "dev-012afac-15"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "dev-012afac-15"
+
+schema-registry:
+  chart-version: "3.0.0"
+  image:
+    tag: "dev-test-a2a564a-2"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "dev-test-a2a564a-2"
+
+vc:
+  chart-version: "3.0.0"
+  image:
+    tag: "dev-c1dd782-2"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "dev-c1dd782-2"
+  # walt is co-located in lpms (chart default http://walt:7002/ resolves); vault is the
+  # shared instance in its own namespace, not part of this module.
+  vaultTransitServer: "http://vault.vault-new.svc.cluster.local:8200/v1/transit"
+
+ui-access-control:
+  chart-version: "3.0.0"
+  image:
+    tag: "dev-test-0202fa8-2"
+
+license-admin:
+  chart-version: "3.0.0"
+  image:
+    tag: "dev-test-2aaa09a"
+
+license-citizen:
+  chart-version: "3.0.0"
+  image:
+    tag: "dev-test-2aaa09a"
+
+license-employee:
+  chart-version: "3.0.0"
+  image:
+    tag: "dev-test-2aaa09a"
+
+license-validator:
+  chart-version: "3.0.0"
+  image:
+    tag: "dev-test-4a9964b"
+
+# Backbone deps (digit-lts-lpms-appset-backbone), pinned upstream images, not Kargo-fed.
+walt:
+  chart-version: "3.0.0"
+
+metabase:
+  chart-version: "3.0.0"
+  # Metabase's own app DB on the shared postgres in egov.
+  db:
+    host: postgres.egov

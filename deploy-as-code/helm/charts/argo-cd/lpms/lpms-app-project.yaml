@@ -1,0 +1,43 @@
+## AppProject for LPMS (L&P) on the Azure AKS digit-lts (test-lts.digit.org) environment.
+## Values: environments/lpms-lts.yaml.
+##
+## Charts are NOT in this repo: the 9 LPMS services come from helm.digit.org/digit3/lpms
+## and the two backbone deps (walt, metabase) from helm.digit.org/digit3/backbone, so
+## sourceRepos lists both Helm modules alongside the git repo that supplies the values
+## file. The Applications are multi-source (chart from the registry, values via $values).
+##
+## One destination, lpms. The backend APIs sit behind kong (ingress.gateway: true backs
+## onto the local kong-proxy ExternalName the gateway-sync reconciler creates), so no
+## egov destination is needed. Nothing here renders cluster-scoped objects.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: lpms-project
+  namespace: argocd
+spec:
+  description: LPMS (L&P) services for the Azure AKS digit-lts environment
+
+  sourceRepos:
+    - https://github.com/egovernments/DIGIT-DevOps.git
+    - https://helm.digit.org/digit3/lpms
+    - https://helm.digit.org/digit3/backbone
+
+  destinations:
+    - namespace: 'lpms'
+      server: https://kubernetes.default.svc
+
+  ## ReplicaSet and Pod are not rendered by anything here; argocd-server filters the
+  ## resource tree by this list, so without them the running pods are invisible in the UI.
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ''
+      kind: Service
+    - group: ''
+      kind: ConfigMap
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: apps
+      kind: ReplicaSet
+    - group: ''
+      kind: Pod

@@ -1,0 +1,88 @@
+## LPMS services (namespace lpms), one Application lpms-<name> each. Their ConfigMaps
+## and Secrets come from Application digit-lts-cluster-configs-lpms.
+##
+## Argo CD deploys; Kargo (config/projects/lpms-lts.yaml) discovers builds and writes
+## each service's image.tag + chart-version into the SINGLE env file
+## environments/lpms-lts.yaml by git-push. One env file per environment.
+##
+## Charts come from https://helm.digit.org/digit3/lpms and read plain ROOT values
+## (.Values.image.tag, .Values.global). A git files generator reads lpms-lts.yaml, and
+## templatePatch hands each service `global` plus its own section as the root values
+## (the "root" layout). chart-version pins the published chart; image.tag is the running
+## build (global.mode: dev honours it).
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: digit-lts-lpms-appset-lpms
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - matrix:
+        generators:
+          - list:
+              elements:
+                - name: license-certificate
+                - name: calculator
+                - name: schema-registry
+                - name: vc
+                - name: ui-access-control
+                - name: license-admin
+                - name: license-citizen
+                - name: license-employee
+                - name: license-validator
+          - git:
+              repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+              revision: digit-lts
+              files:
+                - path: deploy-as-code/helm/environments/lpms-lts.yaml
+              requeueAfterSeconds: 60
+
+  template:
+    metadata:
+      name: 'lpms-{{ .name }}'
+
+    spec:
+      project: lpms-project
+
+      source:
+        repoURL: https://helm.digit.org/digit3/lpms
+        chart: '{{ .name }}'
+        targetRevision: '{{ index . .name "chart-version" }}'
+        helm:
+          releaseName: '{{ .name }}'
+
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: 'lpms'
+
+      syncPolicy:
+        automated:
+          prune: false
+          selfHeal: true
+        syncOptions:
+          - ApplyOutOfSyncOnly=true
+          - ServerSideApply=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m0s
+
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas
+
+  # Values as an object: `global` plus this service's section (minus chart-version) as
+  # the chart's ROOT values. toJson keeps every value a literal.
+  templatePatch: |
+    {{- $v := omit (index . .name) "chart-version" -}}
+    {{- $_ := set $v "global" .global -}}
+    spec:
+      source:
+        helm:
+          valuesObject: {{ toJson $v }}

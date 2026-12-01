@@ -1,0 +1,74 @@
+## LPMS backbone deps (namespace lpms): walt (vc's issuer) and metabase (license
+## analytics). Pinned upstream images, not egovio builds, so NOT Kargo-managed: their
+## chart-version lives in environments/lpms-lts.yaml and is bumped by PR.
+##
+## Same lpms-project and namespace as the service appset; charts come from
+## https://helm.digit.org/digit3/backbone. The git files generator reads lpms-lts.yaml
+## and templatePatch hands each `global` plus its own section as the chart's root values.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: digit-lts-lpms-appset-backbone
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - matrix:
+        generators:
+          - list:
+              elements:
+                - name: walt
+                - name: metabase
+          - git:
+              repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+              revision: digit-lts
+              files:
+                - path: deploy-as-code/helm/environments/lpms-lts.yaml
+              requeueAfterSeconds: 60
+
+  template:
+    metadata:
+      name: 'lpms-{{ .name }}'
+
+    spec:
+      project: lpms-project
+
+      source:
+        repoURL: https://helm.digit.org/digit3/backbone
+        chart: '{{ .name }}'
+        targetRevision: '{{ index . .name "chart-version" }}'
+        helm:
+          releaseName: '{{ .name }}'
+
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: 'lpms'
+
+      syncPolicy:
+        automated:
+          prune: false
+          selfHeal: true
+        syncOptions:
+          - ApplyOutOfSyncOnly=true
+          - ServerSideApply=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m0s
+
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas
+
+  templatePatch: |
+    {{- $v := omit (index . .name) "chart-version" -}}
+    {{- $_ := set $v "global" .global -}}
+    spec:
+      source:
+        helm:
+          valuesObject: {{ toJson $v }}

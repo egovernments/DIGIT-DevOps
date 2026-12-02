@@ -314,35 +314,16 @@ walt:
 metabase:
   chart-version: "3.0.0"
   # Metabase serves from root and has its own login, so it needs no DIGIT gateway auth.
-  # gateway-sync routes are always strip_path:false + protected, which kept the /metabase
-  # prefix and applied keycloak-rbac -> 401. Take it off the gateway and strip /metabase in
-  # nginx, pointing straight at the metabase Service (mirrors uat-saas, which strips in Kong).
+  # gateway-sync routes are strip_path:false + protected, which kept the /metabase prefix and
+  # applied keycloak-rbac -> 401. Take it off the gateway (gateway:false) and strip /metabase
+  # in nginx, routing straight to the metabase Service. Mirrors uat-saas (Kong strip_path:true).
+  # Done with a configuration-snippet rewrite (not a regex path), so pathType stays Prefix
+  # (the nginx webhook rejects a regex path with pathType: Prefix) and context stays "metabase"
+  # so the pod probes (/metabase/{livez,readyz}) are unaffected. Cluster allows snippets.
   ingress:
     gateway: false
-    # Regex path so the suffix can be captured and the /metabase prefix rewritten away.
-    context: "metabase(/|$)(.*)"
-    # common already sets nginx use-regex: true by default; only add the rewrite.
     additionalAnnotations: |
-      nginx.ingress.kubernetes.io/rewrite-target: /$2
-  # context now carries a regex, so pin the pod probe paths (common would otherwise build
-  # /metabase(/|$)(.*)/{livez,readyz}). These hit the pod directly, unaffected by the rewrite.
-  healthChecks:
-    enabled: true
-    readinessProbe: |
-      httpGet:
-        path: "/metabase/readyz"
-        port: {{ .Values.httpPort }}
-      initialDelaySeconds: 30
-      timeoutSeconds: 3
-      periodSeconds: 30
-      failureThreshold: 5
-    livenessProbe: |
-      httpGet:
-        path: "/metabase/livez"
-        port: {{ .Values.httpPort }}
-      initialDelaySeconds: 30
-      timeoutSeconds: 3
-      periodSeconds: 60
-      failureThreshold: 5
+      nginx.ingress.kubernetes.io/configuration-snippet: |
+        rewrite ^/metabase/?(.*)$ /$1 break;
   # Metabase's own app DB on the shared postgres in egov.
   db-host: postgres.egov

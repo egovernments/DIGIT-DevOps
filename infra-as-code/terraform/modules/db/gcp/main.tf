@@ -1,3 +1,7 @@
+# GCP-0015: the instance has no public IP (ipv4_enabled = false) and is only
+# reachable over the private VPC. Forcing SSL would break DIGIT services whose
+# JDBC/flyway URLs don't set sslmode, so it stays optional.
+#trivy:ignore:GCP-0015
 resource "google_sql_database_instance" "postgres_instance" {
   name             = var.db_instance_name
   region           = var.region

@@ -191,3 +191,11 @@ variable cloudwatch_eks_log_group_retention_in_days {
   default = "7"
 }
 
+# CIDRs allowed to reach the public EKS API endpoint, e.g. ["203.0.113.10/32"].
+# Default = anywhere (current behaviour). Whoever runs Terraform, helm or kubectl
+# (including CI runners) must be inside these ranges.
+variable "endpoint_public_access_cidrs" {
+  description = "CIDRs allowed to reach the public EKS API endpoint."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}

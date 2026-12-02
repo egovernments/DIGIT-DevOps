@@ -78,6 +78,10 @@ resource "kubernetes_secret" "egov-filestore" {
   type = "Opaque"
 }
 
+# AWS-0132: objects are encrypted with S3-managed keys (SSE-S3, the S3 default).
+# A customer-managed KMS key would also need kms:* grants for the filestore user
+# and changes how presigned URLs are served, so it is left as an opt-in.
+#trivy:ignore:AWS-0132
 resource "aws_s3_bucket" "filestore_bucket" {
   bucket = "${var.cluster_name}-filestore-bucket"
 
@@ -87,6 +91,13 @@ resource "aws_s3_bucket" "filestore_bucket" {
   }
 }
 
+# AWS-0086/0087/0091/0093: the filestore bucket is public-read by design - the
+# bucket policy below grants anonymous s3:GetObject so DIGIT can serve file links
+# without signing. Turning these on would block that policy and break file URLs.
+#trivy:ignore:AWS-0086
+#trivy:ignore:AWS-0087
+#trivy:ignore:AWS-0091
+#trivy:ignore:AWS-0093
 resource "aws_s3_bucket_public_access_block" "filestore_bucket_access" {
   bucket = aws_s3_bucket.filestore_bucket.id
 
@@ -137,8 +148,13 @@ resource "aws_iam_policy" "filestore_policy" {
       },
       {
         "Effect" = "Allow"
+        # Bucket-level calls only (was s3:*, AWS-0345). egov-filestore uploads,
+        # downloads and presigns objects; the S3/MinIO client also lists the bucket,
+        # looks up its region and lists in-progress multipart uploads.
         "Action" = [
-          "s3:*"
+          "s3:ListBucket",
+          "s3:GetBucketLocation",
+          "s3:ListBucketMultipartUploads"
         ]
         "Resource" = "${aws_s3_bucket.filestore_bucket.arn}" # Allow access to the bucket
       },
@@ -148,7 +164,9 @@ resource "aws_iam_policy" "filestore_policy" {
           "s3:PutObject",
           "s3:PutObjectAcl",
           "s3:GetObject",
-          "s3:DeleteObject"
+          "s3:DeleteObject",
+          "s3:AbortMultipartUpload",
+          "s3:ListMultipartUploadParts"
         ]
         "Resource" = "${aws_s3_bucket.filestore_bucket.arn}/*" # Allow access to objects in the bucket
       }
@@ -188,6 +206,14 @@ module "db" {
 
 data "aws_caller_identity" "current" {}
 
+# AWS-0040/0041: the EKS API stays public (and private) so CI runners and
+# operators without a fixed IP can reach it. Restrict it per environment with
+# var.endpoint_public_access_cidrs (default 0.0.0.0/0 = current behaviour).
+# AWS-0104: nodes need unrestricted egress (image pulls, AWS APIs, external
+# integrations); this is the upstream EKS module's standard node rule.
+#trivy:ignore:AWS-0040
+#trivy:ignore:AWS-0041
+#trivy:ignore:AWS-0104
 module "eks" {
   source          = "terraform-aws-modules/eks/aws"
   version         = "~> 21.0"
@@ -197,6 +223,7 @@ module "eks" {
   enable_cluster_creator_admin_permissions = true
   endpoint_public_access  = true
   endpoint_private_access = true
+  endpoint_public_access_cidrs = var.endpoint_public_access_cidrs
   authentication_mode = "API_AND_CONFIG_MAP"
   create_cloudwatch_log_group = true
   cloudwatch_log_group_retention_in_days = var.cloudwatch_eks_log_group_retention_in_days

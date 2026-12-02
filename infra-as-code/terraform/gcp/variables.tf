@@ -166,3 +166,11 @@ variable "cluster_resource_labels" {
   type    = map(string)
   default = {}
 }
+
+# CIDRs allowed to reach the GKE control plane, e.g. ["203.0.113.10/32"].
+# Empty = unrestricted (current behaviour). CI runners must be inside these ranges.
+variable "master_authorized_networks" {
+  description = "CIDRs allowed to reach the GKE control plane. Empty = unrestricted."
+  type        = list(string)
+  default     = []
+}

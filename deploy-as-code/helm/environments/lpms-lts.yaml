@@ -120,6 +120,12 @@ cluster-configs:
 
 license-certificate:
   chart-version: "3.0.2"
+  # LPMS APIs authenticate (dynamic-jwt) but have no Keycloak RBAC permissions, so the
+  # gateway-sync default "protected" tier adds keycloak-rbac -> 404 RBAC.ResourceNotFound.
+  # "mixed" = dynamic-jwt + header-enrichment (+ metadata/token-revocation), no RBAC.
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
   image:
     tag: "dev-test-10e642c"
   initContainers:
@@ -140,6 +146,9 @@ license-certificate:
 
 calculator:
   chart-version: "3.0.2"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
   image:
     tag: "dev-012afac-15"
   initContainers:
@@ -174,6 +183,9 @@ calculator:
 
 schema-registry:
   chart-version: "3.0.2"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
   image:
     tag: "dev-test-a2a564a-2"
   initContainers:
@@ -208,6 +220,9 @@ schema-registry:
 
 vc:
   chart-version: "3.0.2"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
   image:
     tag: "dev-c1dd782-2"
   initContainers:
@@ -245,6 +260,9 @@ vc:
 
 ui-access-control:
   chart-version: "3.0.1"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
   image:
     tag: "dev-test-0202fa8-2"
 
@@ -274,6 +292,9 @@ license-validator:
 
 pdf-v3:
   chart-version: "3.0.0"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
   image:
     tag: dev-0abe325-8
   initContainers:
@@ -292,5 +313,36 @@ walt:
 
 metabase:
   chart-version: "3.0.0"
+  # Metabase serves from root and has its own login, so it needs no DIGIT gateway auth.
+  # gateway-sync routes are always strip_path:false + protected, which kept the /metabase
+  # prefix and applied keycloak-rbac -> 401. Take it off the gateway and strip /metabase in
+  # nginx, pointing straight at the metabase Service (mirrors uat-saas, which strips in Kong).
+  ingress:
+    gateway: false
+    # Regex path so the suffix can be captured and the /metabase prefix rewritten away.
+    context: "metabase(/|$)(.*)"
+    # common already sets nginx use-regex: true by default; only add the rewrite.
+    additionalAnnotations: |
+      nginx.ingress.kubernetes.io/rewrite-target: /$2
+  # context now carries a regex, so pin the pod probe paths (common would otherwise build
+  # /metabase(/|$)(.*)/{livez,readyz}). These hit the pod directly, unaffected by the rewrite.
+  healthChecks:
+    enabled: true
+    readinessProbe: |
+      httpGet:
+        path: "/metabase/readyz"
+        port: {{ .Values.httpPort }}
+      initialDelaySeconds: 30
+      timeoutSeconds: 3
+      periodSeconds: 30
+      failureThreshold: 5
+    livenessProbe: |
+      httpGet:
+        path: "/metabase/livez"
+        port: {{ .Values.httpPort }}
+      initialDelaySeconds: 30
+      timeoutSeconds: 3
+      periodSeconds: 60
+      failureThreshold: 5
   # Metabase's own app DB on the shared postgres in egov.
   db-host: postgres.egov

@@ -47,6 +47,11 @@ resource "aws_dynamodb_table" "terraform_state_lock" {
   write_capacity = 1
   hash_key       = "LockID"
 
+  # AWS-0024
+  point_in_time_recovery {
+    enabled = true
+  }
+
   attribute {
     name = "LockID"
     type = "S"

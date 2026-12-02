@@ -5,8 +5,14 @@
 # would cut off the deploy path. Set the variable per environment to lock it down.
 # AZU-0043: network policy is opt-in via var.network_policy. Turning it on for an
 # existing cluster reimages every node pool, so the default keeps today's "none".
+# AZU-0040: Container Insights is opt-in (var.log_analytics_workspace_id) because
+# Log Analytics ingestion is billed per GB.
+# AZU-0065: private clusters can't be enabled in place (the cluster is rebuilt)
+# and need a jump host/VPN for CI; access is limited with authorized IPs instead.
+#trivy:ignore:AZU-0040
 #trivy:ignore:AZU-0041
 #trivy:ignore:AZU-0043
+#trivy:ignore:AZU-0065
 resource "azurerm_kubernetes_cluster" "aks" {
   name                = var.name
   location            = var.location
@@ -44,6 +50,14 @@ resource "azurerm_kubernetes_cluster" "aks" {
 
   identity {
     type = "SystemAssigned"
+  }
+
+  # Container Insights -> Log Analytics (AZU-0040). Off unless a workspace is given.
+  dynamic "oms_agent" {
+    for_each = var.log_analytics_workspace_id == null ? [] : [1]
+    content {
+      log_analytics_workspace_id = var.log_analytics_workspace_id
+    }
   }
 
   # Required by azurerm v5. "Manual" = you manage node pools yourself

@@ -46,3 +46,25 @@ resource "azurerm_postgresql_flexible_server_configuration" "extensions" {
   server_id = azurerm_postgresql_flexible_server.postgresql_server.id
   value     = var.extensions
 }
+
+# Logging / brute-force protection parameters (AZU-0019, AZU-0021, AZU-0024).
+# All three are dynamic (no restart). log_connections and log_checkpoints are
+# already "on" by default on Flexible Server; connection throttling is new and
+# only slows down repeated failed logins from the same IP.
+resource "azurerm_postgresql_flexible_server_configuration" "log_connections" {
+  name      = "log_connections"
+  server_id = azurerm_postgresql_flexible_server.postgresql_server.id
+  value     = "on"
+}
+
+resource "azurerm_postgresql_flexible_server_configuration" "log_checkpoints" {
+  name      = "log_checkpoints"
+  server_id = azurerm_postgresql_flexible_server.postgresql_server.id
+  value     = "on"
+}
+
+resource "azurerm_postgresql_flexible_server_configuration" "connection_throttling" {
+  name      = "connection_throttle.enable"
+  server_id = azurerm_postgresql_flexible_server.postgresql_server.id
+  value     = "on"
+}

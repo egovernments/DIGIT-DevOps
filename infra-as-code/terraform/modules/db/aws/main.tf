@@ -10,6 +10,9 @@ resource "aws_db_subnet_group" "db_subnet_group" {
   }"
 }
 
+# AWS-0177: deletion protection is opt-in (var.deletion_protection) because it
+# makes `terraform destroy` of an environment fail until it is switched off again.
+#trivy:ignore:AWS-0177
 resource "aws_db_instance" "rds_postgres" {
   allocated_storage       = "${var.storage_gb}"
   storage_type            = "${var.storage_type}"
@@ -27,6 +30,9 @@ resource "aws_db_instance" "rds_postgres" {
   storage_encrypted       = "true"
   copy_tags_to_snapshot   = "true"
   skip_final_snapshot     = "true"
+  # AWS-0176: allows IAM token logins alongside the existing password login.
+  iam_database_authentication_enabled = true
+  deletion_protection                 = var.deletion_protection
 
     tags = "${
     tomap({

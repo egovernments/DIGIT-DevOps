@@ -20,3 +20,11 @@ variable "master_authorized_networks" {
   type    = list(string)
   default = []
 }
+variable "network_policy_enabled" {
+  type    = bool
+  default = false
+}
+variable "node_service_account" {
+  type    = string
+  default = null
+}

@@ -23,3 +23,7 @@ variable "network_policy" {
   type    = string
   default = null
 }
+variable "log_analytics_workspace_id" {
+  type    = string
+  default = null
+}

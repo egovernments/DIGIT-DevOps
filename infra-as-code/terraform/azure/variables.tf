@@ -262,3 +262,12 @@ variable "network_policy" {
   type        = string
   default     = null
 }
+
+# Log Analytics workspace resource ID for AKS Container Insights, e.g.
+# "/subscriptions/<sub>/resourceGroups/<rg>/providers/Microsoft.OperationalInsights/workspaces/<name>".
+# null = no Azure Monitor agent (current behaviour). Ingestion is billed per GB.
+variable "log_analytics_workspace_id" {
+  description = "Log Analytics workspace ID for AKS Container Insights. null = off."
+  type        = string
+  default     = null
+}

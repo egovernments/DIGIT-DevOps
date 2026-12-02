@@ -28,6 +28,34 @@ resource "google_sql_database_instance" "postgres_instance" {
       name  = "max_connections"
       value = var.db_max_connections
     }
+
+    # Logging flags (GCP-0014/0016/0020/0022/0025). None of these need a restart.
+    database_flags {
+      name  = "log_connections"
+      value = "on"
+    }
+    database_flags {
+      name  = "log_disconnections"
+      value = "on"
+    }
+    database_flags {
+      name  = "log_checkpoints"
+      value = "on"
+    }
+    database_flags {
+      name  = "log_lock_waits"
+      value = "on"
+    }
+    database_flags {
+      name  = "log_temp_files"
+      value = "0"
+    }
+
+    # Daily automated backups (GCP-0024). Backups don't restart the instance.
+    backup_configuration {
+      enabled    = true
+      start_time = "20:30" # UTC = 02:00 IST
+    }
   }
 
   deletion_protection = false

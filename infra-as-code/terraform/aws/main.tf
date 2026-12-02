@@ -91,6 +91,32 @@ resource "aws_s3_bucket" "filestore_bucket" {
   }
 }
 
+# AWS-0090: keep previous versions of overwritten/deleted files for 30 days so
+# accidental deletes can be recovered without unbounded storage growth.
+resource "aws_s3_bucket_versioning" "filestore_bucket" {
+  bucket = aws_s3_bucket.filestore_bucket.id
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_lifecycle_configuration" "filestore_bucket" {
+  depends_on = [aws_s3_bucket_versioning.filestore_bucket]
+  bucket     = aws_s3_bucket.filestore_bucket.id
+
+  rule {
+    id     = "expire-noncurrent-versions"
+    status = "Enabled"
+    filter {}
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 7
+    }
+  }
+}
+
 # AWS-0086/0087/0091/0093: the filestore bucket is public-read by design - the
 # bucket policy below grants anonymous s3:GetObject so DIGIT can serve file links
 # without signing. Turning these on would block that policy and break file URLs.
@@ -181,6 +207,7 @@ resource "aws_iam_user_policy_attachment" "filestore_attachment" {
 
 module "network" {
   source             = "../modules/network/aws"
+  flow_logs          = var.vpc_flow_logs
   vpc_cidr_block     = "${var.vpc_cidr_block}"
   cluster_name       = "${var.cluster_name}"
   availability_zones = "${var.network_availability_zones}"
@@ -202,6 +229,7 @@ module "db" {
   identifier                    = "${var.cluster_name}-db"
   db_name                       = "${var.db_name}"
   environment                   = "${var.cluster_name}"
+  deletion_protection           = var.db_deletion_protection
 }
 
 data "aws_caller_identity" "current" {}
@@ -226,6 +254,8 @@ module "eks" {
   endpoint_public_access_cidrs = var.endpoint_public_access_cidrs
   authentication_mode = "API_AND_CONFIG_MAP"
   create_cloudwatch_log_group = true
+  # AWS-0038: the module default is api/audit/authenticator; add the other two.
+  enabled_log_types = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
   cloudwatch_log_group_retention_in_days = var.cloudwatch_eks_log_group_retention_in_days
   subnet_ids      = concat(module.network.private_subnets, module.network.public_subnets)
   node_security_group_additional_rules = {

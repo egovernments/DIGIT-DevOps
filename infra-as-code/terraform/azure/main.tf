@@ -133,6 +133,7 @@ module "kubernetes" {
   # Optional hardening; defaults keep today's behaviour (see variables.tf)
   api_server_authorized_ip_ranges = var.api_server_authorized_ip_ranges
   network_policy                  = var.network_policy
+  log_analytics_workspace_id      = var.log_analytics_workspace_id
 }
 
 # Optional: Azure Automation + runbook + schedules to scale the main node pool
@@ -179,6 +180,15 @@ module "postgres-db" {
 # AZU-0012: egov-filestore hands out SAS URLs that browsers fetch directly, and the
 # public-assets container is served to anonymous users, so the account must stay
 # reachable from the internet (network rules apply to SAS requests too).
+# AZU-0057: Trivy only checks the legacy queue-service logging, which this account
+# doesn't use; use Azure Monitor diagnostic settings for blob access logs.
+# AZU-0060: encrypted with Microsoft-managed keys; a customer-managed key needs a
+# Key Vault key and identity wiring per environment.
+# AZU-0061: infrastructure (double) encryption can only be set when the account is
+# created - changing it would replace the account and lose its data.
+#trivy:ignore:AZU-0057
+#trivy:ignore:AZU-0060
+#trivy:ignore:AZU-0061
 #trivy:ignore:AZU-0012
 resource "azurerm_storage_account" "filestore" {
   name                            = var.filestore_storage_account_name

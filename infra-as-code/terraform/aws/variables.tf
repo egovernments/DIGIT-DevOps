@@ -199,3 +199,19 @@ variable "endpoint_public_access_cidrs" {
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }
+
+# Optional hardening. Defaults keep existing environments unchanged.
+
+# Protect the RDS instance from deletion. While true, `terraform destroy` fails.
+variable "db_deletion_protection" {
+  description = "Enable RDS deletion protection."
+  type        = bool
+  default     = false
+}
+
+# Send VPC flow logs to CloudWatch (billed per GB ingested).
+variable "vpc_flow_logs" {
+  description = "Enable VPC flow logs to CloudWatch Logs."
+  type        = bool
+  default     = false
+}

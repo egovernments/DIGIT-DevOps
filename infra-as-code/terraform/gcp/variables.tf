@@ -174,3 +174,18 @@ variable "master_authorized_networks" {
   type        = list(string)
   default     = []
 }
+
+# Calico network policy on GKE. false = off (current). Enabling recreates nodes.
+variable "network_policy_enabled" {
+  description = "Enable GKE network policy (Calico)."
+  type        = bool
+  default     = false
+}
+
+# Dedicated, least-privilege service account email for GKE nodes.
+# null = Compute Engine default SA (current). Changing it recreates the node pool.
+variable "node_service_account" {
+  description = "Service account email for GKE nodes. null = Compute Engine default."
+  type        = string
+  default     = null
+}

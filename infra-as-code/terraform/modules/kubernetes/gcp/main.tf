@@ -1,5 +1,10 @@
 # GCP-0061: the control plane stays reachable from anywhere unless
 # var.master_authorized_networks is set (CI runners have no fixed IP).
+# GCP-0056: network policy is opt-in (var.network_policy_enabled); enabling it
+# recreates the nodes.
+# GCP-0059: private clusters can't be enabled in place (the cluster is rebuilt).
+#trivy:ignore:GCP-0056
+#trivy:ignore:GCP-0059
 #trivy:ignore:GCP-0061
 resource "google_container_cluster" "gke_cluster" {
   name     = var.cluster_name
@@ -16,6 +21,23 @@ resource "google_container_cluster" "gke_cluster" {
   resource_labels     = var.cluster_resource_labels
 
   ip_allocation_policy {}
+
+  # Calico network policy (GCP-0056). Off by default; enabling recreates nodes.
+  dynamic "network_policy" {
+    for_each = var.network_policy_enabled ? [1] : []
+    content {
+      enabled  = true
+      provider = "CALICO"
+    }
+  }
+  dynamic "addons_config" {
+    for_each = var.network_policy_enabled ? [1] : []
+    content {
+      network_policy_config {
+        disabled = false
+      }
+    }
+  }
 
   # Restrict control-plane access to these CIDRs. Empty = unrestricted (current).
   dynamic "master_authorized_networks_config" {
@@ -38,6 +60,9 @@ resource "google_container_cluster" "gke_cluster" {
   }
 }
 
+# GCP-0050: nodes use the Compute Engine default service account unless
+# var.node_service_account is set; changing it recreates the node pool.
+#trivy:ignore:GCP-0050
 resource "google_container_node_pool" "primary_nodes" {
   name       = "${var.cluster_name}-node-pool"
   cluster    = google_container_cluster.gke_cluster.name
@@ -52,6 +77,7 @@ resource "google_container_node_pool" "primary_nodes" {
 
   node_config {
     machine_type = var.node_machine_type
+    service_account = var.node_service_account # null = Compute Engine default SA
     oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
     tags         = ["${var.cluster_name}-gke-node"]
     image_type        = "COS_CONTAINERD"
@@ -74,6 +100,9 @@ resource "google_container_node_pool" "primary_nodes" {
   initial_node_count = var.desired_node_count
 }
 
+# GCP-0073: opens only 80/443 to the GKE nodes so the public load balancer /
+# ingress can serve traffic; this is the intended entry point.
+#trivy:ignore:GCP-0073
 resource "google_compute_firewall" "gke_lb_ingress" {
   name    = "${var.cluster_name}-gke-lb-ingress"
   network = var.vpc_id

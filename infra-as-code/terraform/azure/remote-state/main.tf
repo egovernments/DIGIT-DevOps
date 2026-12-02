@@ -13,6 +13,15 @@ resource "azurerm_resource_group" "resource_group" {
 # AZU-0012: Terraform reads/writes state from CI runners and laptops with no fixed
 # IP, so a default-deny network rule would block every plan/apply. Blob public
 # access is already disabled and the container is private.
+# AZU-0057: Trivy only checks the legacy queue-service logging, which this account
+# doesn't use; use Azure Monitor diagnostic settings for blob access logs.
+# AZU-0060: encrypted with Microsoft-managed keys; a customer-managed key needs a
+# Key Vault key and identity wiring per environment.
+# AZU-0061: infrastructure (double) encryption can only be set when the account is
+# created - changing it would replace the account and lose its data.
+#trivy:ignore:AZU-0057
+#trivy:ignore:AZU-0060
+#trivy:ignore:AZU-0061
 #trivy:ignore:AZU-0012
 resource "azurerm_storage_account" "tfstate" {
   name                            = var.storage_account_name

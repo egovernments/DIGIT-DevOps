@@ -172,6 +172,8 @@ module "kubernetes" {
   vpc_id              = module.network.vpc_id
   subnet_id           = module.network.private_subnet.name
   master_authorized_networks = var.master_authorized_networks
+  network_policy_enabled     = var.network_policy_enabled
+  node_service_account       = var.node_service_account
   cluster_resource_labels = merge({
     environment = var.env_name
   }, var.cluster_resource_labels)

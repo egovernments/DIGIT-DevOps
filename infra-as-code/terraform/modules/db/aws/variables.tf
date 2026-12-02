@@ -11,3 +11,8 @@ variable "administrator_login_password" {}
 variable "db_name" {}
 variable "identifier" {}
 variable "environment" {}
+
+variable "deletion_protection" {
+  type    = bool
+  default = false
+}

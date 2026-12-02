@@ -3,6 +3,8 @@ resource "google_compute_network" "vpc_network" {
   auto_create_subnetworks = false
 }
 
+# GCP-0076: flow logs are opt-in (var.flow_logs) because they are billed per GB.
+#trivy:ignore:GCP-0076
 resource "google_compute_subnetwork" "public_subnet" {
   name                     = var.public_subnet_name
   ip_cidr_range            = var.public_subnet_cidr
@@ -19,6 +21,8 @@ resource "google_compute_subnetwork" "public_subnet" {
   }
 }
 
+# GCP-0076: flow logs are opt-in (var.flow_logs) because they are billed per GB.
+#trivy:ignore:GCP-0076
 resource "google_compute_subnetwork" "private_subnet" {
   name                     = var.private_subnet_name
   ip_cidr_range            = var.private_subnet_cidr

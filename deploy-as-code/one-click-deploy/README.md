@@ -209,6 +209,13 @@ exists after you create it, so set it after the first run.
 
 Login needs the tenant's OTP templates in notify (missing: Keycloak logs `OTP generate failed HTTP 503`).
 
+**Proper setup (once per environment, as on test-lts):** create the platform tenant
+`default` with its notify templates, provider mappings and OTP settings. Account
+sends its emails under `default`, and OTP falls back to its templates for every tenant.
+
+**Temporary workaround** (until `default` is set up): set up each tenant's OTP
+templates as below.
+
 ```bash
 # Terminal 1: tunnel to notify (keep running)
 kubectl --context <name> -n egov port-forward svc/notify 18080:8080

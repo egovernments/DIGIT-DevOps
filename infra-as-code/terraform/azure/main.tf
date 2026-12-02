@@ -129,6 +129,10 @@ module "kubernetes" {
   # Main User pool that runs workloads and is scaled by the schedule
   main_vm_size    = var.main_vm_size
   main_node_count = var.node_count
+
+  # Optional hardening; defaults keep today's behaviour (see variables.tf)
+  api_server_authorized_ip_ranges = var.api_server_authorized_ip_ranges
+  network_policy                  = var.network_policy
 }
 
 # Optional: Azure Automation + runbook + schedules to scale the main node pool
@@ -172,6 +176,10 @@ module "postgres-db" {
   private_dns_zone_id    = azurerm_private_dns_zone.db.id
 }
 # egov-filestore blob storage
+# AZU-0012: egov-filestore hands out SAS URLs that browsers fetch directly, and the
+# public-assets container is served to anonymous users, so the account must stay
+# reachable from the internet (network rules apply to SAS requests too).
+#trivy:ignore:AZU-0012
 resource "azurerm_storage_account" "filestore" {
   name                            = var.filestore_storage_account_name
   resource_group_name             = var.resource_group
@@ -191,6 +199,9 @@ resource "azurerm_storage_container" "filestore" {
   container_access_type = "private"
 }
 
+# AZU-0007: public-assets is anonymous-read by design (UI logos/static assets).
+# Private files go to the "filestore" container above.
+#trivy:ignore:AZU-0007
 resource "azurerm_storage_container" "public_assets" {
   name                  = var.public_assets_container_name
   storage_account_id    = azurerm_storage_account.filestore.id

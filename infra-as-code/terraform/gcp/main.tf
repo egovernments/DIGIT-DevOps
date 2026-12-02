@@ -171,6 +171,7 @@ module "kubernetes" {
   boot_disk_kms_key   = google_kms_crypto_key.gke_storage_key.id
   vpc_id              = module.network.vpc_id
   subnet_id           = module.network.private_subnet.name
+  master_authorized_networks = var.master_authorized_networks
   cluster_resource_labels = merge({
     environment = var.env_name
   }, var.cluster_resource_labels)

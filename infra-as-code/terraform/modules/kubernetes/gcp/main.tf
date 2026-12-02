@@ -1,3 +1,6 @@
+# GCP-0061: the control plane stays reachable from anywhere unless
+# var.master_authorized_networks is set (CI runners have no fixed IP).
+#trivy:ignore:GCP-0061
 resource "google_container_cluster" "gke_cluster" {
   name     = var.cluster_name
   location = var.zone
@@ -13,6 +16,20 @@ resource "google_container_cluster" "gke_cluster" {
   resource_labels     = var.cluster_resource_labels
 
   ip_allocation_policy {}
+
+  # Restrict control-plane access to these CIDRs. Empty = unrestricted (current).
+  dynamic "master_authorized_networks_config" {
+    for_each = length(var.master_authorized_networks) > 0 ? [1] : []
+    content {
+      dynamic "cidr_blocks" {
+        for_each = var.master_authorized_networks
+        content {
+          cidr_block   = cidr_blocks.value
+          display_name = "authorized-${cidr_blocks.key}"
+        }
+      }
+    }
+  }
 
   # Enable Workload Identity (free). Required for the node pool's
   # workload_metadata_config mode = "GKE_METADATA".

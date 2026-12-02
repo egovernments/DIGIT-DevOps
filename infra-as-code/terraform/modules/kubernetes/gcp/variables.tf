@@ -16,3 +16,7 @@ variable "node_disk_type" {
 variable "boot_disk_kms_key" {
   default = null
 }
+variable "master_authorized_networks" {
+  type    = list(string)
+  default = []
+}

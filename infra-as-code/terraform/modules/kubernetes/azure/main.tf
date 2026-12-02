@@ -1,9 +1,32 @@
+# AZU-0041: the API server stays reachable from anywhere unless
+# var.api_server_authorized_ip_ranges is set. The one-click workflow runs
+# Terraform/helmfile from GitHub-hosted runners (no fixed egress IP), and the
+# unified/demo clusters are operated the same way, so restricting by default
+# would cut off the deploy path. Set the variable per environment to lock it down.
+# AZU-0043: network policy is opt-in via var.network_policy. Turning it on for an
+# existing cluster reimages every node pool, so the default keeps today's "none".
+#trivy:ignore:AZU-0041
+#trivy:ignore:AZU-0043
 resource "azurerm_kubernetes_cluster" "aks" {
   name                = var.name
   location            = var.location
   resource_group_name = var.resource_group
   dns_prefix          = var.name
   kubernetes_version  = var.kubernetes_version
+
+  # Kubernetes RBAC (AZU-0042). This was already the provider default, so it is a
+  # no-op for existing clusters; it is set explicitly so it can't be turned off.
+  role_based_access_control_enabled = true
+
+  # Restrict the public API server to these CIDRs (AZU-0041). Empty list = no
+  # restriction (current behaviour). Remember to include the NAT gateway IP if
+  # anything inside the cluster calls the public API endpoint.
+  dynamic "api_server_access_profile" {
+    for_each = length(var.api_server_authorized_ip_ranges) > 0 ? [1] : []
+    content {
+      authorized_ip_ranges = var.api_server_authorized_ip_ranges
+    }
+  }
 
   # Always-on SYSTEM node pool (small: 2 vCPU / 4 GiB by default).
   # AKS requires at least one System node running at all times to host kube-system
@@ -31,6 +54,7 @@ resource "azurerm_kubernetes_cluster" "aks" {
 
   network_profile {
     network_plugin = "azure"
+    network_policy = var.network_policy       # null = none (current behaviour)
     outbound_type  = "userAssignedNATGateway" # Use NAT Gateway
     dns_service_ip = "10.2.0.10"
     service_cidr   = "10.2.0.0/16"

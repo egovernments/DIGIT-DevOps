@@ -10,6 +10,10 @@ resource "azurerm_resource_group" "resource_group" {
   }
 }
 
+# AZU-0012: Terraform reads/writes state from CI runners and laptops with no fixed
+# IP, so a default-deny network rule would block every plan/apply. Blob public
+# access is already disabled and the container is private.
+#trivy:ignore:AZU-0012
 resource "azurerm_storage_account" "tfstate" {
   name                            = var.storage_account_name
   resource_group_name             = azurerm_resource_group.resource_group.name

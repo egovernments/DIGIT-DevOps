@@ -241,4 +241,24 @@ variable "public_assets_container_name" {
   default     = "public-assets"
 }
 
+# ---------------------------------------------------------------------------
+# Optional security hardening. Defaults keep existing clusters unchanged.
+# ---------------------------------------------------------------------------
 
+# CIDRs allowed to reach the AKS API server, e.g. ["203.0.113.10/32"].
+# Empty = reachable from anywhere (current behaviour). Whoever runs Terraform,
+# helmfile or kubectl (including CI runners) must be inside these ranges.
+variable "api_server_authorized_ip_ranges" {
+  description = "CIDRs allowed to reach the AKS API server. Empty = unrestricted."
+  type        = list(string)
+  default     = []
+}
+
+# Network policy engine: "calico", "azure" or "cilium" (cilium also needs
+# the Cilium dataplane). null = none (current behaviour). Enabling it on an
+# existing cluster reimages all node pools - plan a maintenance window.
+variable "network_policy" {
+  description = "AKS network policy engine (calico/azure/cilium). null = none."
+  type        = string
+  default     = null
+}

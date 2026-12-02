@@ -13,18 +13,14 @@ global:
   # Shared digit-3.0 gateway host (same as core-3-0/studio-3-0); gateway-sync builds the
   # Kong routes on this host, so the service Ingresses must match it.
   domain: digit-3.unified-dev.digit.org
-
 # ==========================================================================
 #  CLUSTER-CONFIGS
 #  Namespaces, shared config, service-host maps and secrets
 # ==========================================================================
-
 cluster-configs:
   chart-version: "3.1.1"
-
   namespaces:
     create: false
-
   configmaps:
     egov-config:
       namespace: [hcm-3-0]
@@ -46,7 +42,6 @@ cluster-configs:
         spring-datasource-tomcat-max-active: "2"
         otel-tracing-export-otlp-endpoint: http://open-telemetry-opentelemetry-collector.monitoring:4318/v1/traces
         platform-tenant: default
-
     egov-service-host:
       namespace: [hcm-3-0]
       data:
@@ -76,18 +71,19 @@ cluster-configs:
         facility: "http://facility.hcm-3-0:8080/"
         product: "http://product.hcm-3-0:8080/"
         project-factory: "http://project-factory.hcm-3-0:8080/"
-
   secrets:
     db:
       namespace: [hcm-3-0]
     project-factory:
       namespace: [hcm-3-0]
-
+    # SSH deploy key for the persister's config-sync (HCMNXT is private); keys ssh + known_hosts
+    # in hcm-3.0-secrets.yaml. Rendered only once those values exist.
+    git-creds:
+      namespace: [hcm-3-0]
 # ==========================================================================
 #  HCM SERVICES
 #  Application micro-services (alphabetical)
 # ==========================================================================
-
 facility: # Facility master data & project mapping
   chart-version: "3.0.1"
   replicas: 1
@@ -98,26 +94,50 @@ facility: # Facility master data & project mapping
       enabled: true
       image:
         tag: 'master-c1dc738'
+      # The HCM migrate.sh runs Flyway once per schema in SCHEMA_NAME; without it no migration runs.
+      extraEnv: |
+        - name: SCHEMA_NAME
+          value: public
   ingress:
     enabled: true
     gateway: true
     additionalAnnotations: |
       cert-manager.io/cluster-issuer: letsencrypt-prod
-
+persister: # Kafka -> Postgres persister: writes HCM records (product, facility) to coredb
+  # chart-version / image.tag are written by Kargo on promotion (the app appears after the first one).
+  # Kafka + DB come from egov-config above: kafka-kraft-controller-headless.backbone-3-0:9092,
+  # postgresql-18-rw.backbone-3-0:5432/coredb.
+  replicas: 1
+  configSync:
+    enabled: true
+    repo: "git@github.com:egovernments/HCMNXT.git"
+    ref: "develop"
+    link: "hcmnxt"
+  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml"
 product: # Product & product-variant master data
   chart-version: "3.0.1"
   replicas: 1
+  extraEnv:
+    app: |
+      - name: HCM_HTTP_PROPAGATION_ENABLED
+        value: "false"
+      - name: DIGIT_IDGEN_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: idgen }
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'develop-3573df4'
+        tag: 'develop-3404e41'
+      # The HCM migrate.sh runs Flyway once per schema in SCHEMA_NAME; without it no migration runs.
+      extraEnv: |
+        - name: SCHEMA_NAME
+          value: public
   ingress:
     enabled: true
     gateway: true
   image:
-    tag: 'develop-3573df4'
-
+    tag: 'develop-3404e41'
 project-factory: # Campaign setup (projects / facilities / resources)
   chart-version: "3.0.1"
   replicas: 1
@@ -128,6 +148,10 @@ project-factory: # Campaign setup (projects / facilities / resources)
       enabled: true
       image:
         tag: 'master-product-2.2.1-76ce514'
+      # The HCM migrate.sh runs Flyway once per schema in SCHEMA_NAME; without it no migration runs.
+      extraEnv: |
+        - name: SCHEMA_NAME
+          value: public
   ingress:
     enabled: true
     gateway: true

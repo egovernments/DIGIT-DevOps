@@ -108,6 +108,12 @@ cluster-configs:
       name: postgresql-18-superuser-db
       type: kubernetes.io/basic-auth
       namespace: [backbone-3-0]
+    # Read-only role coreread (pg_read_all_data), used by the pgAdmin READ server;
+    # CNPG sets its password from this Secret. Value in core-3.0-secrets.yaml.
+    postgresql-18-read:
+      name: postgresql-18-read-db
+      type: kubernetes.io/basic-auth
+      namespace: [backbone-3-0]
     # KRaft cluster id; value in core-3.0-secrets.yaml.
     kafka-kraft-cluster-id:
       name: kafka-kraft-cluster-id
@@ -204,6 +210,12 @@ employee:  # Employee service
 
 filestore:  # File storage (S3 / Blob / MinIO)
   chart-version: 3.1.4
+  # Chart default is AWS S3 ap-south-1; this environment's object storage is the in-cluster MinIO
+  # (backbone-3-0, #5815). Credentials: secret `minio` in core-3-0, keys accesskey/secretkey (MinIO creds).
+  # Bucket `digit-filestore-bucket` must exist in MinIO (filestore does not create it).
+  s3-endpoint: "minio.backbone-3-0:9000"
+  s3-use-ssl: "false"
+  s3-region: "us-east-1"
   initContainers:
     dbMigration:
       enabled: true
@@ -265,6 +277,16 @@ localization:  # Localization / i18n
         value: "10000"
 
 mdms-v2:  # Master Data Management v2
+  # Chart default: heap -Xmx512m inside a 512Mi limit (no room for metaspace/threads/buffers) and 200m CPU
+  # → OOMKilled under large reads (e.g. Studio loading all service designs) and slow restarts fail liveness.
+  heap: "-Xmx640m -Xms256m"
+  resources: |
+    requests:
+      cpu: "200m"
+      memory: "1Gi"
+    limits:
+      cpu: "500m"
+      memory: "1Gi"
   extraEnv:
     app: |
       - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT
@@ -315,6 +337,14 @@ notify:  # Notification dispatch
 
 otp:  # Login OTP
   vault-enabled: "true"
+  # Chart default reads key `notification` (old service, no /notify/v3/notifications) → every OTP generate 503s.
+  extraEnv:
+    app: |
+      - name: NOTIFY_BASE_URL
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: notify
   initContainers:
     dbMigration:
       enabled: true
@@ -540,6 +570,16 @@ postgresql-18:  # In-cluster Postgres 18
         replication: true
         passwordSecret:
           name: postgresql-18-db
+      # Read-only login for pgAdmin's postgresql-18 READ server: reads every table in
+      # every database (pg_read_all_data), writes nothing. Password: postgresql-18-read-db.
+      - name: coreread
+        ensure: present
+        login: true
+        inherit: true
+        inRoles:
+          - pg_read_all_data
+        passwordSecret:
+          name: postgresql-18-read-db
     initdb:
       # owner MUST equal the username in postgresql-18-db; initdb runs ONCE.
       database: coredb

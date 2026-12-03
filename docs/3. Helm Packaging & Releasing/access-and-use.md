@@ -3,6 +3,33 @@
 How to consume a published chart, and the form-driven release process that governs how
 charts get published.
 
+## Which repo does my change belong in?
+
+Most environment work never touches the chart repo. You release a chart only when chart
+behaviour changes; everything else - versions, image tags, values, secrets, wiring - is set
+here in DIGIT-DevOps.
+
+| You want to change | Repo | Release a chart? |
+|--------------------|------|------------------|
+| Chart behaviour (templates, default values, chart version) | **helm-charts** | **Yes** - [release SOP](https://github.com/egovernments/helm-charts/blob/master/docs/release-sop.md) |
+| The `common` library | **helm-charts** | **Yes - first**, before dependents |
+| The chart **version** or **image tag** an environment runs | **DIGIT-DevOps** `environments/<env>.yaml` | **No** - Kargo writes it; you promote Freight |
+| An environment override, config **value**, or secret **value** | **DIGIT-DevOps** (`environments/<env>.yaml`, SOPS secrets file) | **No** |
+| Wire a newly published chart into an environment (Kargo service + Freight, appset, env block) | **DIGIT-DevOps** | **No** |
+
+> **A new image build never needs a chart release on a Kargo environment.** The tag flows into
+> the env file automatically; you release a chart only when a file under `charts/` in the chart
+> repo changes. See helm-charts' [Do I need to release a chart?](https://github.com/egovernments/helm-charts/blob/master/docs/packaging-and-releasing.md#do-i-need-to-release-a-chart).
+
+> **`cluster-configs` has two forms.** Where an environment consumes the **published**
+> `digit3/cluster-configs` chart, a new config key or Secret declaration is a **helm-charts**
+> release. Where it still uses the **in-repo** `deploy-as-code/helm/charts/cluster-configs`
+> (for example **digit-lts** today), that same change is a **DIGIT-DevOps** PR, not a release.
+> Check which one your environment uses before you decide.
+
+For the full source-to-running-pod path of a new service, follow the ordered spine in
+[Onboarding a new service](<../Onboarding a new service.md>).
+
 ## Consuming a published chart
 
 Add the module as a Helm repo, then install any chart in it:

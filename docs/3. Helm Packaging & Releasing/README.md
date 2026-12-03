@@ -54,6 +54,10 @@ Every DIGIT layer is now packaged this way - application services (`core`, `cres
    `helm.digit.org/<project>/<module>/<service>`. You never run `helm package` or cut a
    tag by hand.
 
+> **Not sure your change needs a chart release?** Most environment work does not - see
+> [Which repo does my change belong in?](access-and-use.md#which-repo-does-my-change-belong-in).
+> A new image or an environment value is set in the env file, not by releasing a chart.
+
 ## This section
 
 | Doc | Read it when you want to... |

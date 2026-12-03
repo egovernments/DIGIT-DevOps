@@ -12,16 +12,16 @@ jobs:
   guard-image-tags:
     runs-on: ubuntu-latest
     steps:
-      # image.tag in the crest/studio env files is Kargo-owned; it may only change via a
+      # image.tag in the crest/studio/lpms env files is Kargo-owned; it may only change via a
       # Kargo promotion or an authorised direct commit, never a pull request.
-      - name: Block image.tag edits in crest/studio env files
+      - name: Block image.tag edits in crest/studio/lpms env files
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          FILES="deploy-as-code/helm/environments/crest-lts.yaml deploy-as-code/helm/environments/digit-studio-lts.yaml"
+          FILES="deploy-as-code/helm/environments/crest-lts.yaml deploy-as-code/helm/environments/digit-studio-lts.yaml deploy-as-code/helm/environments/lpms-lts.yaml"
           fail=0
           for f in $FILES; do
             patch="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq ".[] | select(.filename==\"$f\") | .patch" || true)"
@@ -37,7 +37,7 @@ jobs:
             fi
           done
           if [ "$fail" -ne 0 ]; then
-            echo "image.tag in the crest/studio env files is owned by Kargo promotions."
+            echo "image.tag in the crest/studio/lpms env files is owned by Kargo promotions."
             echo "It may change only via a Kargo promotion or an authorised direct commit, not a PR."
             exit 1
           fi

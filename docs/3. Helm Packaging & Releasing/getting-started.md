@@ -85,10 +85,16 @@ overridden in `environments/<env>.yaml`.
 `common.image` resolves the image tag from `global.mode` (default `prod`):
 
 - **prod** (default): the tag is always the chart's `Chart.AppVersion`; `image.tag` in
-  `values.yaml` is ignored. Set `appVersion` to the real CI build tag (e.g.
-  `dev-flyway-7068862`); it drives both the service image and the `<service>-db`
-  init-image.
+  `values.yaml` is ignored. Set `appVersion` to a **production** tag - a release tag (e.g.
+  `v1.2.0`) or `master-<commit>`, never a `dev-*`/`snapshot`/`latest` tag; it drives both the
+  service image and the `<service>-db` init-image.
 - **dev**: uses `.Values.image.tag` if set, else falls back to `appVersion`.
+
+> **What a production release must handle.** Publishing a chart is a production release, so
+> `appVersion` must be a production tag (a release tag or `master-<commit>`), never `dev-*`. The
+> `appversion-policy` CI check fails a PR that pins a dev tag. A dev build is a deploy-time override
+> (`global.mode: dev` + `image.tag`), not a chart publish. Source of truth:
+> [helm-charts/docs/release-sop.md #1](https://github.com/egovernments/helm-charts/blob/master/docs/release-sop.md#1-image-tag-policy-read-first).
 
 In normal operation set `appVersion` and leave `image.tag` out. On digit-lts Kargo does
 the pinning for you (see [Kargo Promotions](<../4. Kargo Promotions/>)): it writes the image

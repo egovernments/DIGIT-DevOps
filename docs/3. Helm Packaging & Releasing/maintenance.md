@@ -94,7 +94,8 @@ a changelog entry appear on `helm.digit.org/<project>/<module>/`, and the tracea
 | Form lists charts you did not change | branch off a stale `master`; `git fetch origin master && git rebase origin/master && git push --force-with-lease`. |
 | `require-label` red | no Release ticked, two ticked, or two modules/projects in one PR; tick exactly one and split per module. |
 | `helm dependency build` 404 for `common` | the pinned `common` version is not published or the `repository:` URL is wrong; publish `common` first and pin a real version. |
-| Deploys the wrong image tag (or `1.16.0`) | `appVersion` left at the `helm create` default; set it to the real CI build tag. |
+| Deploys the wrong image tag (or `1.16.0`) | `appVersion` left at the `helm create` default; set it to a production tag (a release tag or `master-<commit>`). |
+| `appversion-policy` red | a changed chart's `appVersion` is a non-production tag (e.g. `dev-*`); set it to a release tag or `master-<commit>` ([helm-charts release-sop.md #1](https://github.com/egovernments/helm-charts/blob/master/docs/release-sop.md#1-image-tag-policy-read-first)). |
 | Published under `digit-<name>` | the `Chart.yaml` `name:` kept the `digit-` prefix; strip it (see above). |
 | Health probe `/<context>/<context>/health` | the context was baked into the probe path; set both probe paths to just `/health`. |
 | Write-back to `master` fails with `protected branch hook declined` | the release bot's `GITHUB_TOKEN` cannot pass required checks; the version bump write-back needs a GitHub App / PAT bypass actor. Versioning itself still works (computed from the registry). |

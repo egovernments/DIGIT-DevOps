@@ -107,16 +107,19 @@ When you open or push to a PR, a workflow diffs your branch against `master`, fi
 
 ### The gate and required checks
 
-Three required status checks must be green before a chart PR can merge to `master`:
+Four checks run on a chart PR and should be green before it merges:
 
 | Check | Passes when |
 |-------|-------------|
 | `require-label` | the PR changes exactly one project + one module and the form has exactly one Release option ticked (or the PR has no chart changes). |
 | `lint-template` | `helm lint` + `helm template` succeed on every changed chart. |
 | `image-check` | every image each changed chart references actually exists in its registry. |
+| `appversion-policy` | each changed chart's `Chart.yaml` `appVersion` is a **production** tag (`master-<commit>` or a release/semver tag), not a `dev-*`/`snapshot`/`latest` tag. |
 
-`enforce_admins` is on; satisfy the checks like everyone else rather than disabling
-protection. All three auto-pass on PRs with no chart changes.
+`require-label` and `lint-template` are branch-protection-required on `master` (with a per-module
+licence check); `image-check` and `appversion-policy` run on every chart PR and go red on a violation.
+`enforce_admins` is on; satisfy the checks rather than disabling protection. All auto-pass on PRs with
+no chart changes.
 
 ### What happens on merge
 

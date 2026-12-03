@@ -38,7 +38,7 @@ name: <service>                  # MUST match the directory and registry name; s
 description: <one short line>     # shown on the registry site; a real sentence
 type: application
 version: 3.0.0                    # seed baseline
-appVersion: "dev-flyway-7068862" # the REAL image tag; drives the service + <service>-db images in prod mode
+appVersion: "master-b66f90b"     # PRODUCTION tag only (release tag or master-<commit>, never dev-*); drives the service + <service>-db images in prod mode
 dependencies:
   - name: common
     version: 3.1.1               # a common version that is ALREADY published
@@ -49,8 +49,9 @@ dependencies:
 
 `global.mode` (default `prod`) decides the tag. In `prod` the tag is always
 `Chart.AppVersion` and `image.tag` is ignored; in `dev` it uses `image.tag` if set. Set
-`appVersion` to the real CI build tag from [Code Build](<../2. Code Build/>); never leave a
-`helm create` default (`1.16.0`). Two services carry their own tags: `keycloak` and
+`appVersion` to a **production** tag from [Code Build](<../2. Code Build/>) - a release tag (e.g.
+`v1.2.0`) or `master-<commit>`, never a `dev-*` tag (the `appversion-policy` check rejects it) and
+never a `helm create` default (`1.16.0`). Two services carry their own tags: `keycloak` and
 `kong`.
 
 ### Ingress: the `gateway` flag

@@ -205,6 +205,15 @@ public-service-init:
   # A tenant's schema is created when account publishes account-migration; deploy Studio before
   # creating the tenant. A tenant that existed before needs one in-cluster POST /internal/migrate.
   tenant-migration-enabled: true
+  # Kong (gateway-sync): the chart's annotation plus the two tenant-onboarding paths without auth
+  # plugins. The Setup Studio page calls them before the tenant's Studio access rules exist (the run
+  # writes them); public-service-init verifies the token itself (realm keys, tenant = token's realm,
+  # SUPERUSER to start a run). Replaces the chart's additionalAnnotations string, so it repeats
+  # route-auth. Moves into the chart once it has a production appVersion.
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: protected
+      gateway/open-paths: "~/public-service-init/v1/onboarding/_onboard-tenant$ (POST),~/public-service-init/v1/onboarding/_status$ (GET)"
   keycloak-client-secret:
     name: studio-keycloak
     key: client-secret
@@ -232,6 +241,28 @@ public-service-init:
           configMapKeyRef:
             name: egov-service-host
             key: localization
+      # Tenant onboarding (Enable Studio, public-service-init 3.0 builds with /v1/onboarding):
+      # the account check, the document categories, notify templates and pdf-v3 tables.
+      - name: DIGIT3_ACCOUNT_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: account
+      - name: DIGIT3_FILESTORE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: filestore
+      - name: NOTIFY_BASE_URL
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: notify
+      - name: EGOV_PDF_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: pdf-service
   image:
     tag: studio-digit3-migration-f90dad4
   initContainers:

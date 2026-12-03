@@ -70,6 +70,7 @@ cluster-configs:
         # hcm-3-0
         facility: "http://facility.hcm-3-0:8080/"
         product: "http://product.hcm-3-0:8080/"
+        project: "http://project.hcm-3-0:8080/"
         project-factory: "http://project-factory.hcm-3-0:8080/"
   secrets:
     db:
@@ -115,7 +116,7 @@ facility: # Facility master data & project mapping
     gateway: true
     additionalAnnotations: |
       cert-manager.io/cluster-issuer: letsencrypt-prod
-persister: # Kafka -> Postgres persister: writes HCM records (product, facility) to coredb
+persister: # Kafka -> Postgres persister for HCM records
   # chart-version / image.tag are written by Kargo on promotion (the app appears after the first one).
   # Kafka + DB come from egov-config above: kafka-kraft-controller-headless.backbone-3-0:9092,
   # postgresql-18-rw.backbone-3-0:5432/coredb.
@@ -125,7 +126,7 @@ persister: # Kafka -> Postgres persister: writes HCM records (product, facility)
     repo: "git@github.com:egovernments/HCMNXT.git"
     ref: "develop"
     link: "hcmnxt"
-  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml"
+  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml"
   chart-version: '3.0.0'
   image:
     tag: 'v2.9.2-4a60f20'
@@ -153,6 +154,17 @@ product: # Product & product-variant master data
     gateway: true
   image:
     tag: 'develop-7b7b177'
+project:
+  # The first Project promotion supplies the chart version and both image tags.
+  # Tenant HCMNXT has no HCM-ATTENDANCE.AttendanceSessions MDMS data yet, and Project create
+  # fails without it. Turn this back on once that data exists.
+  extraEnv:
+    app: |
+      - name: PROJECT_ATTENDANCE_FEATURE_ENABLED
+        value: "false"
+  ingress:
+    enabled: true
+    gateway: true
 project-factory: # Campaign setup (projects / facilities / resources)
   chart-version: "3.0.1"
   replicas: 1
@@ -179,6 +191,11 @@ project-factory: # Campaign setup (projects / facilities / resources)
       extraEnv: |
         - name: SCHEMA_NAME
           value: public
+  ingress:
+    enabled: true
+    gateway: true
+stock:
+  # Promote after verifying Project and its facility links.
   ingress:
     enabled: true
     gateway: true

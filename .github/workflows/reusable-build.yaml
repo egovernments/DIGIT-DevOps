@@ -212,15 +212,20 @@ jobs:
       # Fetch the central Trivy exception policy from the engine at the same pinned
       # commit the caller resolved (reusable-build-v1 -> job_workflow_sha), so accepted
       # CVEs in .trivy/reusable-build.trivyignore.yaml are suppressed from this scan.
+      # A single raw fetch (not a nested checkout) keeps the path deterministic for
+      # the Trivy action's ignorefile resolution.
       - name: Fetch Trivy exception policy
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          repository: ${{ needs.resolve-config.outputs.engine_repo }}
-          ref: ${{ github.job_workflow_sha }}
-          sparse-checkout: .trivy/reusable-build.trivyignore.yaml
-          sparse-checkout-cone-mode: false
-          path: .scan-policy
-          persist-credentials: false
+        env:
+          ENGINE_REPO: ${{ needs.resolve-config.outputs.engine_repo }}
+          ENGINE_SHA: ${{ github.job_workflow_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p .scan-policy
+          curl -fsSL \
+            "https://raw.githubusercontent.com/${ENGINE_REPO}/${ENGINE_SHA}/.trivy/reusable-build.trivyignore.yaml" \
+            -o .scan-policy/reusable-build.trivyignore.yaml
+          echo "Trivy exception policy ($ENGINE_REPO @ ${ENGINE_SHA}):"
+          ls -l .scan-policy/reusable-build.trivyignore.yaml
 
       - name: Trivy filesystem scan (code)
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
@@ -236,7 +241,7 @@ jobs:
           output: code-scan.json
           exit-code: '0'
           hide-progress: true
-          trivyignores: .scan-policy/.trivy/reusable-build.trivyignore.yaml
+          trivyignores: .scan-policy/reusable-build.trivyignore.yaml
 
       # Mint a GitHub App token for the gh-pages push when the caller supplies
       # App creds — needed where repo rulesets block github-actions[bot] from
@@ -325,14 +330,17 @@ jobs:
       # (see the code-scan job). Only needed when the image scan runs.
       - name: Fetch Trivy exception policy
         if: ${{ inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-        with:
-          repository: ${{ needs.resolve-config.outputs.engine_repo }}
-          ref: ${{ github.job_workflow_sha }}
-          sparse-checkout: .trivy/reusable-build.trivyignore.yaml
-          sparse-checkout-cone-mode: false
-          path: .scan-policy
-          persist-credentials: false
+        env:
+          ENGINE_REPO: ${{ needs.resolve-config.outputs.engine_repo }}
+          ENGINE_SHA: ${{ github.job_workflow_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p .scan-policy
+          curl -fsSL \
+            "https://raw.githubusercontent.com/${ENGINE_REPO}/${ENGINE_SHA}/.trivy/reusable-build.trivyignore.yaml" \
+            -o .scan-policy/reusable-build.trivyignore.yaml
+          echo "Trivy exception policy ($ENGINE_REPO @ ${ENGINE_SHA}):"
+          ls -l .scan-policy/reusable-build.trivyignore.yaml
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
@@ -386,7 +394,7 @@ jobs:
           output: image-app.json
           exit-code: '0'
           hide-progress: true
-          trivyignores: .scan-policy/.trivy/reusable-build.trivyignore.yaml
+          trivyignores: .scan-policy/reusable-build.trivyignore.yaml
 
       - name: Trivy image scan (database)
         if: ${{ inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' && needs.resolve-config.outputs.db_work_dir != '' }}
@@ -403,7 +411,7 @@ jobs:
           output: image-db.json
           exit-code: '0'
           hide-progress: true
-          trivyignores: .scan-policy/.trivy/reusable-build.trivyignore.yaml
+          trivyignores: .scan-policy/reusable-build.trivyignore.yaml
 
       # Mint a GitHub App token for the gh-pages push when the caller supplies
       # App creds (repo rulesets may block github-actions[bot]); no creds → skip

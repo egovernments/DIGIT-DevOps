@@ -72,4 +72,4 @@ components. Prefer the narrowest scope that fixes the false block.
 
 | CVE | Severity (scanner / vendor) | Why accepted | Added | Expires | Reference |
 |---|---|---|---|---|---|
-| CVE-2026-47884 | CRITICAL / MEDIUM | Spring `XsltView` SSRF/RCE; not exploitable (no XsltView in any repo); only Spring Boot 4 fixes it; interim acceptance pending that migration | 2026-12-04 | 2027-03-04 | eGov RFD thread "Handling CVE-2026-47884 across 60 Java microservices" |
+| CVE-2026-47884 | CRITICAL / MEDIUM | Spring `XsltView` SSRF/RCE; not exploitable (no XsltView in any repo); only Spring Boot 4 fixes it; interim acceptance pending that migration | 2026-12-04 | 2027-03-31 | eGov RFD thread "Handling CVE-2026-47884 across 60 Java microservices" |

@@ -52,6 +52,20 @@ The image scan publishes to the caller's `gh-pages/security/trivy` via
 `.trivy/dashboard/publish.sh` (app + db findings under one service), regardless of
 the gate result.
 
+## Accepted-risk exceptions
+
+A specific CVE can be accepted (e.g. a finding that is not exploitable in our code
+while the real fix is scheduled) so it stops blocking the gate. These exceptions
+are **not** edited into this workflow. They live in a single documented file in the
+engine repo, `.trivy/reusable-build.trivyignore.yaml`, each entry carrying a
+`statement` (why) and an `expired_at` date, governed by `.trivy/README.md`.
+
+The engine fetches that file at its own pinned commit (`reusable-build-v1` ->
+`job_workflow_sha`) and passes it to every Trivy scan via `trivyignores`. A
+suppressed CVE drops out of the CRITICAL count, so editing that one file and letting
+the moving tag advance applies the exception to **every** consumer, with no per-repo
+change. See `.trivy/README.md` to add, scope, or retire an exception.
+
 ## Building all services
 
 The engine builds **one** service per call. The caller (`code-build.yaml`) fans out:

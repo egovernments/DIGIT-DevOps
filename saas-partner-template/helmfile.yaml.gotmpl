@@ -1,0 +1,68 @@
+# DIGIT SaaS deploy entry for a partner repo. Copy it unchanged next to the environments/ folder
+# (partner repo layout and usage: README.md next to this file in egovernments/helm-charts,
+# helmfile/digit3-saas/partner/).
+#
+# The environment file has the usual DIGIT layout (global + one block of Helm values per service)
+# plus one section, deployment:, saying what to deploy from where.
+#
+# It reads one environment and hands it to the DIGIT SaaS master helmfile, which comes from
+# egovernments/helm-charts at the environment's helm-charts-ref. All deployment logic lives
+# there; this repo only says what to deploy (environments/), plus its own charts and helmfiles.
+#
+#   DIGIT_ENV=<env>                 the environment's files, merged in this order (later wins):
+#                                     environments/<env>.yaml                 one file (optional if the folder exists)
+#                                     environments/<env>/*.yaml|*.yml         split files, in name order (optional)
+#                                     secrets: environments/<env>-secrets.yaml and every file in the folder whose
+#                                     name contains "secrets" - after all values. SOPS-encrypted -> decrypted with
+#                                     helm-secrets + sops; not encrypted -> read as plain values (local tests or a
+#                                     private repo). Other files in the folder (README.md, ...) are ignored.
+#   DIGIT_HELM_CHARTS_DIR=<path>    optional: a local helm-charts checkout instead of helm-charts-ref
+#                                   (testing a helm-charts change before it is merged)
+#
+#   DIGIT_ENV=dev helmfile list | diff | apply      (-l product=core, -l name=workflow, ...)
+{{- $env := requiredEnv "DIGIT_ENV" }}
+{{- $file := printf "environments/%s.yaml" $env }}
+{{- $dir := printf "environments/%s" $env }}
+{{- /* values files, then secrets files (plain ones as values, SOPS-encrypted ones as secrets) */}}
+{{- $values := list }}
+{{- $secretFiles := list }}
+{{- if isFile $file }}{{ $values = append $values $file }}{{ end }}
+{{- with printf "environments/%s-secrets.yaml" $env }}{{ if isFile . }}{{ $secretFiles = append $secretFiles . }}{{ end }}{{ end }}
+{{- if isDir $dir }}
+{{- range $f := readDir $dir | sortAlpha }}
+{{- if regexMatch "\\.ya?ml$" $f }}
+{{- if contains "secrets" (base $f) }}{{ $secretFiles = append $secretFiles $f }}{{ else }}{{ $values = append $values $f }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if not $values }}{{ fail (printf "DIGIT_ENV=%s: no environment files (%s or %s/*.yaml)" $env $file $dir) }}{{ end }}
+{{- $encrypted := list }}
+{{- range $f := $secretFiles }}
+{{- if regexMatch "(?m)^sops:" (readFile $f) }}{{ $encrypted = append $encrypted $f }}{{ else }}{{ $values = append $values $f }}{{ end }}
+{{- end }}
+environments:
+  default:
+    values:
+{{- range $values }}
+      - {{ . }}
+{{- end }}
+{{- with $encrypted }}
+    secrets:
+{{- range . }}
+      - {{ . }}
+{{- end }}
+{{- end }}
+---
+{{- $v := .Values }}
+{{- $local := env "DIGIT_HELM_CHARTS_DIR" }}
+{{- $ref := $v | get "deployment.helm-charts-ref" "" | toString }}
+{{- if and (not $local) (not $ref) }}{{ fail (printf "DIGIT_ENV=%s: deployment.helm-charts-ref is missing (a helm-charts tag or full commit SHA)" (requiredEnv "DIGIT_ENV")) }}{{ end }}
+helmfiles:
+  - path: {{ if $local }}{{ printf "%s/helmfile/digit3-saas/helmfile.yaml.gotmpl" $local | quote }}{{ else }}{{ printf "git::https://github.com/egovernments/helm-charts.git@helmfile/digit3-saas/helmfile.yaml.gotmpl?ref=%s" $ref | quote }}{{ end }}
+    values:
+      - {{ $v | toJson }}
+      - partnerDir: {{ exec "pwd" (list) | trim | quote }}
+        environment: {{ requiredEnv "DIGIT_ENV" | quote }}
+{{- if $local }}
+        deployment: {helm-charts-ref: local}
+{{- end }}

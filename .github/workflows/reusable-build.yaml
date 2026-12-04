@@ -6,6 +6,10 @@
 #   caller's gh-pages /security/trivy via .trivy/dashboard, with the app and db
 #   image findings combined under one service.
 # On non-default branches the scans are skipped and the image is built + pushed.
+# Accepted-risk CVE exceptions live in .trivy/reusable-build.trivyignore.yaml
+#   (governance: .trivy/README.md). The engine fetches that file at its own pinned
+#   commit and feeds it to every Trivy scan, so a suppressed CVE drops out of the
+#   gate count for every consumer without any per-repo edit.
 # Docs: docs/workflows/build.md
 name: Reusable Build
 
@@ -111,6 +115,7 @@ jobs:
       db_dockerfile: ${{ steps.cfg.outputs.db_dockerfile }}
       tag: ${{ steps.tag.outputs.tag }}
       do_scan: ${{ steps.policy.outputs.do_scan }}
+      engine_repo: ${{ steps.engine.outputs.repo }}
     steps:
       - name: Checkout caller repo
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -156,6 +161,15 @@ jobs:
           REF="${BUILD_BRANCH:-${GITHUB_REF##*/}}"
           echo "tag=${REF##*/}-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
+      # The engine's own repo (owner/name), parsed from the reusable-workflow ref,
+      # so the Trivy exception policy is fetched from the ENGINE (not the caller).
+      # job_workflow_ref = "owner/repo/.github/workflows/reusable-build.yaml@<ref>".
+      - name: Resolve engine repo
+        id: engine
+        env:
+          JWR: ${{ github.job_workflow_ref }}
+        run: echo "repo=${JWR%%/.github/*}" >> "$GITHUB_OUTPUT"
+
       # Scan policy: Trivy scans + gates only the branches in scan_branches
       # (the TRIVY_SCAN_BRANCHES repo var). When that list is empty, fall back to
       # the default branch only. Any other branch builds + pushes unscanned.
@@ -195,6 +209,19 @@ jobs:
         with:
           ref: ${{ inputs.build_branch }}
 
+      # Fetch the central Trivy exception policy from the engine at the same pinned
+      # commit the caller resolved (reusable-build-v1 -> job_workflow_sha), so accepted
+      # CVEs in .trivy/reusable-build.trivyignore.yaml are suppressed from this scan.
+      - name: Fetch Trivy exception policy
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: ${{ needs.resolve-config.outputs.engine_repo }}
+          ref: ${{ github.job_workflow_sha }}
+          sparse-checkout: .trivy/reusable-build.trivyignore.yaml
+          sparse-checkout-cone-mode: false
+          path: .scan-policy
+          persist-credentials: false
+
       - name: Trivy filesystem scan (code)
         uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
         env:
@@ -209,6 +236,7 @@ jobs:
           output: code-scan.json
           exit-code: '0'
           hide-progress: true
+          trivyignores: .scan-policy/.trivy/reusable-build.trivyignore.yaml
 
       # Mint a GitHub App token for the gh-pages push when the caller supplies
       # App creds — needed where repo rulesets block github-actions[bot] from
@@ -293,6 +321,19 @@ jobs:
         with:
           ref: ${{ inputs.build_branch }}
 
+      # Central Trivy exception policy, fetched from the engine at its pinned commit
+      # (see the code-scan job). Only needed when the image scan runs.
+      - name: Fetch Trivy exception policy
+        if: ${{ inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: ${{ needs.resolve-config.outputs.engine_repo }}
+          ref: ${{ github.job_workflow_sha }}
+          sparse-checkout: .trivy/reusable-build.trivyignore.yaml
+          sparse-checkout-cone-mode: false
+          path: .scan-policy
+          persist-credentials: false
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
 
@@ -345,6 +386,7 @@ jobs:
           output: image-app.json
           exit-code: '0'
           hide-progress: true
+          trivyignores: .scan-policy/.trivy/reusable-build.trivyignore.yaml
 
       - name: Trivy image scan (database)
         if: ${{ inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' && needs.resolve-config.outputs.db_work_dir != '' }}
@@ -361,6 +403,7 @@ jobs:
           output: image-db.json
           exit-code: '0'
           hide-progress: true
+          trivyignores: .scan-policy/.trivy/reusable-build.trivyignore.yaml
 
       # Mint a GitHub App token for the gh-pages push when the caller supplies
       # App creds (repo rulesets may block github-actions[bot]); no creds → skip

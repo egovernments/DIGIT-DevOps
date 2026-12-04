@@ -89,6 +89,8 @@ facility: # Facility master data & project mapping
   chart-version: "3.0.1"
   replicas: 1
   # The develop Facility code reads these DIGIT 3 URLs. Chart 3.0.1 sets only the legacy EGOV_* hosts.
+  # hcm-3-0 shares redis.backbone with the DIGIT 2 health namespace. The prefix keeps the Redis cache
+  # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142 (chart 3.0.1 has no value for it).
   extraEnv:
     app: |
       - name: DIGIT_IDGEN_BASE_URL
@@ -100,6 +102,8 @@ facility: # Facility master data & project mapping
       - name: DIGIT_SERVICES_MDMS_BASE_URL
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: mdms-v2 }
+      - name: HCM_CACHE_KEY_PREFIX
+        value: "hcm-3-0"
   image:
     tag: 'develop-7b7b177'
   initContainers:
@@ -133,6 +137,8 @@ persister: # Kafka -> Postgres persister for HCM records
 product: # Product & product-variant master data
   chart-version: "3.0.1"
   replicas: 1
+  # hcm-3-0 shares redis.backbone with the DIGIT 2 health namespace. The prefix keeps the Redis cache
+  # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142 (chart 3.0.1 has no value for it).
   extraEnv:
     app: |
       - name: HCM_HTTP_PROPAGATION_ENABLED
@@ -140,6 +146,8 @@ product: # Product & product-variant master data
       - name: DIGIT_IDGEN_BASE_URL
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: idgen }
+      - name: HCM_CACHE_KEY_PREFIX
+        value: "hcm-3-0"
   initContainers:
     dbMigration:
       enabled: true
@@ -159,6 +167,10 @@ project:
   # Tenant HCMNXT has no HCM-ATTENDANCE.AttendanceSessions MDMS data yet, and Project create
   # fails without it. Set this back to "true" once that data exists.
   attendance-feature-enabled: "false"
+  # hcm-3-0 shares redis.backbone with the DIGIT 2 health namespace. The prefix keeps the Redis cache
+  # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142 and chart 3.1.0
+  # (helm-charts #241).
+  cache-key-prefix: "hcm-3-0"
   ingress:
     enabled: true
     gateway: true
@@ -192,7 +204,11 @@ project-factory: # Campaign setup (projects / facilities / resources)
     enabled: true
     gateway: true
 stock:
-  # Promote after verifying Project and its facility links.
+  # Promote after verifying Project and its facility links, with a build that contains HCMNXT #141
+  # and #142, and chart 3.1.0 (helm-charts #241), so that the cache key prefix below applies.
+  # hcm-3-0 shares redis.backbone with the DIGIT 2 health namespace. The prefix keeps the Redis cache
+  # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142.
+  cache-key-prefix: "hcm-3-0"
   ingress:
     enabled: true
     gateway: true

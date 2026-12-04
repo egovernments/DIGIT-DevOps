@@ -115,7 +115,6 @@ jobs:
       db_dockerfile: ${{ steps.cfg.outputs.db_dockerfile }}
       tag: ${{ steps.tag.outputs.tag }}
       do_scan: ${{ steps.policy.outputs.do_scan }}
-      engine_repo: ${{ steps.engine.outputs.repo }}
     steps:
       - name: Checkout caller repo
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -161,15 +160,6 @@ jobs:
           REF="${BUILD_BRANCH:-${GITHUB_REF##*/}}"
           echo "tag=${REF##*/}-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
-      # The engine's own repo (owner/name), parsed from the reusable-workflow ref,
-      # so the Trivy exception policy is fetched from the ENGINE (not the caller).
-      # job_workflow_ref = "owner/repo/.github/workflows/reusable-build.yaml@<ref>".
-      - name: Resolve engine repo
-        id: engine
-        env:
-          JWR: ${{ github.job_workflow_ref }}
-        run: echo "repo=${JWR%%/.github/*}" >> "$GITHUB_OUTPUT"
-
       # Scan policy: Trivy scans + gates only the branches in scan_branches
       # (the TRIVY_SCAN_BRANCHES repo var). When that list is empty, fall back to
       # the default branch only. Any other branch builds + pushes unscanned.
@@ -209,22 +199,18 @@ jobs:
         with:
           ref: ${{ inputs.build_branch }}
 
-      # Fetch the central Trivy exception policy from the engine at the same pinned
-      # commit the caller resolved (reusable-build-v1 -> job_workflow_sha), so accepted
-      # CVEs in .trivy/reusable-build.trivyignore.yaml are suppressed from this scan.
-      # A single raw fetch (not a nested checkout) keeps the path deterministic for
-      # the Trivy action's ignorefile resolution.
+      # Fetch the central Trivy exception policy (.trivy/reusable-build.trivyignore.yaml)
+      # from the engine repo at the moving tag, so accepted CVEs are suppressed from this
+      # scan. A single raw fetch to a deterministic path; the github.job_workflow_*
+      # contexts are empty in a matrix reusable call, so the engine repo + ref are fixed.
       - name: Fetch Trivy exception policy
-        env:
-          ENGINE_REPO: ${{ needs.resolve-config.outputs.engine_repo }}
-          ENGINE_SHA: ${{ github.job_workflow_sha }}
         run: |
           set -euo pipefail
           mkdir -p .scan-policy
           curl -fsSL \
-            "https://raw.githubusercontent.com/${ENGINE_REPO}/${ENGINE_SHA}/.trivy/reusable-build.trivyignore.yaml" \
+            "https://raw.githubusercontent.com/egovernments/DIGIT-DevOps/reusable-build-v1/.trivy/reusable-build.trivyignore.yaml" \
             -o .scan-policy/reusable-build.trivyignore.yaml
-          echo "Trivy exception policy ($ENGINE_REPO @ ${ENGINE_SHA}):"
+          echo "Fetched Trivy exception policy:"
           ls -l .scan-policy/reusable-build.trivyignore.yaml
 
       - name: Trivy filesystem scan (code)
@@ -330,16 +316,13 @@ jobs:
       # (see the code-scan job). Only needed when the image scan runs.
       - name: Fetch Trivy exception policy
         if: ${{ inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
-        env:
-          ENGINE_REPO: ${{ needs.resolve-config.outputs.engine_repo }}
-          ENGINE_SHA: ${{ github.job_workflow_sha }}
         run: |
           set -euo pipefail
           mkdir -p .scan-policy
           curl -fsSL \
-            "https://raw.githubusercontent.com/${ENGINE_REPO}/${ENGINE_SHA}/.trivy/reusable-build.trivyignore.yaml" \
+            "https://raw.githubusercontent.com/egovernments/DIGIT-DevOps/reusable-build-v1/.trivy/reusable-build.trivyignore.yaml" \
             -o .scan-policy/reusable-build.trivyignore.yaml
-          echo "Trivy exception policy ($ENGINE_REPO @ ${ENGINE_SHA}):"
+          echo "Fetched Trivy exception policy:"
           ls -l .scan-policy/reusable-build.trivyignore.yaml
 
       - name: Set up Docker Buildx

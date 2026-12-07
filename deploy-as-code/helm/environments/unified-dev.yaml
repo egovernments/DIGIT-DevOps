@@ -1935,3 +1935,56 @@ kyverno:
       # stop/start while such a webhook exists, which broke the nightly scheduler.
       protectGenerationLabels:
         enabled: false
+  # -------------------------------------------------------------------------
+  # Adding your own policy
+  # -------------------------------------------------------------------------
+  # Everything under `digitPolicies` is ordinary chart values, so a new policy
+  # for THIS cluster alone is an entry here -- no chart change, no new chart
+  # version. Each key below becomes a ValidatingPolicy named `digit-<key>`.
+  #
+  # `digit-example-team-label` is a working reference, deliberately scoped to
+  # the `playground` namespace so it reports something real without touching
+  # the rest of the estate. Copy its shape; it is not meant to be enforced.
+  #
+  # Only `match` and `validations` are required. Action (Audit), failurePolicy
+  # (Ignore) and the excluded namespaces are inherited from the chart unless
+  # the entry overrides them.
+  #
+  # One trap worth knowing: if your CEL reads `request` at all -- the user, the
+  # operation, dry-run -- the entry MUST also set `background: false`. Those
+  # fields exist only on a live admission request, and a background scan
+  # errors against every object in the cluster without it. The policy then
+  # never reaches READY, and the only symptom is a policy stuck not-ready
+  # after the release.
+  #
+  # Full list of optional keys (category, exclude, matchConditions, variables)
+  # is in the chart: charts/digit3/security/kyverno/values.yaml in helm-charts.
+  digitPolicies:
+    extra:
+      example-team-label:
+        enabled: true
+        title: Workloads should name an owning team
+        description: >-
+          A reference policy, kept here so there is a working example to copy.
+          An unlabelled workload has nobody to ask about it when it starts
+          failing at 2am.
+        severity: low
+
+        # Scope. Omit this block entirely and the policy applies to every
+        # namespace except the ones the chart excludes.
+        namespaces:
+          include: [playground]
+
+        # Which resources the policy is asked about.
+        match:
+          - apiGroups: ["apps"]
+            apiVersions: ["v1"]
+            operations: [CREATE, UPDATE]
+            resources: [deployments, statefulsets]
+
+        # What must be true of them. `object` is the resource being admitted.
+        validations:
+          - expression: >-
+              has(object.metadata.labels) && 'team' in object.metadata.labels
+            message: >-
+              Set a `team` label naming who owns this workload.

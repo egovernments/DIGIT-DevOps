@@ -12,7 +12,18 @@ so a merge to `unified-uat` is enough — no manual `kubectl apply`.
 Manifests:
 - `argo-cd/unified-uat/security/security-dashboards-app-project.yaml` — AppProject, confined to the `security` namespace.
 - `argo-cd/unified-uat/security/security-dashboards-applications.yaml` — the two Applications.
-- `security-dashboards/values/unified-uat/*.yaml` — the Helm values.
+- `environments/security.yaml` — the Helm values (one file; both Applications load it, following the `environments/<env>.yaml` convention). `environments/security-secrets.yaml` is the SOPS companion (not yet committed — see Prerequisites).
+
+## Routing
+
+Single domain **`security.digit.org`**, path-based (nginx, cert `letsencrypt-prod`):
+
+| Path | App | How |
+|------|-----|-----|
+| `security.digit.org/defectdojo` | DefectDojo | `django.ingress.path=/defectdojo` + `DD_URL_PREFIX=defectdojo` (app is base-path aware) |
+| `security.digit.org/` | ThreatMapper console | its chart **hardcodes** the ingress path to `/`, and the UI is not base-path aware, so it takes the host root |
+
+The TLS cert for the host is issued once (cert-manager annotation on the DefectDojo ingress, secret `security-digit-org-tls`); the ThreatMapper ingress reuses that secret.
 
 ## Footprint
 
@@ -46,7 +57,7 @@ Create two databases + owners on `unified-uat-server`:
 | neo4j auth | `neo4j.secrets.NEO4J_AUTH` (`neo4j/<password>`) | supplied as a **SOPS-encrypted values overlay** added to the ThreatMapper Application's `valueFiles`; not committed here |
 
 > Confirm the backbone **Kafka** and **Redis** service DNS names and whether Redis
-> requires auth; update `redisServer` in `defectdojo.yaml` and the two external
+> requires auth; update `redisServer` in `environments/security.yaml` and the two external
 > secrets accordingly.
 
 ## Scope notes
@@ -55,7 +66,9 @@ Create two databases + owners on `unified-uat-server`:
   cluster-scoped is created — the console does registry/SBOM/API scans, not live
   runtime node scanning. Runtime scanning (cluster DaemonSet + ClusterRole) is a
   separate decision, outside this namespace-confined project.
-- **No public ingress yet.** Both run internal (ClusterIP); access via
-  `kubectl port-forward`. A Dex-GitHub + oauth2-proxy ingress is a follow-up PR.
+- **Ingress is open (no auth yet).** Both are reachable on `security.digit.org`
+  (see Routing). Authentication (Dex-GitHub + oauth2-proxy in front of the ingress)
+  is a follow-up PR — until then rely on DefectDojo's own login and ThreatMapper's
+  console login, and keep DNS off public resolvers if the env isn't meant to be open.
 - **Nightly stop/start:** the unified-uat scheduler stops the whole cluster outside
   ~08:30–21:00 IST weekdays, so these dashboards are up only in that window.

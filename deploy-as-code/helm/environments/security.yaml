@@ -1,0 +1,217 @@
+# Security dashboards env values (unified-uat) -- ONE file for both apps.
+# Argo CD loads this same file into each Application; Helm ignores keys a chart
+# doesn't know, and the two charts' top-level keys are disjoint (DefectDojo has no
+# global/kafka/redis/ingress; ThreatMapper has no host/django/celery), so there is
+# no collision. Both land in the `security` namespace on the securitypool node.
+#
+# Routing: single domain security.digit.org, path-based.
+#   security.digit.org/defectdojo  -> DefectDojo (DD_URL_PREFIX makes it base-path aware)
+#   security.digit.org/            -> ThreatMapper console (chart hardcodes ingress path "/")
+# TLS cert for the host is issued once (on the DefectDojo ingress); ThreatMapper's
+# ingress reuses the same secret.
+#
+# Secrets are NOT here. They live in the SOPS companion `security-secrets.yaml`
+# (Azure Key Vault) -- add it to each Application's valueFiles once created. See the
+# README. Prerequisite secrets in the `security` namespace:
+#   defectdojo-postgresql-specific  key postgresql-password
+#   deepfence-postgres-external / deepfence-kafka-external / deepfence-redis-external
+#   neo4j auth (neo4j.secrets.NEO4J_AUTH) via the SOPS overlay
+
+############################################################
+## DefectDojo (chart 1.9.74) -- CI/SBOM findings triage
+############################################################
+host: security.digit.org
+siteUrl: "https://security.digit.org/defectdojo"
+
+# Chart generates DD_SECRET_KEY + the admin credential into the `defectdojo` secret.
+createSecret: true
+
+# serve the whole app under /defectdojo so assets + redirects are prefix-correct
+extraEnv:
+  - name: DD_URL_PREFIX
+    value: defectdojo
+
+# ---- external PostgreSQL (Azure Flexible Server) ----
+postgresql:
+  enabled: false
+  auth:
+    username: defectdojo
+    database: defectdojo
+    existingSecret: defectdojo-postgresql-specific
+    secretKeys:
+      userPasswordKey: postgresql-password
+postgresServer: unified-uat-server.postgres.database.azure.com
+
+# ---- external Redis broker (backbone namespace) ----
+# NOTE: confirm the backbone Redis service DNS before merge.
+valkey:
+  enabled: false
+redisServer: redis-master.backbone.svc.cluster.local
+redisPort: 6379
+redisScheme: redis
+
+django:
+  replicas: 1
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    activateTLS: true
+    secretName: security-digit-org-tls
+    path: /defectdojo
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+      nginx.ingress.kubernetes.io/proxy-body-size: 200m
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+
+celery:
+  beat:
+    nodeSelector:
+      dedicated: security
+    tolerations:
+      - key: dedicated
+        operator: Equal
+        value: security
+        effect: NoSchedule
+  worker:
+    nodeSelector:
+      dedicated: security
+    tolerations:
+      - key: dedicated
+        operator: Equal
+        value: security
+        effect: NoSchedule
+
+initializer:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+
+############################################################
+## Deepfence ThreatMapper console (chart deepfence-console 2.5.8)
+## registry/SBOM scanning + threat graph. Sensor disabled => namespaced only.
+############################################################
+global:
+  imageTag: "2.5.8"
+  storageClass: "managed-csi" # Standard SSD, dynamic PVC provisioning
+  cluster_domain: "cluster.local"
+
+# No cluster-wide sensor: no DaemonSet, no ClusterRole -> everything stays namespaced.
+console_agents:
+  enabled: false
+
+# served at the root of security.digit.org (chart hardcodes ingress path "/")
+ingress:
+  enabled: true
+  class: nginx
+  host: security.digit.org
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 200m
+  tls:
+    - secretName: security-digit-org-tls # reuses the cert issued by the DefectDojo ingress
+      hosts:
+        - security.digit.org
+
+# ---- reuse shared infra (create:false + external secret) ----
+kafka:
+  create: false
+  secretName: deepfence-kafka-external
+redis:
+  create: false
+  secretName: deepfence-redis-external
+postgres:
+  create: false
+  secretName: deepfence-postgres-external
+
+# ---- in-cluster: neo4j (the only forced in-cluster DB) ----
+neo4j:
+  create: true
+  # neo4j.secrets.NEO4J_AUTH is injected via a SOPS overlay (see README) -- not here.
+  config:
+    NEO4J_server_memory_pagecache_size: 1024m # lowered from the 2600m default for low usage
+  resources:
+    limits:
+      cpu: "2000m"
+      memory: "3Gi" # capped so a scan burst cannot OOM the 16 GiB node
+    requests:
+      cpu: "500m"
+      memory: "1536Mi"
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+
+fileserver:
+  create: true # keep in-cluster MinIO (tiny)
+  volumeSize: 20G
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+
+# ---- stateless console services, all pinned to the securitypool ----
+router:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+server:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+worker:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+ingester:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+scheduler:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+ui:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule

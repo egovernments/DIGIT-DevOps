@@ -12,7 +12,7 @@ so a merge to `unified-uat` is enough — no manual `kubectl apply`.
 Manifests:
 - `argo-cd/unified-uat/security/security-dashboards-app-project.yaml` — AppProject, confined to the `security` namespace.
 - `argo-cd/unified-uat/security/security-dashboards-applications.yaml` — the two Applications.
-- `environments/security.yaml` — the Helm values (one file; both Applications load it, following the `environments/<env>.yaml` convention). `environments/security-secrets.yaml` is the SOPS companion (not yet committed — see Prerequisites).
+- `environments/security-defectdojo.yaml` and `environments/security-threatmapper.yaml` — the Helm values, in the `environments/` dir per convention. **One file per chart, not one shared file:** DefectDojo's chart hard-fails (`{{ fail }}`) if a top-level `redis:` key is present, and ThreatMapper's chart requires one — verified with `helm template`. `environments/security-secrets.yaml` is the SOPS companion (not yet committed — see Prerequisites).
 
 ## Routing
 
@@ -57,15 +57,19 @@ Create two databases + owners on `unified-uat-server`:
 | neo4j auth | `neo4j.secrets.NEO4J_AUTH` (`neo4j/<password>`) | supplied as a **SOPS-encrypted values overlay** added to the ThreatMapper Application's `valueFiles`; not committed here |
 
 > Confirm the backbone **Kafka** and **Redis** service DNS names and whether Redis
-> requires auth; update `redisServer` in `environments/security.yaml` and the two external
+> requires auth; update `redisServer` in `environments/security-defectdojo.yaml` and the two external
 > secrets accordingly.
 
 ## Scope notes
 
-- **ThreatMapper sensor is disabled** (`console_agents.enabled: false`) so nothing
-  cluster-scoped is created — the console does registry/SBOM/API scans, not live
-  runtime node scanning. Runtime scanning (cluster DaemonSet + ClusterRole) is a
-  separate decision, outside this namespace-confined project.
+- **ThreatMapper sensor is disabled** (`console_agents.enabled: false`) so the
+  runtime scanner (cluster DaemonSet + agent ClusterRole) is NOT created — the
+  console does registry/SBOM/API scans, not live node scanning.
+- **Two unavoidable cluster-scoped objects (ThreatMapper):** the console chart
+  renders a read-only `ClusterRole` + `ClusterRoleBinding` (`pods`, `pods/log`:
+  get/list/watch) with **no values toggle** (verified with `helm template`). They
+  are the only objects outside the `security` namespace; the AppProject must allow
+  `ClusterRole`/`ClusterRoleBinding` for the ThreatMapper Application to sync.
 - **Ingress is open (no auth yet).** Both are reachable on `security.digit.org`
   (see Routing). Authentication (Dex-GitHub + oauth2-proxy in front of the ingress)
   is a follow-up PR — until then rely on DefectDojo's own login and ThreatMapper's

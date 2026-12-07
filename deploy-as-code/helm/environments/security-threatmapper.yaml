@@ -1,0 +1,118 @@
+## Deepfence ThreatMapper console (chart deepfence-console 2.5.8) env values --
+## unified-uat, `security` namespace. Registry/SBOM scanning + threat graph.
+## Separate file from DefectDojo (see security-defectdojo.yaml header).
+## NOTE: the chart ALWAYS renders a cluster-wide read-only ClusterRole+binding
+## (pods, pods/log: get/list/watch) with no toggle -- these two objects must be
+## allowed in the AppProject. Everything else is namespaced.
+## Secrets (external kafka/redis/postgres + neo4j NEO4J_AUTH) come from the SOPS
+## companion security-secrets.yaml (see README), not here.
+
+global:
+  imageTag: "2.5.8"           ## console image tag
+  storageClass: "managed-csi" ## Standard SSD, dynamic PVC provisioning
+  cluster_domain: "cluster.local"
+
+console_agents:
+  enabled: false ## no cluster-wide sensor DaemonSet / agent ClusterRole
+
+ingress: ## served at the host root (chart hardcodes ingress path "/")
+  enabled: true
+  class: nginx
+  host: security.digit.org
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: HTTPS
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 200m
+  tls:
+    - secretName: security-digit-org-tls ## reuses the cert issued by the DefectDojo ingress
+      hosts:
+        - security.digit.org
+
+kafka: ## reuse backbone Kafka
+  create: false
+  secretName: deepfence-kafka-external
+redis: ## reuse backbone Redis
+  create: false
+  secretName: deepfence-redis-external
+postgres: ## reuse Azure Flexible PostgreSQL
+  create: false
+  secretName: deepfence-postgres-external
+
+neo4j: ## only forced in-cluster DB; NEO4J_AUTH injected via SOPS overlay (see README)
+  create: true
+  config:
+    NEO4J_server_memory_pagecache_size: 1024m ## lowered from 2600m default for low usage
+  resources:
+    limits:
+      cpu: "2000m"
+      memory: "3Gi" ## capped so a scan burst cannot OOM the 16 GiB node
+    requests:
+      cpu: "500m"
+      memory: "1536Mi"
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+
+fileserver: ## in-cluster MinIO (tiny)
+  create: true
+  volumeSize: 20G
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+
+router:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+server:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+worker:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+ingester:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+scheduler:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+ui:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule

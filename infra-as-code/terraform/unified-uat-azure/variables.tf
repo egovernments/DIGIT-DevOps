@@ -208,4 +208,15 @@ variable "jenkins_vm_size" {
   default     = "Standard_D4s_v3"
 }
 
+# ---- Security dashboards node pool (DefectDojo + ThreatMapper) ----
+variable "security_vm_size" {
+  description = "VM size for the dedicated security-dashboards pool (DefectDojo + ThreatMapper). 4 vCPU / 16 GiB; same DASv5 family as mainpool."
+  default     = "Standard_D4as_v5"
+}
+
+variable "security_node_count" {
+  description = "Number of nodes in the dedicated security-dashboards pool. 0 disables the pool entirely."
+  default     = 1
+}
+
 

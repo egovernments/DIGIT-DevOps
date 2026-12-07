@@ -116,10 +116,14 @@ module "kubernetes" {
   system_node_count = var.system_node_count
 
   # Main User pool that runs workloads and is scaled by the schedule
-  main_vm_size    = var.main_vm_size
-  main_node_count = var.node_count
+  main_vm_size       = var.main_vm_size
+  main_node_count    = var.node_count
   jenkins_vm_size    = var.jenkins_vm_size
   jenkins_node_count = var.jenkins_node_count
+
+  # Dedicated security-dashboards pool (DefectDojo + ThreatMapper)
+  security_vm_size    = var.security_vm_size
+  security_node_count = var.security_node_count
 }
 
 # Optional: Azure Automation + runbook + schedules to stop the AKS cluster at

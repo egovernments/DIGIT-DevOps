@@ -116,3 +116,36 @@ resource "azurerm_kubernetes_cluster_node_pool" "jenkins" {
     Environment = var.environment
   }
 }
+
+# Dedicated USER node pool for the security dashboards (DefectDojo + ThreatMapper).
+# Tainted dedicated=security:NoSchedule and labelled dedicated=security so only
+# the security tools land here, isolating their stateful neo4j/MinIO from app
+# workloads. Created only when security_node_count > 0.
+resource "azurerm_kubernetes_cluster_node_pool" "security" {
+  count                 = var.security_node_count > 0 ? 1 : 0
+  name                  = "securitypool"
+  kubernetes_cluster_id = azurerm_kubernetes_cluster.aks.id
+  mode                  = "User"
+  vm_size               = var.security_vm_size
+  node_count            = var.security_node_count
+  max_pods              = 100
+  vnet_subnet_id        = var.vnet_subnet_id
+  os_disk_size_gb       = var.os_disk_size_gb
+  orchestrator_version  = var.kubernetes_version
+
+  node_labels = {
+    dedicated = "security"
+  }
+
+  node_taints = [
+    "dedicated=security:NoSchedule",
+  ]
+
+  upgrade_settings {
+    max_surge = "10%"
+  }
+
+  tags = {
+    Environment = var.environment
+  }
+}

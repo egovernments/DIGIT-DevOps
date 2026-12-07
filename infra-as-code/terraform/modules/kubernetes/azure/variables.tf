@@ -19,3 +19,8 @@ variable "main_node_count" {}
 # jenkins_node_count > 0.
 variable "jenkins_vm_size" {}
 variable "jenkins_node_count" {}
+
+# Dedicated User node pool for the security dashboards (DefectDojo + ThreatMapper),
+# tainted dedicated=security:NoSchedule. Created only when security_node_count > 0.
+variable "security_vm_size" {}
+variable "security_node_count" {}

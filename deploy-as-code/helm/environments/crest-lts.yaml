@@ -93,8 +93,15 @@ cluster-configs:
         server-tomcat-threads-max: "200"
         server-tomcat-max-connections: "8192"
         kafka-brokers: "kafka-controller-headless.backbone:9092"
-    # Not used by CREST: it calls no other platform service.
-    egov-service-host: null
+    egov-service-host:
+      name: egov-service-host
+      namespace: [crest]
+      data:
+        notification: http://notify.egov:8080
+        localization: http://localization.egov:8080
+        filestore: http://filestore.egov:8080
+        boundary: http://boundary.egov:8080
+        registry: http://registry.egov:8080
     hcm-moz-impl: null
   secrets:
     # Values live in crest-lts-secrets.yaml (SOPS). A dedicated "crest" role on the
@@ -194,6 +201,13 @@ crest:
             key: openai-api-key
       - name: SERVER_SERVLET_CONTEXT_PATH
         value: /crest
+      - name: CREST_DIGIT_FILESTORE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: filestore
+      - name: CREST_DIGIT_FILESTORE_URL
+        value: "$(CREST_DIGIT_FILESTORE_HOST)/filestore"
 crest-ui:
   chart-version: "3.0.1"
   image:

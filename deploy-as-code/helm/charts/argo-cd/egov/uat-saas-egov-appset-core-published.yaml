@@ -1,0 +1,79 @@
+## uat-saas egov core-services from published charts helm.digit.org/digit3/core (base names),
+## one egov-<name> Application each; chart version pinned by <service>.chart-version in uat-saas.yaml.
+## MANUAL sync on purpose: brought up alongside the local-chart uat-saas-egov-appset-core apps,
+## synced per-service at cutover (with flyway repair where DB history diverges), then the local
+## entries are retired. Mirrors the digit-lts published-core appset.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: uat-saas-egov-appset-core-published
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - matrix:
+        generators:
+          - list:
+              elements:
+                - name: account
+                - name: apportion
+                - name: billing
+                - name: boundary
+                - name: employee
+                - name: filestore
+                - name: idgen
+                - name: individual
+                - name: localization
+                - name: mdms-v2
+                - name: notification
+                - name: notify
+                - name: otp
+                - name: pg-service
+                - name: registry
+                - name: url-shortener
+                - name: workflow
+          - git:
+              repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+              revision: uat-saas
+              files:
+                - path: deploy-as-code/helm/environments/uat-saas.yaml
+              requeueAfterSeconds: 60
+  template:
+    metadata:
+      name: 'egov-{{ .name }}'
+    spec:
+      project: egov-project
+      sources:
+        - repoURL: https://helm.digit.org/digit3/core
+          chart: '{{ .name }}'
+          targetRevision: '{{ index . .name "chart-version" }}'
+          helm:
+            releaseName: '{{ .name }}'
+            parameters:
+              - name: global.namespace
+                value: 'egov'
+            valueFiles:
+              - $values/deploy-as-code/helm/environments/uat-saas.yaml
+        - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+          targetRevision: uat-saas
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: 'egov'
+      syncPolicy:
+        syncOptions:
+          - ApplyOutOfSyncOnly=true
+          - ServerSideApply=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m0s
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas
+            - /spec/template/metadata/annotations/deployment-timestamp

@@ -1,0 +1,47 @@
+## Vulnerability dashboards for unified-uat: DefectDojo + Deepfence ThreatMapper.
+##
+## Separate from the existing `security-project` (Kubescape cluster-posture scanning,
+## which lives in the kubescape/kyverno namespaces). This project is deliberately
+## confined to a SINGLE namespace -- `security` -- and permits no cluster-scoped
+## objects except the namespace itself (synthesised by CreateNamespace=true).
+##
+## That confinement is enforceable here only because both tools run namespaced:
+##   * DefectDojo is namespaced by design.
+##   * The ThreatMapper CONSOLE is namespaced; its cluster-wide sensor (DaemonSet +
+##     ClusterRole) is disabled via console_agents.enabled=false in the values, so
+##     nothing escapes the `security` namespace. Runtime node scanning is therefore
+##     out of scope here (it would need cluster-scoped objects -- a separate call).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: security-dashboards-project
+  namespace: argocd
+spec:
+  description: DefectDojo + ThreatMapper vulnerability dashboards (unified-uat); confined to the `security` namespace
+
+  sourceRepos:
+    ## $values + any first-party chart
+    - https://github.com/egovernments/DIGIT-DevOps.git
+    ## DefectDojo upstream chart
+    - https://raw.githubusercontent.com/DefectDojo/django-DefectDojo/helm-charts
+    ## ThreatMapper console chart (git path)
+    - https://github.com/deepfence/ThreatMapper.git
+
+  destinations:
+    ## The one and only destination -- every object lands here.
+    - namespace: security
+      server: https://kubernetes.default.svc
+
+  ## The sole cluster-scoped object permitted is the Namespace task Argo CD
+  ## synthesises from CreateNamespace=true (without it a first install fails with
+  ## "resource :Namespace is not permitted in project"). Nothing else cluster-scoped
+  ## is allowed, so a chart that starts rendering ClusterRole/CRD/webhook fails the
+  ## sync loudly instead of silently gaining cluster privilege.
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+
+  ## Everything the two charts render is namespaced; allow any namespaced kind.
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'

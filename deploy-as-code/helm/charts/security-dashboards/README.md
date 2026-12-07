@@ -1,0 +1,61 @@
+# Security dashboards (unified-uat)
+
+DefectDojo + Deepfence ThreatMapper, deployed by Argo CD into the **`security`**
+namespace on unified-uat. Both are registered through the unified-uat app-of-apps,
+so a merge to `unified-uat` is enough — no manual `kubectl apply`.
+
+| App | Role | Fed by |
+|-----|------|--------|
+| DefectDojo | CI / SBOM findings triage | Trivy JSON via `POST /api/v2/import-scan/` (engine wiring, next PR) |
+| ThreatMapper console | registry / SBOM scanning + threat graph | console API (sensor disabled) |
+
+Manifests:
+- `argo-cd/unified-uat/security/security-dashboards-app-project.yaml` — AppProject, confined to the `security` namespace.
+- `argo-cd/unified-uat/security/security-dashboards-applications.yaml` — the two Applications.
+- `security-dashboards/values/unified-uat/*.yaml` — the Helm values.
+
+## Footprint
+
+Both run on the dedicated `securitypool` node (`Standard_D4as_v5`, taint
+`dedicated=security:NoSchedule`). Shared infra is reused, so **no in-cluster
+Kafka/Postgres/Redis** are created:
+
+- **Kafka** → backbone (open listener)
+- **Postgres** → Azure Flexible Server `unified-uat-server.postgres.database.azure.com`
+- **Redis** → backbone
+- **neo4j** stays in-cluster (no managed equivalent), capped so a scan burst can't OOM the node
+- **MinIO** stays in-cluster (tiny)
+
+## Prerequisites (do before / at first sync)
+
+The Applications stay `Degraded` until these exist. None are committed to git.
+
+### 1. Databases on the Azure Flexible PG server
+Create two databases + owners on `unified-uat-server`:
+- `defectdojo` (owner `defectdojo`)
+- `deepfence`  (owner `deepfence`)
+
+### 2. Secrets in the `security` namespace (via SOPS / Azure Key Vault)
+
+| Secret | Keys | Holds |
+|--------|------|-------|
+| `defectdojo-postgresql-specific` | `postgresql-password` | DefectDojo DB user password |
+| `deepfence-postgres-external` | per chart `postgres` secret | Azure Flex PG host/user/password/db for ThreatMapper |
+| `deepfence-kafka-external` | `DEEPFENCE_KAFKA_BROKERS` | `<backbone-kafka-service>:9092` |
+| `deepfence-redis-external` | per chart `redis` secret | backbone Redis host/port (+ password if any) |
+| neo4j auth | `neo4j.secrets.NEO4J_AUTH` (`neo4j/<password>`) | supplied as a **SOPS-encrypted values overlay** added to the ThreatMapper Application's `valueFiles`; not committed here |
+
+> Confirm the backbone **Kafka** and **Redis** service DNS names and whether Redis
+> requires auth; update `redisServer` in `defectdojo.yaml` and the two external
+> secrets accordingly.
+
+## Scope notes
+
+- **ThreatMapper sensor is disabled** (`console_agents.enabled: false`) so nothing
+  cluster-scoped is created — the console does registry/SBOM/API scans, not live
+  runtime node scanning. Runtime scanning (cluster DaemonSet + ClusterRole) is a
+  separate decision, outside this namespace-confined project.
+- **No public ingress yet.** Both run internal (ClusterIP); access via
+  `kubectl port-forward`. A Dex-GitHub + oauth2-proxy ingress is a follow-up PR.
+- **Nightly stop/start:** the unified-uat scheduler stops the whole cluster outside
+  ~08:30–21:00 IST weekdays, so these dashboards are up only in that window.

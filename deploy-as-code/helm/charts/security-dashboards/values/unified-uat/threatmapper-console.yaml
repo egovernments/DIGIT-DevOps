@@ -1,0 +1,113 @@
+# Deepfence ThreatMapper CONSOLE (chart deepfence-console 2.5.8) on unified-uat.
+# Console only -- the cluster-wide sensor is disabled so every object stays in the
+# `security` namespace. Reuses backbone Kafka + Redis + Azure Flexible PG; keeps
+# neo4j (capped) + MinIO in-cluster. Pinned to the securitypool node.
+#
+# Prerequisite secrets in the `security` namespace (see README):
+#   deepfence-kafka-external     DEEPFENCE_KAFKA_BROKERS=<backbone-kafka>:9092
+#   deepfence-redis-external     backbone Redis connection (per chart redis secret keys)
+#   deepfence-postgres-external  Azure Flexible PG connection (per chart postgres secret keys)
+#   neo4j auth (neo4j.secrets.NEO4J_AUTH) -- supplied via a SOPS-encrypted overlay,
+#     NOT committed here; add it to this Application's valueFiles before first sync.
+
+global:
+  imageTag: "2.5.8"
+  storageClass: "managed-csi" # Standard SSD, dynamic PVC provisioning
+  cluster_domain: "cluster.local"
+
+# No cluster-wide sensor: no DaemonSet, no ClusterRole -> everything stays namespaced.
+console_agents:
+  enabled: false
+
+# ---- reuse shared infra (create:false + external secret) ----
+kafka:
+  create: false
+  secretName: deepfence-kafka-external
+redis:
+  create: false
+  secretName: deepfence-redis-external
+postgres:
+  create: false
+  secretName: deepfence-postgres-external
+
+# ---- in-cluster: neo4j (the only forced in-cluster DB) ----
+neo4j:
+  create: true
+  # neo4j.secrets.NEO4J_AUTH is injected via a SOPS overlay (see README) -- not here.
+  config:
+    NEO4J_server_memory_pagecache_size: 1024m # lowered from the 2600m default for low usage
+  resources:
+    limits:
+      cpu: "2000m"
+      memory: "3Gi" # capped so a scan burst cannot OOM the 16 GiB node
+    requests:
+      cpu: "500m"
+      memory: "1536Mi"
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+
+fileserver:
+  create: true # keep in-cluster MinIO (tiny)
+  volumeSize: 20G
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+
+# ---- stateless console services, all pinned to the securitypool ----
+router:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+server:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+worker:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+ingester:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+scheduler:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+ui:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule

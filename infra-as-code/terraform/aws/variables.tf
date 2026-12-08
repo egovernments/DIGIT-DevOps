@@ -303,7 +303,7 @@ variable "argocd_oauth2_proxy_auth_url" {
 }
 
 variable "enable_vault_kms_unseal" {
-  description = "Create the KMS key + IRSA role (vault:vault) for Vault auto-unseal (vault.tf)."
+  description = "Create the KMS key + IRSA role (backbone:vault) for Vault auto-unseal (vault.tf)."
   type        = bool
   default     = true
 }

@@ -33,6 +33,6 @@ Everything for the unified-sandbox environment (AWS EKS, https://try.digit.org, 
    ```
 4. Initialise Vault. It unseals itself with KMS from then on:
    ```bash
-   kubectl -n vault exec vault-0 -- vault operator init -recovery-shares=1 -recovery-threshold=1
+   kubectl -n backbone exec vault-0 -- vault operator init -recovery-shares=1 -recovery-threshold=1
    ```
    Keep the output in the password manager.

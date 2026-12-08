@@ -40,6 +40,11 @@ deployment:
       project: backbone
       namespace: backbone
       chartRepo: https://helm.digit.org/digit3/backbone
+    # ── core ──
+    keycloak:
+      project: core
+      namespace: egov
+      chartRepo: https://helm.digit.org/digit3/core
 
 global:
   domain: try.digit.org
@@ -53,8 +58,27 @@ cluster-configs:
   chart-version: 3.2.2
   namespaces:
     create: true
-    values: [backbone, egov, vault, keycloak]   # keycloak: kc-db Secret
-  # Shared config maps (egov-config, ...) are filled in when the core services are added.
+    values: [backbone, egov, vault]
+  # kc-db next to Keycloak in egov (chart default: namespace keycloak). Data: secrets file.
+  secrets:
+    kc-db:
+      namespace: [egov]
+  configmaps:
+    egov-config:
+      data:
+        db-host: unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com
+        db-name: postgres
+        db-ssl-mode: require
+        db-url: jdbc:postgresql://unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com:5432/postgres?sslmode=require
+        kafka-brokers: kafka-kraft-controller-headless.backbone:9092
+        redis-address: redis.backbone:6379
+        redis-host: redis.backbone
+        redis-port: "6379"
+        otel-enabled: "false"
+        keycloak-enabled: "true"
+        keycloak-base-url: http://keycloak.egov.svc.cluster.local:8080/keycloak
+        # db-init (keycloak chart) creates this database and the kc-db role with the RDS master user
+        keycloak-db-url: jdbc:postgresql://unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com:5432/keycloak?sslmode=require
 
 cert-manager:
   chart-version: 3.0.0
@@ -116,3 +140,20 @@ oauth2-proxy:
       email_domains = [ "*" ]
       github_org = "egovernments"
       github_team = "digit-lts,esmagico"
+
+# ── core ──────────────────────────────────────────────────────────────────────────────────────
+
+# https://try.digit.org/keycloak. Admin: kc-admin; database: keycloak (role kc-db, never the RDS
+# master user, see the kc-db lockout note in the partner template FAQ).
+keycloak:
+  chart-version: 3.1.2
+  namespace: egov
+  tracing-enabled: ""          # no OpenTelemetry collector yet
+  dbInit:
+    adminUser: sandboxadmin    # RDS master user (cluster-configs.secrets.db.username)
+    adminSecret:
+      name: db
+      key: password
+  ingress:
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod

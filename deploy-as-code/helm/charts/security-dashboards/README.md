@@ -44,14 +44,20 @@ Secret values live in `environments/security/DefectDojo-secrets.yaml` and
 (`.sops.yaml` rule `environments/security/.*-secrets.yaml`). Edit with
 `sops environments/security/<file>-secrets.yaml` (needs Key Vault Crypto User).
 
-How each becomes a live k8s Secret in the `security` namespace:
+The secrets files use **plain keys** (`host`, `port`, `database`, `user`,
+`password`, `sslmode`, `db`, `tls`, `brokers`), nested per app
+(`cluster-configs.secrets.{defectdojo,threatmapper}.*`). The cluster-configs
+templates in `templates/secrets/security/` map those to the exact `DEEPFENCE_*`
+env keys the ThreatMapper chart requires, so the source stays readable.
 
-| Secret | Keys | Rendered by |
-|--------|------|-------------|
-| `defectdojo-postgresql-specific` | `postgresql-password` | **cluster-configs** (`templates/secrets/security/`), fed `DefectDojo-secrets.yaml` via `secrets://` |
-| `threatmapper-postgres-external` | `DEEPFENCE_POSTGRES_USER_DB_{HOST,PORT,NAME,USER,PASSWORD,SSLMODE}` | **cluster-configs**, fed `ThreatMapper-secrets.yaml` |
-| `threatmapper-kafka-external` | `DEEPFENCE_KAFKA_BROKERS` | **cluster-configs** |
-| `threatmapper-redis-external` | `DEEPFENCE_REDIS_{HOST,PORT,DB_NUMBER,TLS}` | **cluster-configs** |
+Live k8s Secrets created in the `security` namespace:
+
+| Secret | From (readable keys) | Rendered by |
+|--------|----------------------|-------------|
+| `defectdojo-postgres` | `defectdojo.postgres.password` -> `postgresql-password` | **cluster-configs**, fed `DefectDojo-secrets.yaml` via `secrets://` |
+| `threatmapper-postgres` | `threatmapper.postgres.{host,port,database,user,password,sslmode}` | **cluster-configs**, fed `ThreatMapper-secrets.yaml` |
+| `threatmapper-kafka` | `threatmapper.kafka.brokers` | **cluster-configs** |
+| `threatmapper-redis` | `threatmapper.redis.{host,port,db,tls}` | **cluster-configs** |
 | neo4j auth | `neo4j.secrets.NEO4J_AUTH` | the **ThreatMapper Application** itself (neo4j is in-cluster `create:true`, so the chart builds its own neo4j secrets from this value; it would name-collide if cluster-configs made it). Injected as a `secrets://` values overlay. |
 
 `ThreatMapper-secrets.yaml` is **dual-consumed**: cluster-configs reads its
@@ -68,11 +74,11 @@ The Applications stay `Degraded` until the databases exist.
 
 ### Databases on the Azure Flexible PG server `unified-dev-server`
 Create two databases + owners, **with the passwords in the `*-secrets.yaml` files**:
-- `defectdojo` (owner `defectdojo`, password = `defectdojo-postgresql-specific.postgresql-password`)
-- `deepfence`  (owner `deepfence`,  password = `threatmapper-postgres-external.DEEPFENCE_POSTGRES_USER_DB_PASSWORD`)
+- `defectdojo` (owner `defectdojo`, password = `defectdojo.postgres.password`)
+- `deepfence`  (owner `deepfence`,  password = `threatmapper.postgres.password`)
 
 > Backbone Redis is assumed auth-less (the chart's redis secret carries no password).
-> Confirm; if it needs auth, add the password to `threatmapper-redis-external` and the
+> Confirm; if it needs auth, add the password to `threatmapper.redis` and the
 > chart's expected key.
 
 ## Scope notes

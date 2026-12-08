@@ -145,6 +145,16 @@ variable "jenkins_node_count" {
   default     = 2
 }
 
+variable "security_vm_size" {
+  description = "VM size for the dedicated security pool (DefectDojo + ThreatMapper dashboards): 4 vCPU / 16 GiB"
+  default     = "Standard_D4as_v5"
+}
+
+variable "security_node_count" {
+  description = "Number of nodes in the dedicated security pool. 0 disables the pool entirely."
+  default     = 1
+}
+
 variable "os_disk_size_gb" {
   description = "OS disk size in GB for AKS worker nodes"
   default     = 64

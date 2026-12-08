@@ -1,0 +1,28 @@
+## Bridge Service so the published digit3/core charts' ingress backend `kong-proxy:8000`
+## resolves on uat-saas. digit-lts's kong chart (release `kong`) exposes `kong-proxy`
+## directly; uat-saas runs kong as release `kong-kong` (Service `kong-kong-proxy`), so the
+## published-chart ingress would 503. This selects the same kong pods on :8000.
+## Applied by uat-saas-bootstrap (recurses argo-cd/).
+apiVersion: v1
+kind: Service
+metadata:
+  name: kong-proxy
+  namespace: egov
+  labels:
+    app.kubernetes.io/instance: kong-kong
+    app.kubernetes.io/name: kong
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/component: app
+    app.kubernetes.io/instance: kong-kong
+    app.kubernetes.io/name: kong
+  ports:
+    - name: kong-proxy
+      port: 8000
+      targetPort: 8000
+      protocol: TCP
+    - name: kong-proxy-tls
+      port: 443
+      targetPort: 8443
+      protocol: TCP

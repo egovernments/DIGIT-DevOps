@@ -2,7 +2,7 @@
 # Vault unseals itself on every restart: no unseal keys to type in. It still has to be
 # initialised once (`vault operator init` -> recovery keys + root token).
 #
-# The vault server's ServiceAccount (namespace vault, name vault) assumes the IRSA role
+# The vault server's ServiceAccount (namespace backbone, name vault) assumes the IRSA role
 # vault-unseal-<cluster> and may only use this key. In the env files:
 #   vault.server.seal: {type: awskms, awskms: {region: <region>, kmsKeyId: alias/<cluster>-vault-unseal}}
 #   vault.server.serviceAccount.annotations."eks.amazonaws.com/role-arn": <output vault_unseal_role_arn>
@@ -56,7 +56,7 @@ module "vault_unseal_irsa" {
   oidc_providers = {
     this = {
       provider_arn               = module.eks.oidc_provider_arn
-      namespace_service_accounts = ["vault:vault"]
+      namespace_service_accounts = ["backbone:vault"]
     }
   }
   tags = {

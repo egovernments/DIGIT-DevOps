@@ -25,6 +25,42 @@ kong:
   # egov-config db-host carries :5432; kong needs host-only (port is pg_port)
   env:
     pg_host: "postgres.egov"
+  # Chart default extraInitContainers runs "migrations bootstrap && up && finish";
+  # on the shared already-bootstrapped kong DB, bootstrap errors (exit 1) and the pod
+  # never starts. Run "migrations up" only: additive + idempotent + online-safe, so the
+  # still-running old kong-kong is unaffected (finish, the breaking step, is deferred to
+  # old-kong retirement). Also fixes KONG_PG_HOST (chart default uses db-host = host:5432).
+  initContainers:
+    extraInitContainers: |
+      - name: kong-migration
+        image: {{ include "kong.image" (dict "Values" .Values "repository" .Values.image.repository "tag" .Values.image.tag) }}
+        imagePullPolicy: IfNotPresent
+        command: ["/bin/sh"]
+        args:
+        - -c
+        - kong migrations up --yes
+        env:
+        - name: KONG_DATABASE
+          value: "postgres"
+        - name: KONG_PG_HOST
+          value: "postgres.egov"
+        - name: KONG_PG_PORT
+          value: "5432"
+        - name: KONG_PG_USER
+          valueFrom:
+            secretKeyRef:
+              name: db
+              key: username
+        - name: KONG_PG_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: db
+              key: password
+        - name: KONG_PG_DATABASE
+          valueFrom:
+            configMapKeyRef:
+              name: egov-config
+              key: db-name
   customEnv:
     employee_iam_client_secret:
       valueFrom:

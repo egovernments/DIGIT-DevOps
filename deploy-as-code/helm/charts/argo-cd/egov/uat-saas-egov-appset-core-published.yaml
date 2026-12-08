@@ -1,8 +1,18 @@
-## uat-saas egov core-services from published charts helm.digit.org/digit3/core (base names),
-## one egov-<name> Application each; chart version pinned by <service>.chart-version in uat-saas.yaml.
-## MANUAL sync on purpose: brought up alongside the local-chart uat-saas-egov-appset-core apps,
-## synced per-service at cutover (with flyway repair where DB history diverges), then the local
-## entries are retired. Mirrors the digit-lts published-core appset.
+## uat-saas egov core from published charts helm.digit.org/digit3/core (base names),
+## one egov-<name> Application each; chart version pinned by <service>.chart-version in
+## uat-saas.yaml. Includes `kong` (the digit3/core/kong gateway + gateway-sync), so the
+## gateway lives in the same core appset as the services it fronts (mirrors unified-dev,
+## where kong is a core-3.0 service entry -- not a separate appset).
+##
+## MANUAL sync on purpose: brought up alongside the local-chart uat-saas-egov-appset-core
+## apps, synced per-service at cutover (with flyway repair where DB history diverges), then
+## the local entries are retired.
+##
+## Each service's section of uat-saas.yaml (minus chart-version) plus `global` is handed to
+## its chart as ROOT values via templatePatch (the "root" layout, as on unified-dev). This
+## is required by the kong chart (its gateway-sync templates read .Values.gatewaySync at
+## root) and is render-identical to the previous whole-file valueFiles pass for the
+## self-selecting common-lib services.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
@@ -33,6 +43,7 @@ spec:
                 - name: registry
                 - name: url-shortener
                 - name: workflow
+                - name: kong
           - git:
               repoURL: https://github.com/egovernments/DIGIT-DevOps.git
               revision: uat-saas
@@ -44,20 +55,12 @@ spec:
       name: 'egov-{{ .name }}'
     spec:
       project: egov-project
-      sources:
-        - repoURL: https://helm.digit.org/digit3/core
-          chart: '{{ .name }}'
-          targetRevision: '{{ index . .name "chart-version" }}'
-          helm:
-            releaseName: '{{ .name }}'
-            parameters:
-              - name: global.namespace
-                value: 'egov'
-            valueFiles:
-              - $values/deploy-as-code/helm/environments/uat-saas.yaml
-        - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
-          targetRevision: uat-saas
-          ref: values
+      source:
+        repoURL: https://helm.digit.org/digit3/core
+        chart: '{{ .name }}'
+        targetRevision: '{{ index . .name "chart-version" }}'
+        helm:
+          releaseName: '{{ .name }}'
       destination:
         server: https://kubernetes.default.svc
         namespace: 'egov'
@@ -77,3 +80,14 @@ spec:
           jsonPointers:
             - /spec/replicas
             - /spec/template/metadata/annotations/deployment-timestamp
+  # Hand each chart its own uat-saas.yaml section (minus chart-version) plus global, as the
+  # chart's ROOT values. global.namespace is pinned to egov (the destination namespace).
+  templatePatch: |
+    {{- $v := omit (index . .name) "chart-version" -}}
+    {{- $g := .global -}}
+    {{- $_ := set $g "namespace" "egov" -}}
+    {{- $_ := set $v "global" $g -}}
+    spec:
+      source:
+        helm:
+          valuesObject: {{ toJson $v }}

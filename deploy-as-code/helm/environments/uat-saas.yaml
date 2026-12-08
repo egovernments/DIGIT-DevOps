@@ -2,6 +2,48 @@ global:
   domain: uat-saas.digit.org ## Add your Domain Name "Eg: site.mydomain.com" Do not use the dummy domain
   setup: fullsetup
   mode: dev
+
+# ==========================================================================
+#  KONG (API gateway) -- migrating to the published digit3/core/kong chart +
+#  gateway-sync reconciler (routes/plugins from Service gateway/* annotations),
+#  replacing the out-of-band upstream kong (release kong-kong). Shares the live
+#  postgres.egov/postgres kong DB (route continuity). Deployed by
+#  uat-saas-kong-appset (manual sync). PHASE 1 = observe only:
+#    proxy.enabled:false      -> no kong-proxy Service, interim bridge + old kong keep all traffic
+#    gatewaySync.dryRun:true  -> reconciler logs the planned adopt/tag, writes nothing
+#    ingressController:false  -> KIC unused on uat-saas (routes are DB-seeded + gateway-sync)
+# ==========================================================================
+kong:
+  chart-version: "3.1.9"
+  ingressController:
+    enabled: false
+  proxy:
+    enabled: false
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 5
+  # egov-config db-host carries :5432; kong needs host-only (port is pg_port)
+  env:
+    pg_host: "postgres.egov"
+  customEnv:
+    employee_iam_client_secret:
+      valueFrom:
+        secretKeyRef:
+          name: employee-iam-secret
+          key: employee-iam-client-secret
+  gatewaySync:
+    enabled: true
+    dryRun: true
+    ensureGatewayProxy: false
+    kongAdminUrl: "http://kong-admin.egov.svc.cluster.local:8001"
+    domain: "uat-saas.digit.org"
+    keycloakBaseUrl: "http://keycloak.keycloak.svc.cluster.local:8080/keycloak"
+    redis:
+      host: "redis.backbone.svc.cluster.local"
+      port: 6379
+    namespaces:
+      - egov
+      - keycloak
 cluster-configs:
   namespaces:
     create: true

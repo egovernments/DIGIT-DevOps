@@ -353,6 +353,9 @@ oauth2-proxy:
       github_team = "digit-lts,esmagico"
 
 # ── core ──────────────────────────────────────────────────────────────────────────────────────
+# Core service blocks = digit-lts test-lts.yaml (chart versions, tags, schema/tenant settings,
+# resources, ...) + sandbox: namespace egov, cert-manager annotations, filestore S3, employee-onboarding
+# DB/Keycloak URLs, Keycloak db-init (its database is not copied).
 
 # https://try.digit.org/keycloak. Admin: kc-admin; database: keycloak (role kc-db, never the RDS
 # master user, see the kc-db lockout note in the partner template FAQ).
@@ -360,18 +363,30 @@ keycloak:
   chart-version: 3.1.1
   image:
     tag: master-db25b58
-  namespace: egov
-  tracing-enabled: ""          # no OpenTelemetry collector yet
+  otp-host: http://otp.egov:8080/
+  events-listeners: jboss-logging,register-citizen-listener
   dbInit:
-    adminUser: sandboxadmin    # RDS master user (cluster-configs.secrets.db.username)
+    enabled: true
+    adminUser: sandboxadmin
     adminSecret:
       name: db
       key: password
+  cpu_requests: 500m
+  memory_requests: 1Gi
+  cpu_limits: '1'
+  memory_limits: 2Gi
+  tracing-enabled: ''
+  metrics-enabled: 'true'
+  serviceMonitor:
+    enabled: true
+  namespace: egov
   ingress:
     annotations:
       cert-manager.io/cluster-issuer: letsencrypt-prod
 
 account:
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.4
   image:
     tag: develop-lts-filestore-upload-v1-310771a
@@ -386,6 +401,8 @@ account:
       '
 
 apportion:
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.3
   image:
     tag: master-4aa1de2
@@ -393,6 +410,8 @@ apportion:
     dbMigration:
       image:
         tag: master-4aa1de2
+      schemaTable: egov_apportion_service_schema
+  resources: "requests:\n  cpu: \"150m\"\n  memory: \"1Gi\"\nlimits:\n  cpu: \"1\"\n  memory: \"2Gi\"\n"
   namespace: egov
   ingress:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
@@ -400,6 +419,8 @@ apportion:
       '
 
 billing:
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.3
   image:
     tag: billing-tenant-c1f75b8
@@ -414,6 +435,8 @@ billing:
       '
 
 boundary:
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.2
   image:
     tag: boundary-performance-2d39f1f
@@ -437,6 +460,11 @@ boundary-management:
       image:
         repository: boundary-management-db
         tag: master-3a58c5b
+  logLevel: debug
+  defaultLocale: en_IN
+  filestoreModule: boundary
+  bulkRelationshipChunkSize: '1000'
+  resources: "requests:\n  cpu: \"150m\"\n  memory: \"1Gi\"\nlimits:\n  cpu: \"1\"\n  memory: \"3Gi\"\n"
   namespace: egov
   ingress:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
@@ -455,6 +483,9 @@ cdc-audit:
       '
 
 employee:
+  individual-path: individuals/v3/individuals
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.3
   image:
     tag: master-13e4626
@@ -462,6 +493,9 @@ employee:
     dbMigration:
       image:
         tag: master-13e4626
+  dashboard-url: https://dashboard-pbuat.egovernments.org/s/w---s/app/kibana#/dashboard/4e687470-f3c7-11e8-8d09-b151e2b1cf8e?embed=true&_g=(refreshInterval%3A(pause%3A!f%2Cvalue%3A300000)%2Ctime%3A(from%3Anow-15m%2Cmode%3Aquick%2Cto%3Anow))
+  custom-js-injection: "sub_filter.conf: \"\n  sub_filter  '<head>' '<head>\n  <script src=https://unpkg.com/@egovernments/telemetry@0.0.2/dist/egov-telemetry-1557467338.js type=text/javascript></script>\n\
+    \  <script src=https://s3.ap-south-1.amazonaws.com/egov-uat-assets/globalConfigs.js type=text/javascript></script>\n  ';\"\n"
   namespace: egov
   ingress:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
@@ -478,17 +512,26 @@ employee-onboarding:
       image:
         repository: egovio/employee-onboarding-db
         tag: individual-hcm-changes-2c357b7
+  tracing-export-enabled: 'true'
+  extraEnv:
+    app: "- name: ACCOUNTS_HOST\n  valueFrom:\n    configMapKeyRef:\n      name: egov-service-host\n      key: account\n- name: LOCALIZATION_HOST\n  valueFrom:\n    configMapKeyRef:\n      name: egov-service-host\n\
+      \      key: localization\n"
   namespace: egov
-  db-host: unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com
-  db-name: postgres
-  db-ssl-mode: require
-  keycloak-base-url: http://keycloak.egov.svc.cluster.local:8080/keycloak/
   ingress:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
 
       '
+  db-host: unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com
+  db-name: postgres
+  db-ssl-mode: require
+  keycloak-base-url: http://keycloak.egov.svc.cluster.local:8080/keycloak/
 
 filestore:
+  s3-endpoint: s3.ap-south-1.amazonaws.com
+  s3-use-ssl: 'true'
+  s3-bucket: unified-sandbox-filestore-bucket
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.4
   image:
     tag: filestore-studio-bug-46cb83e
@@ -501,12 +544,11 @@ filestore:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
 
       '
-  s3-bucket: unified-sandbox-filestore-bucket
   s3-region: ap-south-1
-  s3-endpoint: s3.ap-south-1.amazonaws.com
-  s3-use-ssl: 'true'
 
 idgen:
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.3
   image:
     tag: master-00fdef3
@@ -521,6 +563,13 @@ idgen:
       '
 
 individual:
+  ingress:
+    context: individuals
+    additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
+
+      '
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.5
   image:
     tag: individual-hcm-changes-2c357b7
@@ -528,11 +577,8 @@ individual:
     dbMigration:
       image:
         tag: individual-hcm-changes-2c357b7
+      schemaTable: individual_schema_v3
   namespace: egov
-  ingress:
-    additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
-
-      '
 
 # Latest chart (3.1.9, its appVersion image); settings as on digit-lts (test-lts.yaml): ingress controller 2.12, autoscaling 2-5, no migration
 # init container (the copied database already has the Kong schema). Kong reaches the database via
@@ -565,13 +611,18 @@ kong:
     - lpms
 
 localization:
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.3
   image:
     tag: develop-modulith-a70011df-3
+  extraEnv:
+    app: "- name: JAVA_OPTS\n  value: \"-XX:InitialRAMPercentage=25.0 -XX:MaxRAMPercentage=40.0\"\n"
   initContainers:
     dbMigration:
       image:
         tag: develop-modulith-a70011df-3
+  resources: "requests:\n  cpu: \"150m\"\n  memory: \"1Gi\"\nlimits:\n  cpu: \"1\"\n  memory: \"2Gi\"\n"
   namespace: egov
   ingress:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
@@ -588,6 +639,13 @@ localization-management:
       image:
         repository: egovio/localization-management-db
         tag: develop-modulith-fe7107f
+  filestoreModule: localization-management
+  batchSize: '100'
+  maxRows: '50000'
+  maxFileBytes: '26214400'
+  extraEnv:
+    app: "- name: JAVA_OPTS\n  value: \"-XX:InitialRAMPercentage=25.0 -XX:MaxRAMPercentage=40.0\"\n"
+  resources: "requests:\n  cpu: \"150m\"\n  memory: \"1Gi\"\nlimits:\n  cpu: \"1\"\n  memory: \"2Gi\"\n"
   namespace: egov
   ingress:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
@@ -595,6 +653,7 @@ localization-management:
       '
 
 mdms-v2:
+  heap: -Xmx350m -Xms128m
   chart-version: 3.1.3
   image:
     tag: master-13e4626
@@ -609,6 +668,8 @@ mdms-v2:
       '
 
 notification:
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.3
   image:
     tag: master-f6dd4be
@@ -632,16 +693,20 @@ notify:
       image:
         repository: egovio/notify-db
         tag: master-b66f90b
+  tracing-export-enabled: 'true'
+  resources: "requests:\n  cpu: \"150m\"\n  memory: \"1Gi\"\nlimits:\n  cpu: \"1\"\n  memory: \"2Gi\"\n"
   namespace: egov
   ingress:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
 
       '
-  extraEnv:
-    app: "- name: SPRING_DATASOURCE_TYPE\n  value: \"org.springframework.jdbc.datasource.SimpleDriverDataSource\"\n"
 
 otp:
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.2
+  extraEnv:
+    app: "- name: NOTIFY_BASE_URL\n  valueFrom:\n    configMapKeyRef:\n      name: egov-service-host\n      key: notify\n"
   image:
     repository: anishegov/otp
     tag: master-6305193a
@@ -650,14 +715,16 @@ otp:
       image:
         repository: anishegov/otp-db
         tag: master-abb92138
+  vault-enabled: 'true'
   namespace: egov
   ingress:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
 
       '
-  vault-enabled: 'true'
 
 pg-service:
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.3
   image:
     tag: master-00fdef3
@@ -665,6 +732,7 @@ pg-service:
     dbMigration:
       image:
         tag: master-00fdef3
+  resources: "requests:\n  cpu: \"150m\"\n  memory: \"1Gi\"\nlimits:\n  cpu: \"1\"\n  memory: \"2Gi\"\n"
   namespace: egov
   ingress:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
@@ -672,6 +740,8 @@ pg-service:
       '
 
 registry:
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.3
   image:
     tag: master-64c7654
@@ -679,6 +749,7 @@ registry:
     dbMigration:
       image:
         tag: master-64c7654
+      extraEnv: "- name: FLYWAY_IGNORE_MIGRATION_PATTERNS\n  value: \"*:missing\"\n"
   namespace: egov
   ingress:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
@@ -687,6 +758,13 @@ registry:
 
 template-config:
   chart-version: 3.1.1
+  ingress:
+    enabled: true
+    additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
+
+      '
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   image:
     repository: template-config-java
     tag: java25-migration-coreservice-5dc98f5
@@ -696,12 +774,10 @@ template-config:
         repository: template-config-java-db
         tag: java25-migration-coreservice-5dc98f5
   namespace: egov
-  ingress:
-    additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
-
-      '
 
 url-shortener:
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   chart-version: 3.1.3
   image:
     tag: master-00fdef3
@@ -717,20 +793,21 @@ url-shortener:
 
 workflow:
   chart-version: 3.1.3
+  ingress:
+    enabled: true
+    additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
+
+      '
+  schema-separation-mode: 'false'
+  tenant-migration-enabled: 'false'
   image:
     tag: master-b66f90b
   initContainers:
     dbMigration:
       image:
         tag: master-b66f90b
+  resources: "requests:\n  cpu: \"150m\"\n  memory: \"1Gi\"\nlimits:\n  cpu: \"1\"\n  memory: \"2Gi\"\n"
   namespace: egov
-  ingress:
-    additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
-
-      '
-  extraEnv:
-    app: "- name: DIGIT_DB_URL\n  valueFrom:\n    configMapKeyRef:\n      name: egov-config\n      key: db-url\n- name: SPRING_DATASOURCE_URL\n  value: \"${DIGIT_DB_URL}?stringtype=unspecified\"\n- name:\
-      \ SPRING_DATASOURCE_TYPE\n  value: \"org.springframework.jdbc.datasource.SimpleDriverDataSource\"\n"
 
 # ── lpms ──────────────────────────────────────────────────────────────────────────────────────
 # Values as on digit-lts (lpms-lts.yaml): tenants ESMAGICO / ESMAGICO401, master tenant BASETENANT.

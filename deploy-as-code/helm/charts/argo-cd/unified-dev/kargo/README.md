@@ -28,24 +28,19 @@ Promotion chain DEV → QA → UAT writes tags into `unified-dev.yaml` / `unifie
 
 ### unified-sandbox stage (chart-only)
 
-`unified-sandbox-backbone`, `unified-sandbox-core` and `unified-sandbox-lpms` promote to the
-unified-sandbox cluster (AWS EKS, prod mode). They are separate from the DEV → QA → UAT chain:
+The pipelines of unified-sandbox (AWS EKS, prod mode) are configured on the **`unified-sandbox`
+branch**, in `kargo/unified-sandbox.yaml`, so that environment is tracked in one branch.
+`kargo-unified-sandbox-application.yaml` renders that file with the packaged chart
+`kargo-pipelines` (`helm.digit.org/digit3/backbone`), not with `charts/kargo`.
 
-- **Chart-only Freight:** every service is `image: false` plus `chart:`. The Warehouses watch
-  only `helm.digit.org` (`^3.0.0`), and no image Freight is created. In prod mode the chart's
-  appVersion selects the image.
-- **One independent stage, `unified-sandbox`:** no `from`, so it takes Freight directly from the
-  Warehouses.
-- **What a promotion writes:** `<service>.chart-version` into `environments/unified-sandbox.yaml`
-  on the `unified-sandbox` branch. The sandbox's own Argo CD applies it. There is no
-  `argocd-update`, because that Argo CD is not reachable from here.
-- **No `kargo.argocd` block:** the kargo-managed ApplicationSets ignore these projects. No
-  Applications are created on unified-dev.
-- **No verification yet:** add a `verify-kubeconfig-unified-sandbox` (read-only ServiceAccount
-  token kubeconfig for the EKS API) and set `verify.enabled` to turn it on.
-- **Namespaces and git credentials:** the namespaces are created and labelled by
-  cluster-configs. The git credentials come from `cluster-configs.secrets.kargo.projects` in
-  `environments/unified-dev.yaml`.
+- **Projects:** `unified-sandbox-backbone`, `unified-sandbox-core` and `unified-sandbox-lpms`,
+  with chart-only Freight (no image Warehouses).
+- **Stage:** one independent stage, `unified-sandbox`. A promotion writes
+  `<service>.chart-version` into `environments/unified-sandbox.yaml` on that branch.
+- **What stays here:** the Application, the AppProject destinations, and in
+  `environments/unified-dev.yaml` the namespaces, labels and git credentials
+  (`cluster-configs.secrets.kargo.projects`).
+- **A new sandbox project needs entries in both places:** these three, and the branch file.
 
 ## Credentials
 

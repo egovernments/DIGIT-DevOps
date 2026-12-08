@@ -196,6 +196,63 @@ project-factory: # Campaign setup (projects / facilities / resources)
           configMapKeyRef: { name: egov-config, key: db-name }
       - name: DB_SCHEMA
         value: public
+      # Service hosts. Without them the code uses localhost for MDMS, boundary and IdGen, and the
+      # DIGIT 2 gateway (https://unified-dev.digit.org/) for every other service, with the caller's token.
+      # DIGIT 3 core services in core-3-0:
+      - name: EGOV_MDMS_V2_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: mdms-v2 }
+      - name: EGOV_BOUNDARY_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: boundary }
+      - name: DIGIT_IDGEN_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: idgen }
+      # The image calls the v1 localization and filestore paths, which DIGIT 3 does not serve, so these
+      # calls fail until HCMNXT #125 and #126. These hosts keep the calls (and the token) in the cluster.
+      # Remove these two when the pod runs an image with #125 and #126: those images do not read them.
+      - name: EGOV_LOCALIZATION_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: localization }
+      - name: EGOV_FILESTORE_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: filestore }
+      # Images with HCMNXT #125 and #126 call localization and filestore v3 at DIGIT_BASE_URL, and stop at
+      # startup when it is not set. One origin serves both paths, so this is the in-cluster Kong proxy.
+      # Kong needs a JWT, and those images send no Authorization on these calls, so the calls get 401
+      # until project-factory sends the caller's token. The campaign draft does not make these calls.
+      - name: DIGIT_BASE_URL
+        value: "http://kong-proxy.core-3-0:8000/"
+      # HCM services in hcm-3-0:
+      - name: EGOV_PROJECT_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: project }
+      - name: EGOV_FACILITY_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: facility }
+      - name: EGOV_PRODUCT_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: product }
+      # Services that do not run on DIGIT 3 yet. The .invalid domain never resolves, so a call fails
+      # at once and sends no token out of the cluster.
+      - name: EGOV_USER_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_HRMS_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_HEALTH_INDIVIDUAL_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_ATTENDANCE_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_WORKER_REGISTRY_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_SERVICE_REQUEST_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_PLAN_SERVICE_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_CENSUS_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EXCEL_INGESTION_HOST
+        value: "http://not-deployed.invalid/"
   image:
     tag: 'develop-7b7b177'
   initContainers:

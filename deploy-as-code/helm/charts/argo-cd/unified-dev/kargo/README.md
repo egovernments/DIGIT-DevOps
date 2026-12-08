@@ -26,6 +26,22 @@ Stages carry a `kargo.akuity.io/color` per env (DEV `#3BA9C2`, QA `#D64550`, UAT
 Promotion chain DEV → QA → UAT writes tags into `unified-dev.yaml` / `unified-qa.yaml` /
 `unified-uat.yaml` on `unified-dev`; only DEV runs `argocd-update` (same cluster).
 
+### unified-sandbox stage (chart-only)
+
+The pipelines of unified-sandbox (AWS EKS, prod mode) are configured on the **`unified-sandbox`
+branch**, in `kargo/unified-sandbox.yaml`, so that environment is tracked in one branch.
+`kargo-unified-sandbox-application.yaml` renders that file with the packaged chart
+`kargo-pipelines` (`helm.digit.org/digit3/backbone`), not with `charts/kargo`.
+
+- **Projects:** `unified-sandbox-backbone`, `unified-sandbox-core` and `unified-sandbox-lpms`,
+  with chart-only Freight (no image Warehouses).
+- **Stage:** one independent stage, `unified-sandbox`. A promotion writes
+  `<service>.chart-version` into `environments/unified-sandbox.yaml` on that branch.
+- **What stays here:** the Application, the AppProject destinations, and in
+  `environments/unified-dev.yaml` the namespaces, labels and git credentials
+  (`cluster-configs.secrets.kargo.projects`).
+- **A new sandbox project needs entries in both places:** these three, and the branch file.
+
 ## Credentials
 
 Rendered by the **cluster-configs** chart from `cluster-configs.secrets.kargo`:

@@ -1,0 +1,49 @@
+# Kargo pipelines of unified-sandbox (AWS EKS, prod mode), configured on the
+# unified-sandbox branch: kargo/unified-sandbox.yaml. Chart: kargo-pipelines from
+# helm.digit.org (not charts/kargo), so that branch holds only values.
+#
+# Renders the projects unified-sandbox-{backbone,core,lpms}: chart-only Warehouses and one
+# independent stage `unified-sandbox` that commits <service>.chart-version to
+# environments/unified-sandbox.yaml on the unified-sandbox branch. Their namespaces and git
+# credentials come from cluster-configs (environments/unified-dev.yaml), so a project added
+# on the unified-sandbox branch must also be added there and to kargo-app-project.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kargo-unified-sandbox
+  namespace: argocd
+spec:
+  project: kargo-project
+  sources:
+    - repoURL: https://helm.digit.org/digit3/backbone
+      chart: kargo-pipelines
+      targetRevision: 1.0.0
+      helm:
+        releaseName: kargo-unified-sandbox
+        valueFiles:
+          - $values/kargo/unified-sandbox.yaml
+    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+      targetRevision: unified-sandbox
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kargo
+  ignoreDifferences:
+    - group: kargo.akuity.io
+      kind: Warehouse
+      jqPathExpressions:
+        - '.spec.subscriptions[]?.image.strictSemvers'
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      # project namespaces are created + labeled by cluster-configs
+      - CreateNamespace=false
+      - RespectIgnoreDifferences=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m

@@ -222,7 +222,9 @@ module "db" {
   instance_class                = var.db_instance_class  ## postgres db instance type
   engine_version                = var.db_version   ## postgres version
   storage_type                  = "gp3"
-  storage_gb                    = "20"     ## postgres disk size
+  storage_gb                    = var.db_storage_gb     ## postgres disk size
+  max_storage_gb                = var.db_max_storage_gb ## storage autoscaling ceiling
+  apply_immediately             = var.db_apply_immediately
   backup_retention_days         = "7"
   administrator_login           = "${var.db_username}"
   administrator_login_password  = "${var.db_password}"

@@ -59,3 +59,13 @@ output "argocd_admin_password_command" {
   description = "Initial Argo CD admin password"
   value       = var.enable_argocd ? "kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d" : null
 }
+
+output "vault_unseal_kms_alias" {
+  description = "KMS alias for vault.server.seal.awskms.kmsKeyId"
+  value       = var.enable_vault_kms_unseal ? aws_kms_alias.vault_unseal[0].name : null
+}
+
+output "vault_unseal_role_arn" {
+  description = "IRSA role for the vault ServiceAccount (eks.amazonaws.com/role-arn)"
+  value       = var.enable_vault_kms_unseal ? module.vault_unseal_irsa[0].arn : null
+}

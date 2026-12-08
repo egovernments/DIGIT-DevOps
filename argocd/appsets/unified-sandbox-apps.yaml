@@ -1,0 +1,91 @@
+# One Application per entry of `deployment.apps` in environments/unified-sandbox.yaml that has a
+# `<service>.chart-version` (and is not `enabled: false`). Chart = helm.digit.org at that version.
+#
+# Values, lowest to highest precedence:
+#   1. the env file and the secrets file, whole (DIGIT charts read their `<service>:` block and
+#      `global:`; cluster-configs reads `cluster-configs:`). The secrets file is SOPS-encrypted
+#      and decrypted by the repo-server's helm-secrets wrapper (IRSA on the KMS key).
+#   2. the service's block from the env file at the root (vendored upstream charts such as
+#      ingress-nginx, cert-manager, kafka-kraft and vault read their values from the root).
+# A Kargo promotion changes `<service>.chart-version`; only that Application changes.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: unified-sandbox-apps
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - matrix:
+        generators:
+          - git:
+              repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+              revision: unified-sandbox
+              files:
+                - path: environments/unified-sandbox.yaml
+              requeueAfterSeconds: 60
+          - list:
+              elementsYaml: |
+                {{- $env := . }}
+                {{- $out := list }}
+                {{- range $name, $a := .deployment.apps }}
+                {{- $vals := get $env $name | default dict }}
+                {{- if and (kindIs "map" $vals) (hasKey $vals "chart-version") (ne (toString (get $a "enabled")) "false") (ne (toString (get $vals "enabled")) "false") }}
+                {{- $app := dict "name" $name "project" $a.project "namespace" $a.namespace "chartRepo" $a.chartRepo }}
+                {{- $_ := set $app "chart" (get $a "chart" | default $name) }}
+                {{- $_ := set $app "releaseName" (get $a "releaseName" | default $name) }}
+                {{- $_ := set $app "chartVersion" (toString (get $vals "chart-version")) }}
+                {{- $_ := set $app "values" (toYaml (omit $vals "chart-version" "enabled")) }}
+                {{- $_ := set $app "gitRepo" $env.deployment.repoURL }}
+                {{- $_ := set $app "branch" $env.deployment.revision }}
+                {{- $out = append $out (dict "app" $app) }}
+                {{- end }}
+                {{- end }}
+                {{- toJson $out }}
+  template:
+    metadata:
+      name: '{{ .app.name }}'
+      labels:
+        environment: unified-sandbox
+        project: '{{ .app.project }}'
+    spec:
+      project: '{{ .app.project }}'
+      sources:
+        - repoURL: '{{ .app.chartRepo }}'
+          chart: '{{ .app.chart }}'
+          targetRevision: '{{ .app.chartVersion }}'
+          helm:
+            releaseName: '{{ .app.releaseName }}'
+            ignoreMissingValueFiles: true
+            valueFiles:
+              - $values/environments/unified-sandbox.yaml
+              - $values/environments/unified-sandbox-secrets.yaml
+            values: '{{ .app.values }}'
+        - repoURL: '{{ .app.gitRepo }}'
+          targetRevision: '{{ .app.branch }}'
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ .app.namespace }}'
+      syncPolicy:
+        automated:
+          prune: false
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true
+          - ApplyOutOfSyncOnly=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 10s
+            factor: 2
+            maxDuration: 5m
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers: [/spec/replicas]
+        - group: apps
+          kind: StatefulSet
+          jsonPointers: [/spec/replicas]

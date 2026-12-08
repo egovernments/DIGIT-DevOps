@@ -12,6 +12,7 @@ so a merge to `unified-dev` is enough -- no manual `kubectl apply`.
 Manifests:
 - `argo-cd/unified-dev/security/security-dashboards-app-project.yaml` -- AppProject, confined to the `security` namespace.
 - `argo-cd/unified-dev/security/security-dashboards-applications.yaml` -- the two Applications.
+- `charts/security/defectdojo/` and `charts/security/deepfence-console/` -- the **vendored** charts (DefectDojo 1.9.74 with its `postgresql`/`valkey` subcharts; deepfence-console 2.5.8, which has no upstream Helm repo, only a git path). Each Application is **single-source** off these, which is what lets the ThreatMapper app resolve a relative `secrets://` valueFile for the neo4j auth -- ArgoCD does not expand the `$values` multi-source ref inside a `secrets://` argument.
 - `environments/security/DefectDojo.yaml` and `environments/security/ThreatMapper.yaml` -- the Helm values, in the `environments/` dir per convention. **One file per chart, not one shared file:** DefectDojo's chart hard-fails (`{{ fail }}`) if a top-level `redis:` key is present, and ThreatMapper's chart requires one -- verified with `helm template`. SOPS companions `environments/security/DefectDojo-secrets.yaml` + `ThreatMapper-secrets.yaml` hold the secret values (see Secrets below).
 
 ## Routing
@@ -64,18 +65,22 @@ Live k8s Secrets created in the `security` namespace:
 `cluster-configs.secrets.*` block, the ThreatMapper Application reads its
 `neo4j.secrets.*` block; each ignores the other's keys.
 
-> The `secrets://` scheme is decrypted by argocd-repo-server. It's proven for the
-> cluster-configs Application; confirm the repo-server's helm-secrets plugin also
-> applies to the ThreatMapper Application (neo4j overlay) on first sync.
+> The `secrets://` scheme is decrypted by argocd-repo-server. Because the
+> ThreatMapper Application is now **single-source** (vendored chart), the neo4j
+> overlay path is resolved relative to the chart dir exactly like the
+> cluster-configs apps -- no `$values` ref, which ArgoCD does not expand inside a
+> `secrets://` argument.
 
 ## Prerequisites (do before / at first sync)
 
 The Applications stay `Degraded` until the databases exist.
 
-### Databases on the Azure Flexible PG server `unified-dev-server`
-Create two databases + owners, **with the passwords in the `*-secrets.yaml` files**:
-- `defectdojo` (owner `defectdojo`, password = `defectdojo.postgres.password`)
-- `deepfence`  (owner `deepfence`,  password = `threatmapper.postgres.password`)
+### Databases on the Azure Flexible PG server `unified-dev-server`  (DONE 2026-12-08)
+Two databases + login roles, created with the passwords from the live
+cluster-configs secrets (admin `unifieddev`, creds from the `egov/db` secret,
+host from `egov/egov-config`):
+- `defectdojo` (owner `defectdojo`)
+- `deepfence`  (owner `deepfence`)
 
 > Backbone Redis is assumed auth-less (the chart's redis secret carries no password).
 > Confirm; if it needs auth, add the password to `threatmapper.redis` and the

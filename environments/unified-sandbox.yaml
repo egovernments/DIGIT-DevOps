@@ -534,33 +534,35 @@ individual:
 
       '
 
+# As on digit-lts (test-lts.yaml): Kong ingress controller 2.12, autoscaling 2-5, no migration
+# init container (the copied database already has the Kong schema). Kong reaches the database via
+# egov-config db-host (the RDS). Sandbox: route sync only over egov and lpms.
 kong:
   chart-version: 3.1.6
-  namespace: egov
-  env:
-    pg_ssl: 'on'
-    pg_ssl_verify: 'off'
+  ingressController:
+    enabled: true
+    image:
+      tag: '2.12'
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 5
+  initContainers:
+    extraInitContainers: ''
+  customEnv:
+    employee_iam_client_secret:
+      valueFrom:
+        secretKeyRef:
+          name: employee-iam-secret
+          key: employee-iam-client-secret
   gatewaySync:
     enabled: true
-    domain: try.digit.org
-    keycloakBaseUrl: http://keycloak.egov.svc.cluster.local:8080/keycloak
+    ensureGatewayProxy: true
     kongAdminUrl: http://kong-admin.egov.svc.cluster.local:8001
+    gatewayProxyUpstream: kong-proxy.egov.svc.cluster.local
+    gatewayProxyPort: 8000
     namespaces:
     - egov
     - lpms
-    ensureGatewayProxy: true
-    gatewayProxyUpstream: kong-proxy.egov.svc.cluster.local
-    gatewayProxyPort: 8000
-  initContainers:
-    extraInitContainers: "- name: kong-migration\n  image: {{ include \"kong.image\" (dict \"Values\" .Values \"repository\" .Values.image.repository \"tag\" .Values.image.tag) }}\n  imagePullPolicy: IfNotPresent\n\
-      \  command: [\"/bin/sh\", \"-c\"]\n  args: [\"kong migrations bootstrap && kong migrations up && kong migrations finish\"]\n  env:\n  - name: KONG_DATABASE\n    value: postgres\n  - name: KONG_PG_SSL\n\
-      \    value: \"on\"\n  - name: KONG_PG_SSL_VERIFY\n    value: \"off\"\n  - name: KONG_PG_HOST\n    valueFrom: {configMapKeyRef: {name: egov-config, key: db-host}}\n  - name: KONG_PG_PORT\n    value:\
-      \ \"5432\"\n  - name: KONG_PG_USER\n    valueFrom: {secretKeyRef: {name: db, key: username}}\n  - name: KONG_PG_PASSWORD\n    valueFrom: {secretKeyRef: {name: db, key: password}}\n  - name: KONG_PG_DATABASE\n\
-      \    valueFrom: {configMapKeyRef: {name: egov-config, key: db-name}}\n"
-  ingress:
-    additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
-
-      '
 
 localization:
   chart-version: 3.1.3

@@ -122,6 +122,15 @@ celery:
         effect: NoSchedule
 
 initializer:
+  ## The chart names the initializer Job with `now | date "...-15-04"` (a per-MINUTE
+  ## timestamp), so every ArgoCD render yields a different name and the app can never reach
+  ## Synced (desired name != live name) -- the sync wedges "waiting for healthy state of
+  ## Job/defectdojo-initializer-<old-minute>". staticName pins it; the hook annotations make
+  ## Argo run it as a Sync hook and delete the prior one first (Jobs are immutable).
+  staticName: true
+  jobAnnotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
   nodeSelector:
     dedicated: security
   tolerations:

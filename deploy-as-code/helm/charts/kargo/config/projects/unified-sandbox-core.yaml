@@ -1,0 +1,179 @@
+# unified-sandbox-core Kargo pipeline: DIGIT Core on unified-sandbox (AWS EKS, prod mode).
+#
+# Chart-only: every Warehouse subscribes to the packaged Helm chart and NOTHING else
+# (image: false), so Freight is a chart version. In prod mode the chart's appVersion
+# decides the image, so promoting a chart version is the whole deployment.
+#
+# One stage, unified-sandbox, independent of dev/qa/uat (no `from`): it takes Freight
+# straight from the Warehouses. Kargo only commits `<service>.chart-version` to the env
+# file on the unified-sandbox branch; the unified-sandbox cluster's own Argo CD applies it.
+# No kargo.argocd block: the unified-dev kargo-managed ApplicationSets must not create
+# Applications for these services on unified-dev.
+kargo:
+  project: unified-sandbox-core
+  registry: docker.io/egovio
+  git:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+  chartRepo: https://helm.digit.org/digit3/core
+  # Stay on the 3.x line; a new major is an explicit change here.
+  chartSemver: "^3.0.0"
+  # yaml-merge: creates <service>.chart-version if the env file lacks it.
+  envFileWrite: merge
+  masterOnlyStages: []
+  # No image subscription, so no Docker Hub webhook (and no Secret to provide).
+  webhookReceivers: []
+  # Remote cluster without a verify kubeconfig yet.
+  verify:
+    enabled: false
+
+  services:
+    - name: keycloak
+      image: false
+      chart: keycloak
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: kong
+      image: false
+      chart: kong
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: account
+      image: false
+      chart: account
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: apportion
+      image: false
+      chart: apportion
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: billing
+      image: false
+      chart: billing
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: boundary
+      image: false
+      chart: boundary
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: boundary-management
+      image: false
+      chart: boundary-management
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: employee
+      image: false
+      chart: employee
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: employee-onboarding
+      image: false
+      chart: employee-onboarding
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: filestore
+      image: false
+      chart: filestore
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: idgen
+      image: false
+      chart: idgen
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: individual
+      image: false
+      chart: individual
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: localization
+      image: false
+      chart: localization
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: localization-management
+      image: false
+      chart: localization-management
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: mdms-v2
+      image: false
+      chart: mdms-v2
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: notification
+      image: false
+      chart: notification
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: notify
+      image: false
+      chart: notify
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: otp
+      image: false
+      chart: otp
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: pg-service
+      image: false
+      chart: pg-service
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: registry
+      image: false
+      chart: registry
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: template-config
+      image: false
+      chart: template-config
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: url-shortener
+      image: false
+      chart: url-shortener
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: workflow
+      image: false
+      chart: workflow
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+
+  stages:
+    - name: unified-sandbox
+      color: "#2F9E44"
+      branch: unified-sandbox
+      envFile: environments/unified-sandbox.yaml
+      autoPromotion: false
+
+  teams:
+    - name: devops
+      role: admin
+      groups: [egovernments:micro-service-devops]

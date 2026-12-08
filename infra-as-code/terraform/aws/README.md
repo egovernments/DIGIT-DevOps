@@ -125,3 +125,65 @@ Key outputs include:
 ## Reference
 
 Core infrastructure guide: https://core.digit.org/guides/installation-guide/infrastructure-setup/aws/3.-provision-infrastructure
+
+## SOPS key and Argo CD (on by default)
+
+`terraform apply` also creates, by default:
+
+| What | Variable (default) | File |
+|---|---|---|
+| KMS key `alias/<cluster>-sops` for the secrets file. The IAM user running Terraform can encrypt, decrypt and administer it | `enable_sops_kms_key` (`true`) | `sops.tf` |
+| IRSA role for Argo CD's repo-server: decrypt only | `sops_argocd_irsa` (`true`) | `sops.tf` |
+| **Argo CD** from the packaged chart on helm.digit.org (`digit3/backbone/argo-cd`), set up like digit-lts: the repo-server has **helm-secrets + sops**, so Helm sources can use SOPS-encrypted values files (`valueFiles: secrets://...`), decrypted with the IRSA role (or an age key). It also has the helmfile plugin `digit-saas-helmfile`. It reads **egovernments/DIGIT-DevOps** (public: no repo credential). AppProjects and ApplicationSets are not created: they live in Git | `enable_argocd` (`true`) | `argocd.tf` |
+
+**Inputs:**
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `argocd_chart_version` | `3.0.0` | helm.digit.org `digit3/backbone/argo-cd` (Argo CD v3.3.3) |
+| `argocd_domain` | `""` | UI at `https://<domain>/argocd`; empty = no ingress (`kubectl -n argocd port-forward svc/argocd-server 8080:80`) |
+| `argocd_sops_version`, `argocd_helm_secrets_version` | `3.9.3`, `4.7.7` | tools the repo-server downloads at start (as on digit-lts) |
+| `argocd_sops_age_key` | `""` | age key, if the secrets file is age-encrypted; empty = KMS only. Pass as `TF_VAR_argocd_sops_age_key="$(cat <key file>)"` |
+| `sops_key_additional_principals` | `[]` | more IAM users/roles that may encrypt/decrypt |
+
+**Helm source with encrypted values (digit-lts style):**
+```yaml
+sources:
+  - repoURL: https://helm.digit.org/digit3/core
+    chart: workflow
+    targetRevision: 3.1.6
+    helm:
+      valueFiles:
+        - $values/<path>/unified-sandbox.yaml
+        - secrets://$values/<path>/unified-sandbox-secrets.yaml   # decrypted by helm-secrets
+  - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+    targetRevision: <branch>
+    ref: values
+```
+
+**Or the helmfile plugin** (path = folder of `helmfile.yaml.gotmpl`):
+```yaml
+source:
+  repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+  targetRevision: <branch>
+  path: <folder>
+  plugin:
+    name: digit-saas-helmfile
+    env:
+      - {name: MODE, value: release}       # one release: + RELEASE=<name>, NAMESPACE=<ns>
+      - {name: DIGIT_ENV, value: unified-sandbox}
+      - {name: RELEASE, value: <release>}
+      - {name: NAMESPACE, value: <namespace>}
+```
+
+**Encrypting the secrets file with the KMS key:** after the first apply, add the key to the `.sops.yaml` rule for the secrets file and re-encrypt:
+```yaml
+creation_rules:
+  - path_regex: .*unified-sandbox-secrets\.yaml$
+    kms: <terraform output sops_kms_key_arn>
+```
+```bash
+sops -e -i <path>/unified-sandbox-secrets.yaml          # or: sops updatekeys <file>, if already encrypted
+```
+
+**Destroy:** delete the Applications/ApplicationSets first, so Argo CD removes what they deployed (load balancer, volumes) before the cluster goes. The KMS key is scheduled for deletion (30 days): keep a decrypted copy of the secrets, or re-encrypt them with another key.

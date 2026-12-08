@@ -1,7 +1,7 @@
 variable "bucket_name" {
   description = "S3 bucket for Terraform remote state (also used as the DynamoDB lock table name)"
   type        = string
-  default     = <terraform_state_bucket_name>
+  default     = "unified-sandbox-state-s3-bucket"
   validation {
     condition = (
       length(var.bucket_name) >= 3 &&

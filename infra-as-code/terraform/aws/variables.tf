@@ -6,7 +6,7 @@
 variable "cluster_name" {
   description = "Name of the Kubernetes cluster (EKS) and environment name"
   type        = string
-  default     = <cluster_name> #REPLACE
+  default     = "unified-sandbox" #REPLACE
   validation {
     condition = (
       length(var.cluster_name) >= 3 &&
@@ -28,7 +28,6 @@ variable "vpc_cidr_block" {
   description = "CIDR block"
   default = "10.30.0.0/16"
 }
-
 
 variable "network_availability_zones" {
   description = "Configure availability zones configuration for VPC. Leave as default for India. Recommendation is to have subnets in at least two availability zones"
@@ -97,11 +96,10 @@ variable "max_worker_nodes" {
   default = "5" #REPLACE IF NEEDED
 }
 
-
 variable "db_name" {
   description = "RDS DB name. Make sure there are no hyphens or other special characters in the DB name. Else, DB creation will fail"
   type        = string
-  default     = <db_name> #REPLACE
+  default     = "sandboxdb" #REPLACE
   validation {
     condition = (
       length(var.db_name) >= 3 &&
@@ -120,7 +118,7 @@ EOT
 variable "db_username" {
   description = "RDS database user name"
   type        = string
-  default     = <db_username> #REPLACE
+  default     = "sandboxadmin" #REPLACE
   validation {
     condition = (
       length(var.db_username) >= 3 &&
@@ -214,4 +212,68 @@ variable "vpc_flow_logs" {
   description = "Enable VPC flow logs to CloudWatch Logs."
   type        = bool
   default     = false
+}
+
+# SOPS key for the environment's secrets file (sops.tf). Off by default.
+variable "enable_sops_kms_key" {
+  description = "Create a KMS key (alias: cluster name + -sops) for SOPS; the identity running Terraform can use and administer it."
+  type        = bool
+  default     = true
+}
+
+# More IAM users/roles that may encrypt and decrypt the secrets file (e.g. other operators' roles).
+variable "sops_key_additional_principals" {
+  description = "Extra IAM principal ARNs allowed to encrypt/decrypt with the SOPS key."
+  type        = list(string)
+  default     = []
+}
+
+# IRSA role for Argo CD's repo-server (argocd/argocd-repo-server) to decrypt the secrets file.
+# Set its ARN (output sops_argocd_role_arn) as deployment.argocd.sops.awsRoleArn in the environment file.
+variable "sops_argocd_irsa" {
+  description = "Create an IRSA role that lets Argo CD's repo-server decrypt with the SOPS key (needs enable_sops_kms_key)."
+  type        = bool
+  default     = true
+}
+
+# Argo CD installed by Terraform (argocd.tf); AppProjects / ApplicationSets live in Git (egovernments/DIGIT-DevOps).
+# Keep deployment.argocd.enabled: false in the environment file (Terraform owns Argo CD).
+variable "enable_argocd" {
+  description = "Install Argo CD (with the digit-saas-helmfile plugin and the SOPS identity)."
+  type        = bool
+  default     = true
+}
+
+variable "argocd_chart_version" {
+  description = "helm.digit.org digit3/backbone argo-cd chart version."
+  type        = string
+  default     = "3.0.0"
+}
+
+variable "argocd_domain" {
+  description = "Serve the Argo CD UI at https://<domain>/argocd (empty = no ingress; use kubectl port-forward)."
+  type        = string
+  default     = "try.digit.org"
+}
+
+# age key of the secrets file, if it is age-encrypted (alone or next to the KMS key): the contents of the
+# age key file. TF_VAR_argocd_sops_age_key="$(cat ~/.config/sops/age/<env>.txt)". Empty = KMS only.
+variable "argocd_sops_age_key" {
+  description = "age private key (key file contents) for SOPS in Argo CD; empty = KMS only."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+# Tools the repo-server downloads at start for Helm sources with secrets:// values files (as on digit-lts).
+variable "argocd_sops_version" {
+  description = "sops version for the Argo CD repo-server (helm-secrets)."
+  type        = string
+  default     = "3.9.3"
+}
+
+variable "argocd_helm_secrets_version" {
+  description = "helm-secrets plugin version for the Argo CD repo-server."
+  type        = string
+  default     = "4.7.7"
 }

@@ -41,3 +41,21 @@ output "s3_filestore_bucket" {
   description = "Name of the filestore bucket"
   value       = aws_s3_bucket.filestore_bucket.id
 }
+output "sops_kms_key_arn" {
+  description = "SOPS KMS key ARN: put it in .sops.yaml (kms: ...)"
+  value       = var.enable_sops_kms_key ? aws_kms_key.sops[0].arn : null
+}
+
+output "sops_kms_key_alias" {
+  value = var.enable_sops_kms_key ? aws_kms_alias.sops[0].name : null
+}
+
+output "sops_argocd_role_arn" {
+  description = "IRSA role for Argo CD's repo-server: deployment.argocd.sops.awsRoleArn"
+  value       = var.enable_sops_kms_key && var.sops_argocd_irsa ? module.sops_argocd_irsa[0].arn : null
+}
+
+output "argocd_admin_password_command" {
+  description = "Initial Argo CD admin password"
+  value       = var.enable_argocd ? "kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d" : null
+}

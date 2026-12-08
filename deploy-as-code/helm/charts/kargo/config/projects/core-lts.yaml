@@ -13,7 +13,7 @@ kargo:
   # Anchor on the trailing sha (+ optional build number); keeps -amd64/-arm64 manifest
   # children and latest/multiarch out of Freight. The uat-saas stage then gates to master-* only.
   allowTags: '^.+-[0-9a-f]{7,}(-[0-9]+)?$'
-  masterOnlyStages: [uat-saas]   # digit-lts promotes any build; uat-saas accepts only master-* images
+  releaseOnlyStages: [uat-saas]   # digit-lts promotes any build; uat-saas accepts only master-<sha> or vX.Y.Z release tags
   envFileWrite: merge
   verify:
     enabled: true
@@ -168,6 +168,9 @@ kargo:
       interval: 5m0s
     - name: template-config
       chart: template-config
+      # digit-lts runs the Java 25 migration build, published as the -java image
+      # (egovio/template-config-java); the chart stays template-config.
+      repo: template-config-java
       dbMigration: true
       freightCreationPolicy: Manual
       imageSelectionStrategy: NewestBuild
@@ -226,3 +229,7 @@ kargo:
     - name: devops                    # micro-service-devops needs core admin (same as crest-lts)
       role: admin
       groups: [egovernments:micro-service-devops]
+    - name: esmagico                  # uat-saas partner: promote core digit-lts -> uat-saas only
+      role: promoter
+      promoteStages: [uat-saas]
+      groups: [egovernments:esmagico]

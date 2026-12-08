@@ -10,7 +10,7 @@ kargo:
   chartSemver: "^3.0.0"
   # Only vX.Y.Z release tags + dev-* builds (trailing sha); -amd64/-arm64 arch children excluded.
   allowTags: '^(v?[0-9]+\.[0-9]+\.[0-9]+|dev(-[a-z0-9]+)*-[0-9a-f]{7,}(-[0-9]+)?)$'
-  masterOnlyStages: []
+  releaseOnlyStages: [uat-saas]   # digit-lts promotes any build; uat-saas accepts only master-<sha> or vX.Y.Z release tags (lpms runs vX.Y.Z)
   envFileWrite: merge
   verify:
     enabled: true
@@ -86,6 +86,8 @@ kargo:
       interval: 5m0s
     - name: telemetry-dashboard       # partner onboarding dashboard (no database)
       chart: telemetry-dashboard
+      # ships as X.Y.Z-<sha> (e.g. 0.2.0-584239e), which the project allowTags rejects.
+      allowTags: '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9a-f]{7,})?$'
       freightCreationPolicy: Manual
       imageSelectionStrategy: NewestBuild
       cacheByTag: true
@@ -107,6 +109,13 @@ kargo:
       envFile: deploy-as-code/helm/environments/lpms-lts.yaml
       verifyKubeconfigSecret: verify-kubeconfig-digit-lts
       autoPromotion: false
+    - name: uat-saas
+      from: digit-lts               # only Freight already promoted to digit-lts
+      color: "#C2873B"
+      branch: uat-saas
+      envFile: deploy-as-code/helm/environments/lpms-uat.yaml
+      verifyKubeconfigSecret: verify-kubeconfig-uat-saas
+      autoPromotion: false
 
   teams:
     - name: kargo-lpms                # view + create Freight + promote (not admin)
@@ -114,8 +123,10 @@ kargo:
       promoteStages: [digit-lts]
       manageFreight: true
       groups: [egovernments:kargo-lpms]
-    - name: esmagico                  # LPMS partner: full admin on the lpms project (promote, freight, manage)
-      role: admin
+    - name: esmagico                  # LPMS partner: promote on all lpms stages + manage freight (not project admin)
+      role: promoter
+      promoteStages: [digit-lts, uat-saas]
+      manageFreight: true
       groups: [egovernments:esmagico]
     - name: devops                    # micro-service-devops needs lpms admin
       role: admin

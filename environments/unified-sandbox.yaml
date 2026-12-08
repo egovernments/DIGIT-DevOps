@@ -40,6 +40,10 @@ deployment:
       project: backbone
       namespace: backbone
       chartRepo: https://helm.digit.org/digit3/backbone
+    pgadmin:
+      project: backbone
+      namespace: playground
+      chartRepo: https://helm.digit.org/digit3/backbone
     # ── core ──
     keycloak:
       project: core
@@ -203,10 +207,11 @@ cluster-configs:
   chart-version: 3.2.2
   namespaces:
     create: true
-    values: [backbone, egov, lpms]   # the only application namespaces of unified-sandbox
+    values: [backbone, egov, lpms, playground]   # playground: pgAdmin
   # Namespaces of the Secrets in the secrets file (data: secrets file; chart defaults otherwise).
   secrets:
     kc-db: {namespace: [egov]}
+    pgadmin: {namespace: [playground]}
     db: {namespace: [egov, lpms]}
     vault-approle: {namespace: [egov, lpms]}
     egov-enc-service: {namespace: [egov]}
@@ -351,6 +356,31 @@ oauth2-proxy:
       email_domains = [ "*" ]
       github_org = "egovernments"
       github_team = "digit-lts,esmagico"
+
+# https://try.digit.org/pgadmin. Login: cluster-configs.secrets.pgadmin (admin-email/-password).
+# Servers (servers.json, imported on first start only): UNIFIED-SANDBOX_WRITE = sandboxadmin,
+# UNIFIED-SANDBOX_READ = readonly_user (pg_read_all_data). DB passwords are asked at connect time.
+pgadmin:
+  chart-version: 3.0.1
+  namespace: playground
+  environment: UNIFIED-SANDBOX
+  dbUrl: unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com
+  dbPort: '5432'
+  maintenance-db-name: postgres
+  db-admin-username: sandboxadmin
+  db-read-username: readonly_user
+  persistence:
+    enabled: true
+    storageClassName: gp3
+    accessMode: ReadWriteOnce
+    volumeMode: Filesystem
+    dataDirSize: 2Gi
+  ingress:
+    enabled: true
+    context: pgadmin
+    additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
+
+      '
 
 # ── core ──────────────────────────────────────────────────────────────────────────────────────
 # Core service blocks = digit-lts test-lts.yaml (chart versions, tags, schema/tenant settings,

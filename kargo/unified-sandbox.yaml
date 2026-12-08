@@ -3,8 +3,8 @@
 # lives on the unified-dev branch: deploy-as-code/helm/charts/argo-cd/unified-dev/kargo/
 # kargo-unified-sandbox-application.yaml. Chart reference: its README.
 #
-# Prod mode, chart-only: every Warehouse watches only the service's Helm chart, so Freight
-# is a chart version (no image Freight); the chart's appVersion selects the image.
+# backbone: chart-only Freight (chart appVersion selects the image). core + lpms: image + chart
+# Freight (dev mode, feature-branch tags), like digit-lts core-lts.
 # One independent stage, unified-sandbox: a promotion merges <service>.chart-version into
 # environments/unified-sandbox.yaml on this branch, and the sandbox's Argo CD applies it.
 #
@@ -34,9 +34,14 @@ kargo-pipelines:
     verify:
       enabled: false
     teams:
-      - name: devops
+      - name: devops                  # micro-service-devops: admin, as on the other projects
         role: admin
         groups: [egovernments:micro-service-devops]
+      - name: esmagico                # deploys to the sandbox: assemble Freight + promote to unified-sandbox
+        role: promoter
+        promoteStages: [unified-sandbox]
+        manageFreight: true
+        groups: [egovernments:esmagico]
 
   projects:
     unified-sandbox-backbone:
@@ -49,49 +54,108 @@ kargo-pipelines:
         - kafka-kraft
         - vault
 
-    # every chart in https://helm.digit.org/digit3/core
+    # image + chart Freight (feature-branch tags, as on digit-lts core-lts): assemble Freight in the UI;
+    # a promotion writes <service>.image.tag (+ db-migration tag) and <service>.chart-version.
     unified-sandbox-core:
       chartRepo: https://helm.digit.org/digit3/core
+      freight:
+        image: true
+        chart: true
+      allowTags: ^(v?[0-9]+\.[0-9]+\.[0-9]+|.+-[0-9a-f]{7,}(-[0-9]+)?)$
+      serviceDefaults:
+        freightCreationPolicy: Manual
+        imageSelectionStrategy: NewestBuild
+        cacheByTag: true
+        discoveryLimit: 20
+        interval: 5m0s
       services:
-        - account
-        - apportion
-        - billing
-        - boundary
-        - boundary-management
-        - cdc-audit
-        - employee
-        - employee-onboarding
-        - filestore
-        - idgen
-        - individual
-        - keycloak
-        - kong
-        - localization
-        - localization-management
-        - mdms-v2
-        - notification
-        - notify
-        - otp
-        - pg-service
-        - registry
-        - template-config
-        - url-shortener
-        - workflow
+      - name: account
+        dbMigration: true
+      - name: apportion
+        dbMigration: true
+      - name: billing
+        dbMigration: true
+      - name: boundary
+        dbMigration: true
+      - name: boundary-management
+        dbMigration: true
+      - name: cdc-audit
+      - name: employee
+        dbMigration: true
+        allowTags: ^(master|develop).*-[0-9a-f]{7,}(-[0-9]+)?$
+      - name: employee-onboarding
+        dbMigration: true
+      - name: filestore
+        dbMigration: true
+      - name: idgen
+        dbMigration: true
+      - name: individual
+        dbMigration: true
+      - name: keycloak
+      - name: kong
+        freight:
+          image: false
+      - name: localization
+        dbMigration: true
+      - name: localization-management
+        dbMigration: true
+      - name: mdms-v2
+        dbMigration: true
+      - name: notification
+        dbMigration: true
+      - name: notify
+        dbMigration: true
+      # image from docker.io/anishegov/otp (as on digit-lts), outside the egovio registry: chart-only here
+      - name: otp
+        freight:
+          image: false
+      - name: pg-service
+        dbMigration: true
+      - name: registry
+        dbMigration: true
+      - name: template-config
+        repo: template-config-java
+        dbMigration: true
+      - name: url-shortener
+        dbMigration: true
+      - name: workflow
+        dbMigration: true
 
-    # every chart in https://helm.digit.org/digit3/lpms
+    # image + chart Freight (feature-branch tags, as on digit-lts core-lts): assemble Freight in the UI;
+    # a promotion writes <service>.image.tag (+ db-migration tag) and <service>.chart-version.
     unified-sandbox-lpms:
       chartRepo: https://helm.digit.org/digit3/lpms
+      freight:
+        image: true
+        chart: true
+      allowTags: ^(v?[0-9]+\.[0-9]+\.[0-9]+|.+-[0-9a-f]{7,}(-[0-9]+)?)$
+      serviceDefaults:
+        freightCreationPolicy: Manual
+        imageSelectionStrategy: NewestBuild
+        cacheByTag: true
+        discoveryLimit: 20
+        interval: 5m0s
       services:
-        - calculator
-        - license-admin
-        - license-certificate
-        - license-citizen
-        - license-employee
-        - license-validator
-        - metabase
-        - pdf-v3
-        - schema-registry
-        - telemetry-dashboard
-        - ui-access-control
-        - vc
-        - walt
+      - name: calculator
+        dbMigration: true
+      - name: license-admin
+      - name: license-certificate
+        dbMigration: true
+      - name: license-citizen
+      - name: license-employee
+      - name: license-validator
+      - name: metabase
+        freight:
+          image: false
+      - name: pdf-v3
+        dbMigration: true
+      - name: schema-registry
+        dbMigration: true
+      - name: telemetry-dashboard
+      - name: ui-access-control
+      - name: vc
+        dbMigration: true
+      - name: walt
+        freight:
+          image: false
+

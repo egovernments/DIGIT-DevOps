@@ -89,3 +89,16 @@ spec:
         - group: apps
           kind: StatefulSet
           jsonPointers: [/spec/replicas]
+        # kong: the chart generates a new webhook CA/cert on every render (genCA). Keep the ones in the
+        # cluster - certificate Secrets and the webhook's caBundle together, so they stay a matching pair
+        # (ApplyOutOfSyncOnly: objects whose only differences are ignored are not re-applied).
+        - kind: Secret
+          name: kong-validation-webhook-ca-keypair
+          jsonPointers: [/data]
+        - kind: Secret
+          name: kong-validation-webhook-keypair
+          jsonPointers: [/data]
+        - group: admissionregistration.k8s.io
+          kind: ValidatingWebhookConfiguration
+          name: kong-validations
+          jqPathExpressions: ['.webhooks[]?.clientConfig.caBundle']

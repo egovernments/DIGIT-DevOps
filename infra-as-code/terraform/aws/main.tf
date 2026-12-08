@@ -61,6 +61,11 @@ resource "kubernetes_namespace" "namespace" {
   metadata {
     name = var.filestore_namespace
   }
+  # Argo CD (cluster-configs) also manages this namespace and adds its tracking annotation /
+  # labels; without this every plan wants to strip them and Argo CD adds them back.
+  lifecycle {
+    ignore_changes = [metadata[0].annotations, metadata[0].labels]
+  }
 }
 
 resource "kubernetes_secret" "egov-filestore" {

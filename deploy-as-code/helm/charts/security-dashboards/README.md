@@ -12,7 +12,7 @@ so a merge to `unified-dev` is enough -- no manual `kubectl apply`.
 Manifests:
 - `argo-cd/unified-dev/security/security-dashboards-app-project.yaml` -- AppProject, confined to the `security` namespace.
 - `argo-cd/unified-dev/security/security-dashboards-applications.yaml` -- the two Applications.
-- `environments/security-defectdojo.yaml` and `environments/security-threatmapper.yaml` -- the Helm values, in the `environments/` dir per convention. **One file per chart, not one shared file:** DefectDojo's chart hard-fails (`{{ fail }}`) if a top-level `redis:` key is present, and ThreatMapper's chart requires one -- verified with `helm template`. `environments/security-secrets.yaml` is the SOPS companion (not yet committed -- see Prerequisites).
+- `environments/security/DefectDojo.yaml` and `environments/security/ThreatMapper.yaml` -- the Helm values, in the `environments/` dir per convention. **One file per chart, not one shared file:** DefectDojo's chart hard-fails (`{{ fail }}`) if a top-level `redis:` key is present, and ThreatMapper's chart requires one -- verified with `helm template`. SOPS companions `environments/security/DefectDojo-secrets.yaml` + `ThreatMapper-secrets.yaml` hold the secret values (see Secrets below).
 
 ## Routing
 
@@ -37,28 +37,43 @@ Kafka/Postgres/Redis** are created:
 - **neo4j** stays in-cluster (no managed equivalent), capped so a scan burst can't OOM the node
 - **MinIO** stays in-cluster (tiny)
 
+## Secrets (committed, SOPS-encrypted via the unified-dev Azure Key Vault)
+
+Secret values live in `environments/security/DefectDojo-secrets.yaml` and
+`ThreatMapper-secrets.yaml`, encrypted with the `unified-dev-sops-kv` Key Vault
+(`.sops.yaml` rule `environments/security/.*-secrets.yaml`). Edit with
+`sops environments/security/<file>-secrets.yaml` (needs Key Vault Crypto User).
+
+How each becomes a live k8s Secret in the `security` namespace:
+
+| Secret | Keys | Rendered by |
+|--------|------|-------------|
+| `defectdojo-postgresql-specific` | `postgresql-password` | **cluster-configs** (`templates/secrets/security/`), fed `DefectDojo-secrets.yaml` via `secrets://` |
+| `deepfence-postgres-external` | `DEEPFENCE_POSTGRES_USER_DB_{HOST,PORT,NAME,USER,PASSWORD,SSLMODE}` | **cluster-configs**, fed `ThreatMapper-secrets.yaml` |
+| `deepfence-kafka-external` | `DEEPFENCE_KAFKA_BROKERS` | **cluster-configs** |
+| `deepfence-redis-external` | `DEEPFENCE_REDIS_{HOST,PORT,DB_NUMBER,TLS}` | **cluster-configs** |
+| neo4j auth | `neo4j.secrets.NEO4J_AUTH` | the **ThreatMapper Application** itself (neo4j is in-cluster `create:true`, so the chart builds its own neo4j secrets from this value; it would name-collide if cluster-configs made it). Injected as a `secrets://` values overlay. |
+
+`ThreatMapper-secrets.yaml` is **dual-consumed**: cluster-configs reads its
+`cluster-configs.secrets.*` block, the ThreatMapper Application reads its
+`neo4j.secrets.*` block; each ignores the other's keys.
+
+> The `secrets://` scheme is decrypted by argocd-repo-server. It's proven for the
+> cluster-configs Application; confirm the repo-server's helm-secrets plugin also
+> applies to the ThreatMapper Application (neo4j overlay) on first sync.
+
 ## Prerequisites (do before / at first sync)
 
-The Applications stay `Degraded` until these exist. None are committed to git.
+The Applications stay `Degraded` until the databases exist.
 
-### 1. Databases on the Azure Flexible PG server
-Create two databases + owners on `unified-dev-server`:
-- `defectdojo` (owner `defectdojo`)
-- `deepfence`  (owner `deepfence`)
+### Databases on the Azure Flexible PG server `unified-dev-server`
+Create two databases + owners, **with the passwords in the `*-secrets.yaml` files**:
+- `defectdojo` (owner `defectdojo`, password = `defectdojo-postgresql-specific.postgresql-password`)
+- `deepfence`  (owner `deepfence`,  password = `deepfence-postgres-external.DEEPFENCE_POSTGRES_USER_DB_PASSWORD`)
 
-### 2. Secrets in the `security` namespace (via SOPS / Azure Key Vault)
-
-| Secret | Keys | Holds |
-|--------|------|-------|
-| `defectdojo-postgresql-specific` | `postgresql-password` | DefectDojo DB user password |
-| `deepfence-postgres-external` | per chart `postgres` secret | Azure Flex PG host/user/password/db for ThreatMapper |
-| `deepfence-kafka-external` | `DEEPFENCE_KAFKA_BROKERS` | `kafka-kraft.backbone:9092` |
-| `deepfence-redis-external` | per chart `redis` secret | backbone Redis host/port (+ password if any) |
-| neo4j auth | `neo4j.secrets.NEO4J_AUTH` (`neo4j/<password>`) | supplied as a **SOPS-encrypted values overlay** added to the ThreatMapper Application's `valueFiles`; not committed here |
-
-> Confirm whether backbone Redis requires auth; if so add `DD_CELERY_BROKER_PASSWORD`
-> via `extraSecrets` in `environments/security-defectdojo.yaml` and the
-> `deepfence-redis-external` secret.
+> Backbone Redis is assumed auth-less (the chart's redis secret carries no password).
+> Confirm; if it needs auth, add the password to `deepfence-redis-external` and the
+> chart's expected key.
 
 ## Scope notes
 

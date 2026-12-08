@@ -1,0 +1,44 @@
+## Vulnerability dashboards for unified-dev: DefectDojo + Deepfence ThreatMapper.
+##
+## Separate from the existing `security-project` (Kubescape cluster-posture scanning).
+## This project is confined to the `security` namespace. The ONLY cluster-scoped
+## objects it permits are:
+##   * Namespace                       -- synthesised by CreateNamespace=true.
+##   * ClusterRole / ClusterRoleBinding -- the ThreatMapper console chart renders one
+##     read-only pair (pods, pods/log: get/list/watch) UNCONDITIONALLY, with no
+##     values toggle. The runtime sensor (DaemonSet + its own ClusterRole) stays
+##     disabled via console_agents.enabled=false. Everything else is namespaced.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: security-dashboards-project
+  namespace: argocd
+spec:
+  description: DefectDojo + ThreatMapper vulnerability dashboards (unified-dev); confined to the `security` namespace
+
+  sourceRepos:
+    ## $values + any first-party chart
+    - https://github.com/egovernments/DIGIT-DevOps.git
+    ## DefectDojo upstream chart
+    - https://raw.githubusercontent.com/DefectDojo/django-DefectDojo/helm-charts
+    ## ThreatMapper console chart (git path)
+    - https://github.com/deepfence/ThreatMapper.git
+
+  destinations:
+    ## The one and only destination -- every namespaced object lands here.
+    - namespace: security
+      server: https://kubernetes.default.svc
+
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+    ## read-only pods ClusterRole the ThreatMapper console chart forces (no toggle)
+    - group: 'rbac.authorization.k8s.io'
+      kind: ClusterRole
+    - group: 'rbac.authorization.k8s.io'
+      kind: ClusterRoleBinding
+
+  ## Everything else the two charts render is namespaced; allow any namespaced kind.
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'

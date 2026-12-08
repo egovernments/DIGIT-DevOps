@@ -1,0 +1,75 @@
+## DefectDojo (chart 1.9.74) env values -- unified-dev, `security` namespace.
+## CI/SBOM findings triage. One file per chart: DefectDojo's chart hard-fails if a
+## top-level `redis:` key is present (it migrated to valkey), and ThreatMapper
+## requires one -- so the two charts cannot share a single values file.
+## Secrets live in the SOPS companion security-secrets.yaml (see README), not here.
+
+host: security.digit.org
+siteUrl: "https://security.digit.org/defectdojo"
+createSecret: true ## chart generates DD_SECRET_KEY + admin credential into the `defectdojo` secret
+
+extraEnv:
+  - name: DD_URL_PREFIX ## serve under /defectdojo so assets + redirects are prefix-correct
+    value: defectdojo
+
+postgresql: ## external Azure Flexible PostgreSQL (unified-dev-server)
+  enabled: false
+  auth:
+    username: defectdojo
+    database: defectdojo
+    existingSecret: defectdojo-postgres
+    secretKeys:
+      userPasswordKey: postgresql-password
+postgresServer: unified-dev-server.postgres.database.azure.com
+
+valkey: ## external Redis broker (backbone `redis` service)
+  enabled: false
+redisServer: redis.backbone.svc.cluster.local
+redisPort: 6379
+redisScheme: redis
+
+django:
+  replicas: 1
+  ingress:
+    enabled: true
+    ingressClassName: nginx
+    activateTLS: true
+    secretName: security-digit-org-tls ## cert issued here (cert-manager); ThreatMapper reuses it
+    path: /defectdojo
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+      nginx.ingress.kubernetes.io/proxy-body-size: 200m
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule
+
+celery:
+  beat:
+    nodeSelector:
+      dedicated: security
+    tolerations:
+      - key: dedicated
+        operator: Equal
+        value: security
+        effect: NoSchedule
+  worker:
+    nodeSelector:
+      dedicated: security
+    tolerations:
+      - key: dedicated
+        operator: Equal
+        value: security
+        effect: NoSchedule
+
+initializer:
+  nodeSelector:
+    dedicated: security
+  tolerations:
+    - key: dedicated
+      operator: Equal
+      value: security
+      effect: NoSchedule

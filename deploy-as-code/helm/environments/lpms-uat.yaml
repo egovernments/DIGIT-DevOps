@@ -1,0 +1,305 @@
+# LPMS (L&P) on the uat-saas AKS cluster, namespace lpms, host uat-saas.digit.org.
+#
+# Read by:
+#   uat-saas-cluster-configs-lpms  - this file + the cluster-configs chart values,
+#                                    renders the namespace, egov-config, egov-service-host
+#                                    and the Secrets into ns lpms
+#   lpms-<service>                 - this file as the values override for the charts pulled
+#                                    from helm.digit.org/digit3/lpms
+#
+# Never layered onto uat-saas.yaml: egov-config here would replace egov's. LPMS has no DB
+# of its own; it reaches the shared postgres.egov cross-namespace. image.tag per service is
+# uat-saas's OWN running build (global.mode: dev honours it) so the published-chart Flyway
+# is a no-op at cutover; fall back to a master build only for a Hikari pool-sealer.
+
+global:
+  domain: uat-saas.digit.org
+  setup: fullsetup
+  namespace: lpms
+  containerRegistry: egovio
+  mode: dev
+
+# ==========================================================================
+#  CLUSTER-CONFIGS  (namespace lpms, shared config, service-host map, secrets)
+# ==========================================================================
+cluster-configs:
+  # cluster-wide RBAC, root ingress and the egov db Service belong to
+  # uat-saas-cluster-configs; switch them off here.
+  cluster-roles:
+    enabled: false
+  root-ingress: null
+  db: null
+  nginx-errors: null
+  namespaces:
+    create: true
+    values: [lpms]
+  configmaps:
+    egov-config:
+      name: egov-config
+      namespace: [lpms]
+      data:
+        db-url: jdbc:postgresql://postgres.egov:5432/postgres
+        db-host: postgres.egov:5432
+        db-name: postgres
+        db-port: "5432"
+        flyway-locations: "filesystem:/flyway/sql,filesystem:/flyway/seed,filesystem:/flyway/qa"
+        db-pool-max-size: "5"
+        db-pool-min-idle: "1"
+        db-pool-connection-timeout-ms: "30000"
+        # Node UIs proxy API calls to the in-cluster kong (egov kong-proxy bridge -> new kong).
+        gateway-proxy-target: http://kong-proxy.egov:8000
+        kafka-brokers: release-name-kafka-controller-headless.backbone:9092
+        redis-host: redis.backbone.svc.cluster.local
+        redis-port: "6379"
+        otel-enabled: "true"
+        otel-exporter-otlp-endpoint: http://open-telemetry-opentelemetry-collector.monitoring.svc.cluster.local:4318
+        server-tomcat-max-connections: "500"
+        server-tomcat-threads-max: "200"
+        server-tomcat-max-threads: "10"
+        spring-datasource-tomcat-initialSize: "1"
+        spring-datasource-tomcat-max-active: "2"
+        spring-jpa-show-sql: "true"
+        timezone: "Asia/Kolkata"
+    # Platform service hosts the LPMS charts read via configMapKeyRef (cross-ns to egov).
+    egov-service-host:
+      name: egov-service-host
+      namespace: [lpms]
+      data:
+        billing: http://billing.egov:8080
+        boundary: http://boundary.egov:8080
+        employee: http://employee.egov:8080
+        filestore: http://filestore.egov:8080
+        idgen: http://idgen.egov:8080
+        individual: http://individual.egov:8080
+        localization: http://localization.egov:8080
+        mdms-v2: http://mdms-v2.egov:8080
+        notification: http://notify.egov:8080
+        registry: http://registry.egov:8080
+        workflow: http://workflow.egov:8080
+    hcm-moz-impl: null
+  secrets:
+    # name + namespace only; sensitive keys live in lpms-uat-secrets.yaml (SOPS).
+    db:
+      name: db
+      namespace: [lpms]
+    license-certificate:
+      name: license-certificate
+      namespace: [lpms]
+    license-ui:
+      name: license-ui
+      namespace: [lpms]
+    egov-metabase:
+      name: egov-metabase
+      namespace: [lpms]
+    metabase:
+      name: metabase
+      namespace: [lpms]
+    vault-approle:
+      name: vault-approle
+      namespace: [lpms]
+    # Off: chart defaults that belong to egov, not LPMS.
+    kc-db: null
+    kc-admin: null
+    egov-notification-sms: null
+    egov-notification-mail: null
+    wordpress: null
+    kafka-kraft: null
+    hmac-secret: null
+    minio: null
+    telemetry-dashboard: null
+
+# ==========================================================================
+#  LPMS SERVICES  (published digit3/lpms charts; image.tag = uat-saas running build)
+#  NOTE: uat-saas currently runs the license sub-services with NO tenant override; if the
+#  published chart requires masterTenantId/tenantId at cutover, set it to the uat-saas
+#  tenant (license-certificate uses ESMAGICO7).
+# ==========================================================================
+license-certificate:
+  chart-version: "3.0.3"
+  # LPMS APIs authenticate (dynamic-jwt) but have no Keycloak RBAC permissions; the
+  # gateway-sync "protected" tier would add keycloak-rbac -> 404. "mixed" omits RBAC.
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "dev-3b2717c-96"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "dev-3b2717c-96"
+  extraEnv:
+    app: |
+      - name: MASTER_TENANT_SCHEMA
+        value: "ESMAGICO7"
+      - name: CERTIFICATE_MASTER_TENANT_SCHEMA
+        value: "ESMAGICO7"
+      - name: EGOV_METABASE_DATABASE_ID
+        value: "2"
+      - name: EGOV_METABASE_COLLECTION_ID
+        value: "5"
+      - name: LOGGING_LEVEL_ORG_EGOV_CERTIFICATE
+        value: "DEBUG"
+calculator:
+  chart-version: "3.0.3"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "dev-012afac-15"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "dev-012afac-15"
+  healthChecks:
+    enabled: true
+    readinessProbe: |
+      httpGet:
+        path: "/calculator/health"
+        port: {{ .Values.httpPort }}
+        httpHeaders:
+          - name: X-Tenant-ID
+            value: ESMAGICO7
+      initialDelaySeconds: 40
+      timeoutSeconds: 5
+      periodSeconds: 15
+      failureThreshold: 10
+    livenessProbe: |
+      httpGet:
+        path: "/calculator/health"
+        port: {{ .Values.httpPort }}
+        httpHeaders:
+          - name: X-Tenant-ID
+            value: ESMAGICO7
+      initialDelaySeconds: 90
+      timeoutSeconds: 5
+      periodSeconds: 30
+      failureThreshold: 10
+schema-registry:
+  chart-version: "3.0.3"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "dev-57eff95-3"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "dev-57eff95-3"
+  healthChecks:
+    enabled: true
+    readinessProbe: |
+      httpGet:
+        path: "/schema/health"
+        port: {{ .Values.httpPort }}
+        httpHeaders:
+          - name: X-Tenant-ID
+            value: ESMAGICO7
+      initialDelaySeconds: 40
+      timeoutSeconds: 5
+      periodSeconds: 15
+      failureThreshold: 10
+    livenessProbe: |
+      httpGet:
+        path: "/schema/health"
+        port: {{ .Values.httpPort }}
+        httpHeaders:
+          - name: X-Tenant-ID
+            value: ESMAGICO7
+      initialDelaySeconds: 90
+      timeoutSeconds: 5
+      periodSeconds: 30
+      failureThreshold: 10
+vc:
+  chart-version: "3.0.3"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "dev-c1dd782-2"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "dev-c1dd782-2"
+  # walt co-located in lpms (chart default http://walt:7002/ resolves); vault is the shared
+  # instance in its own namespace.
+  vaultTransitServer: "http://vault.vault-new.svc.cluster.local:8200/v1/transit"
+  healthChecks:
+    enabled: true
+    readinessProbe: |
+      httpGet:
+        path: "/credential/health"
+        port: {{ .Values.httpPort }}
+        httpHeaders:
+          - name: X-Tenant-ID
+            value: ESMAGICO7
+      initialDelaySeconds: 40
+      timeoutSeconds: 5
+      periodSeconds: 15
+      failureThreshold: 10
+    livenessProbe: |
+      httpGet:
+        path: "/credential/health"
+        port: {{ .Values.httpPort }}
+        httpHeaders:
+          - name: X-Tenant-ID
+            value: ESMAGICO7
+      initialDelaySeconds: 90
+      timeoutSeconds: 5
+      periodSeconds: 30
+      failureThreshold: 10
+ui-access-control:
+  chart-version: "3.0.2"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "dev-test-0202fa8-2"
+license-admin:
+  chart-version: "3.0.3"
+  image:
+    tag: "dev-25a5137"
+license-citizen:
+  chart-version: "3.0.3"
+  image:
+    tag: "dev-6df8d54"
+license-employee:
+  chart-version: "3.0.3"
+  image:
+    tag: "dev-8e6e900"
+license-validator:
+  chart-version: "3.0.3"
+  image:
+    tag: "dev-8e6e900"
+pdf-v3:
+  chart-version: "3.0.1"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "dev-0abe325-8"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "dev-0abe325-8"
+  extraEnv:
+    app: |
+      - name: EGOV_FILESTORE_HOST
+        value: "http://filestore.egov:8080/filestore/v3/files"
+      - name: LOCALIZATION_SERVICE_URL
+        value: "http://localization.egov:8080"
+
+# ==========================================================================
+#  BACKBONE (walt, metabase): pinned upstream images, deployed by the lpms appset.
+# ==========================================================================
+walt:
+  chart-version: "3.0.0"
+metabase:
+  chart-version: "3.0.0"
+  # Metabase serves from root with its own login, so no DIGIT gateway auth. Take it off the
+  # gateway and strip /metabase in nginx, routing straight to the metabase Service.
+  ingress:
+    gateway: false
+    additionalAnnotations: |
+      nginx.ingress.kubernetes.io/configuration-snippet: |
+        rewrite ^/metabase/?(.*)$ /$1 break;
+  db-host: postgres.egov

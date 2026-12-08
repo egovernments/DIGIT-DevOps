@@ -1,0 +1,42 @@
+## LPMS namespace, ConfigMap and Secrets on uat-saas: namespace lpms, egov-config,
+## egov-service-host, and the db / license-certificate / license-ui / egov-metabase /
+## metabase / vault-approle Secrets -- and nothing outside lpms.
+##
+## Its own Application, never layered onto uat-saas-cluster-configs: the lpms egov-config
+## would replace egov's. lpms-uat.yaml turns off what the cluster-configs chart renders
+## by default for the whole cluster (cluster-roles, root-ingress, the egov db Service) and
+## every secret whose values live only in uat-saas-secrets.yaml.
+##
+## Uses the in-repo cluster-configs chart; only the service charts come from the registry.
+## secrets:// is decrypted by argocd-repo-server via SOPS/Azure KV (deploy-as-code/helm/.sops.yaml).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: uat-saas-cluster-configs-lpms
+  namespace: argocd
+spec:
+  project: cluster-configs-project
+  sources:
+    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+      targetRevision: uat-saas
+      path: "deploy-as-code/helm/charts/cluster-configs"
+      helm:
+        valueFiles:
+          - values.yaml
+          - ../../environments/lpms-uat.yaml
+          - secrets://../../environments/lpms-uat-secrets.yaml
+  destination:
+    server: https://kubernetes.default.svc
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m0s

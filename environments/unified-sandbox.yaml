@@ -1,0 +1,118 @@
+# unified-sandbox environment (AWS EKS, https://try.digit.org), prod mode.
+#
+# Layout as the other DIGIT env files: one top-level block per service = that chart's values.
+# `<service>.chart-version` is the packaged chart (helm.digit.org) Argo CD deploys; the Kargo
+# stage `unified-sandbox` (kargo/unified-sandbox.yaml) updates it on promotion. In prod mode the
+# chart's appVersion selects the image, so no image tags are set here.
+# Secrets: environments/unified-sandbox-secrets.yaml (SOPS, AWS KMS), same layout.
+
+# Which Applications Argo CD creates (argocd/appsets/unified-sandbox-apps.yaml): one per entry
+# that also has a `<service>.chart-version`. `enabled: false` (here or in the service block) skips it.
+deployment:
+  repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+  revision: unified-sandbox
+  apps:
+    cluster-configs:
+      project: backbone
+      namespace: backbone
+      chartRepo: https://helm.digit.org/digit3/cluster-configs
+    cert-manager:
+      project: backbone
+      namespace: cert-manager
+      chartRepo: https://helm.digit.org/digit3/backbone
+    ingress-nginx:
+      project: backbone
+      namespace: backbone
+      chartRepo: https://helm.digit.org/digit3/backbone
+    redis:
+      project: backbone
+      namespace: backbone
+      chartRepo: https://helm.digit.org/digit3/backbone
+    kafka-kraft:
+      project: backbone
+      namespace: backbone
+      chartRepo: https://helm.digit.org/digit3/backbone
+    vault:
+      project: backbone
+      namespace: vault
+      chartRepo: https://helm.digit.org/digit3/backbone
+    oauth2-proxy:
+      project: backbone
+      namespace: backbone
+      chartRepo: https://helm.digit.org/digit3/backbone
+
+global:
+  domain: try.digit.org
+  mode: prod
+  containerRegistry: egovio
+  setup: fullsetup
+
+# ── backbone ──────────────────────────────────────────────────────────────────────────────────
+
+cluster-configs:
+  chart-version: 3.2.2
+  namespaces:
+    create: true
+    values: [backbone, egov, vault]
+  # Shared config maps (egov-config, ...) are filled in when the core services are added.
+
+cert-manager:
+  chart-version: 3.0.0
+  installCRDs: true
+  clusterIssuer:
+    prod:
+      acme:
+        email: devops@egovernments.org
+    stage:
+      acme:
+        email: devops@egovernments.org
+
+ingress-nginx:
+  chart-version: 3.1.0
+  controller:
+    service:
+      # keep the client IP (rate limits, logs); AWS LB health-checks only nodes with a pod
+      externalTrafficPolicy: Local
+
+redis:
+  chart-version: 3.0.1
+  namespace: backbone
+
+kafka-kraft:
+  chart-version: 3.0.0
+  controller:
+    persistence:
+      size: 20Gi
+  kraft:
+    existingClusterIdSecret: kafka-kraft-cluster-id   # from cluster-configs (secrets file)
+
+vault:
+  chart-version: 3.0.1
+  server:
+    # Auto-unseal with AWS KMS (infra-as-code/terraform/aws/vault.tf). Initialise once:
+    #   kubectl -n vault exec vault-0 -- vault operator init -recovery-shares=1 -recovery-threshold=1
+    seal:
+      type: awskms
+      awskms:
+        region: ap-south-1
+        kmsKeyId: alias/unified-sandbox-vault-unseal
+    serviceAccount:
+      annotations:
+        eks.amazonaws.com/role-arn: arn:aws:iam::349271159511:role/vault-unseal-unified-sandbox
+    dataStorage:
+      size: 10Gi
+
+# GitHub login in front of https://try.digit.org/argocd (Argo CD ingress auth-url, Terraform).
+# Client ID/secret + cookie secret: cluster-configs.secrets.oauth2-proxy in the secrets file.
+# After a team change: kubectl -n backbone rollout restart deploy/oauth2-proxy
+oauth2-proxy:
+  chart-version: 3.0.1
+  namespace: backbone
+  ingress:
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+  config:
+    configFile: |-
+      email_domains = [ "*" ]
+      github_org = "egovernments"
+      github_team = "digit-lts,esmagico,crest"

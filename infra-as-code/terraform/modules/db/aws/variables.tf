@@ -5,6 +5,14 @@ variable "instance_class" {}
 variable "engine_version" {}
 variable "storage_type" {}
 variable "storage_gb" {}
+variable "apply_immediately" {
+  type    = bool
+  default = false
+}
+variable "max_storage_gb" {
+  type    = number
+  default = 0
+}
 variable "backup_retention_days" {}
 variable "administrator_login" {}
 variable "administrator_login_password" {}

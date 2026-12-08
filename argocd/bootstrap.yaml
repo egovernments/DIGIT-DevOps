@@ -1,0 +1,33 @@
+# App-of-apps for unified-sandbox. Applied ONCE by hand (Terraform installs only Argo CD):
+#   kubectl apply -f argocd/bootstrap.yaml
+# From then on Argo CD applies every other file under argocd/ from the unified-sandbox branch.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: unified-sandbox-bootstrap
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+    targetRevision: unified-sandbox
+    path: argocd
+    directory:
+      recurse: true
+      include: '*.yaml'
+      exclude: 'bootstrap.yaml'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m

@@ -64,9 +64,17 @@ locals {
         hostname         = var.argocd_domain
         path             = "/argocd"
         pathType         = "Prefix"
-        annotations      = { "cert-manager.io/cluster-issuer" = "letsencrypt-prod" }
-        tls              = false
-        extraTls         = [{ hosts = [var.argocd_domain], secretName = "${var.argocd_domain}-tls-certs" }]
+        annotations = merge(
+          { "cert-manager.io/cluster-issuer" = "letsencrypt-prod" },
+          # Only members of the oauth2-proxy GitHub org/teams reach the UI (test-lts pattern):
+          # auth-url = in-cluster oauth2-proxy, auth-signin = its public login redirect.
+          var.argocd_oauth2_proxy_auth_url == "" ? {} : {
+            "nginx.ingress.kubernetes.io/auth-url"    = var.argocd_oauth2_proxy_auth_url
+            "nginx.ingress.kubernetes.io/auth-signin" = "https://$host/oauth2/start?rd=$escaped_request_uri"
+          }
+        )
+        tls      = false
+        extraTls = [{ hosts = [var.argocd_domain], secretName = "${var.argocd_domain}-tls-certs" }]
       }
     }
     repoServer = merge(

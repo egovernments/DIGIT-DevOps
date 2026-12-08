@@ -49,6 +49,24 @@ variable "db_version" {
   default = "15.18"
 }
 
+variable "db_storage_gb" {
+  description = "RDS allocated storage (GB). Sized for the digit-lts main database copy (~41 GB)."
+  type        = number
+  default     = 100
+}
+
+variable "db_max_storage_gb" {
+  description = "RDS storage autoscaling ceiling (GB); 0 disables autoscaling."
+  type        = number
+  default     = 300
+}
+
+variable "db_apply_immediately" {
+  description = "Apply RDS changes (storage, class, ...) now instead of in the next maintenance window."
+  type        = bool
+  default     = true
+}
+
 variable "db_instance_class" {
   description = "DB instance class"
   default = "db.t3.medium"
@@ -261,7 +279,7 @@ variable "argocd_domain" {
 variable "argocd_sops_age_key" {
   description = "age private key (key file contents) for SOPS in Argo CD; empty = KMS only."
   type        = string
-  default     = ""
+  default     = "try.digit.org"
   sensitive   = true
 }
 
@@ -276,4 +294,16 @@ variable "argocd_helm_secrets_version" {
   description = "helm-secrets plugin version for the Argo CD repo-server."
   type        = string
   default     = "4.7.7"
+}
+
+variable "argocd_oauth2_proxy_auth_url" {
+  description = "nginx auth-url gating the Argo CD UI (oauth2-proxy, as on test-lts). Empty = no gate."
+  type        = string
+  default     = "http://oauth2-proxy.backbone.svc.cluster.local:4180/oauth2/auth"
+}
+
+variable "enable_vault_kms_unseal" {
+  description = "Create the KMS key + IRSA role (vault:vault) for Vault auto-unseal (vault.tf)."
+  type        = bool
+  default     = true
 }

@@ -15,6 +15,8 @@ resource "aws_db_subnet_group" "db_subnet_group" {
 #trivy:ignore:AWS-0177
 resource "aws_db_instance" "rds_postgres" {
   allocated_storage       = "${var.storage_gb}"
+  max_allocated_storage   = var.max_storage_gb # 0 = no storage autoscaling
+  apply_immediately       = var.apply_immediately
   storage_type            = "${var.storage_type}"
   engine                  = "postgres"
   db_name                 = "${var.db_name}"

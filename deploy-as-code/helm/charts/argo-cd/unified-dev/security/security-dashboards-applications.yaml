@@ -1,8 +1,17 @@
 ## DefectDojo + Deepfence ThreatMapper console, each as one Argo CD Application in
-## the `security` namespace on unified-dev. Upstream charts are pinned; values come
-## from this repo via the $values ref. Prerequisite secrets (external DB/Kafka/Redis,
-## neo4j auth) are listed in deploy-as-code/helm/charts/security-dashboards/README.md
-## -- the first sync stays Degraded until they exist in the `security` namespace.
+## the `security` namespace on unified-dev.
+##
+## Both charts are VENDORED in-repo under charts/security/ (deepfence-console has no
+## upstream Helm repo, only a git path; DefectDojo's is pinned at 1.9.74). Vendoring
+## makes each Application SINGLE-source, which is what lets the ThreatMapper app use a
+## relative `secrets://` valueFile for the neo4j auth: ArgoCD does not expand the
+## `$values` multi-source ref inside a `secrets://` argument, so the previous
+## multi-source form resolved to an absolute path and failed to decrypt. Single-source
+## resolves `secrets://` relative to the chart dir, exactly like the cluster-configs apps.
+##
+## Prerequisite external secrets (DB/Kafka/Redis) are rendered by cluster-configs into
+## the `security` namespace; the DB roles/databases must exist on the Azure Flexible PG
+## server. See deploy-as-code/helm/charts/security-dashboards/README.md.
 ---
 ## DefectDojo -- CI/SBOM findings triage. External Azure Flexible PostgreSQL
 ## (unified-dev-server) + backbone Redis broker; no in-cluster database.
@@ -13,17 +22,14 @@ metadata:
   namespace: argocd
 spec:
   project: security-dashboards-project
-  sources:
-    - repoURL: https://raw.githubusercontent.com/DefectDojo/django-DefectDojo/helm-charts
-      chart: defectdojo
-      targetRevision: 1.9.74
-      helm:
-        releaseName: defectdojo
-        valueFiles:
-          - $values/deploy-as-code/helm/environments/security/DefectDojo.yaml
-    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
-      targetRevision: unified-dev
-      ref: values
+  source:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+    targetRevision: unified-dev
+    path: deploy-as-code/helm/charts/security/defectdojo
+    helm:
+      releaseName: defectdojo
+      valueFiles:
+        - ../../../environments/security/DefectDojo.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: security
@@ -53,21 +59,19 @@ metadata:
   namespace: argocd
 spec:
   project: security-dashboards-project
-  sources:
-    - repoURL: https://github.com/deepfence/ThreatMapper.git
-      targetRevision: release-2.5
-      path: deployment-scripts/helm-charts/deepfence-console
-      helm:
-        releaseName: deepfence-console
-        valueFiles:
-          - $values/deploy-as-code/helm/environments/security/ThreatMapper.yaml
-          ## neo4j.secrets.NEO4J_AUTH (Azure KV SOPS) -- neo4j is in-cluster (create:true)
-          ## so the chart builds its own neo4j secrets from this value; it can't be a
-          ## cluster-configs secret without a name collision. Decrypted by argocd-repo-server.
-          - secrets://$values/deploy-as-code/helm/environments/security/ThreatMapper-secrets.yaml
-    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
-      targetRevision: unified-dev
-      ref: values
+  source:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+    targetRevision: unified-dev
+    path: deploy-as-code/helm/charts/security/deepfence-console
+    helm:
+      releaseName: deepfence-console
+      valueFiles:
+        - ../../../environments/security/ThreatMapper.yaml
+        ## neo4j.secrets.NEO4J_AUTH (Azure KV SOPS) -- neo4j is in-cluster (create:true)
+        ## so the chart builds its own neo4j secrets from this value; it can't be a
+        ## cluster-configs secret without a name collision. Relative secrets:// path
+        ## (single-source) is decrypted by argocd-repo-server, same as cluster-configs.
+        - secrets://../../../environments/security/ThreatMapper-secrets.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: security

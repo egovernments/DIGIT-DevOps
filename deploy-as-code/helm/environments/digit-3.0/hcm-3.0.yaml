@@ -210,12 +210,19 @@ project-factory: # Campaign setup (projects / facilities / resources)
           configMapKeyRef: { name: egov-service-host, key: idgen }
       # The image calls the v1 localization and filestore paths, which DIGIT 3 does not serve, so these
       # calls fail until HCMNXT #125 and #126. These hosts keep the calls (and the token) in the cluster.
+      # Remove these two when the pod runs an image with #125 and #126: those images do not read them.
       - name: EGOV_LOCALIZATION_HOST
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: localization }
       - name: EGOV_FILESTORE_SERVICE_HOST
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: filestore }
+      # Images with HCMNXT #125 and #126 call localization and filestore v3 at DIGIT_BASE_URL, and stop at
+      # startup when it is not set. One origin serves both paths, so this is the in-cluster Kong proxy.
+      # Kong needs a JWT, and those images send no Authorization on these calls, so the calls get 401
+      # until project-factory sends the caller's token. The campaign draft does not make these calls.
+      - name: DIGIT_BASE_URL
+        value: "http://kong-proxy.core-3-0:8000/"
       # HCM services in hcm-3-0:
       - name: EGOV_PROJECT_HOST
         valueFrom:

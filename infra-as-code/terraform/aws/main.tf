@@ -22,7 +22,7 @@ terraform {
       version = ">= 2.0.2"
     }
     kubernetes = {
-      source = "hashicorp/kubernetes"
+      source  = "hashicorp/kubernetes"
       version = "2.37.1"
     }
     helm = {
@@ -33,8 +33,8 @@ terraform {
 }
 
 locals {
-  az_to_find           = var.availability_zones[0] 
-  az_index_in_network  = index(var.network_availability_zones, local.az_to_find)
+  az_to_find          = var.availability_zones[0]
+  az_index_in_network = index(var.network_availability_zones, local.az_to_find)
   ami_type_map = {
     x86_64 = "AL2023_x86_64_STANDARD"
     arm64  = "AL2023_ARM_64_STANDARD"
@@ -54,7 +54,7 @@ resource "aws_iam_user" "filestore_user" {
 }
 
 resource "aws_iam_access_key" "filestore_key" {
-  user    = aws_iam_user.filestore_user.name
+  user = aws_iam_user.filestore_user.name
 }
 
 resource "kubernetes_namespace" "namespace" {
@@ -64,10 +64,10 @@ resource "kubernetes_namespace" "namespace" {
 }
 
 resource "kubernetes_secret" "egov-filestore" {
-  depends_on  = [kubernetes_namespace.namespace]
+  depends_on = [kubernetes_namespace.namespace]
   metadata {
     name      = "egov-filestore"
-    namespace = var.filestore_namespace  # Change this as needed
+    namespace = var.filestore_namespace # Change this as needed
   }
 
   data = {
@@ -117,49 +117,40 @@ resource "aws_s3_bucket_lifecycle_configuration" "filestore_bucket" {
   }
 }
 
-# AWS-0086/0087/0091/0093: the filestore bucket is public-read by design - the
-# bucket policy below grants anonymous s3:GetObject so DIGIT can serve file links
-# without signing. Turning these on would block that policy and break file URLs.
-#trivy:ignore:AWS-0086
-#trivy:ignore:AWS-0087
-#trivy:ignore:AWS-0091
-#trivy:ignore:AWS-0093
+# The filestore bucket is private: clients open files only through presigned URLs that
+# egov-filestore signs with its IAM user's keys. Public read (anonymous s3:GetObject) is
+# opt-in via var.filestore_public_read, for setups whose filestore serves unsigned links.
 resource "aws_s3_bucket_public_access_block" "filestore_bucket_access" {
   bucket = aws_s3_bucket.filestore_bucket.id
 
-  block_public_acls       = false
-  block_public_policy     = false
-  ignore_public_acls      = false
-  restrict_public_buckets = false
+  block_public_acls       = true
+  ignore_public_acls      = true
+  block_public_policy     = !var.filestore_public_read
+  restrict_public_buckets = !var.filestore_public_read
 }
 
 resource "aws_s3_bucket_policy" "filestore_bucket_policy" {
+  count      = var.filestore_public_read ? 1 : 0
   depends_on = [aws_s3_bucket_public_access_block.filestore_bucket_access]
-  bucket = aws_s3_bucket.filestore_bucket.id
-  policy = data.aws_iam_policy_document.filestore_bucket_policy.json
+  bucket     = aws_s3_bucket.filestore_bucket.id
+  policy     = data.aws_iam_policy_document.filestore_bucket_policy[0].json
 }
 
 data "aws_iam_policy_document" "filestore_bucket_policy" {
-  depends_on = [aws_s3_bucket_public_access_block.filestore_bucket_access]
+  count = var.filestore_public_read ? 1 : 0
   statement {
-    sid           = "PublicReadGetObject"
+    sid = "PublicReadGetObject"
     principals {
       type        = "*"
       identifiers = ["*"]
     }
-
-    actions = [
-      "s3:GetObject",
-    ]
-
-    resources = [
-      "${aws_s3_bucket.filestore_bucket.arn}/*",
-    ]
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.filestore_bucket.arn}/*"]
   }
 }
 
 resource "aws_iam_policy" "filestore_policy" {
-  name        = "${var.cluster_name}-filestore_policy"  # Replace with your desired policy name
+  name        = "${var.cluster_name}-filestore_policy" # Replace with your desired policy name
   description = "Filestore Policy for S3 access"
   policy = jsonencode({
     "Version" = "2012-10-17"
@@ -201,37 +192,37 @@ resource "aws_iam_policy" "filestore_policy" {
 }
 
 resource "aws_iam_user_policy_attachment" "filestore_attachment" {
-  user       = "${aws_iam_user.filestore_user.name}"  # Reference the IAM user
-  policy_arn = "${aws_iam_policy.filestore_policy.arn}" # Reference the policy
+  user       = aws_iam_user.filestore_user.name    # Reference the IAM user
+  policy_arn = aws_iam_policy.filestore_policy.arn # Reference the policy
 }
 
 module "network" {
   source             = "../modules/network/aws"
   flow_logs          = var.vpc_flow_logs
-  vpc_cidr_block     = "${var.vpc_cidr_block}"
-  cluster_name       = "${var.cluster_name}"
-  availability_zones = "${var.network_availability_zones}"
+  vpc_cidr_block     = var.vpc_cidr_block
+  cluster_name       = var.cluster_name
+  availability_zones = var.network_availability_zones
 }
 
 # PostGres DB
 module "db" {
-  source                        = "../modules/db/aws"
-  subnet_ids                    = "${module.network.private_subnets}"
-  vpc_security_group_ids        = ["${module.network.rds_db_sg_id}"]
-  availability_zone             = "${element(var.availability_zones, 0)}"
-  instance_class                = var.db_instance_class  ## postgres db instance type
-  engine_version                = var.db_version   ## postgres version
-  storage_type                  = "gp3"
-  storage_gb                    = var.db_storage_gb     ## postgres disk size
-  max_storage_gb                = var.db_max_storage_gb ## storage autoscaling ceiling
-  apply_immediately             = var.db_apply_immediately
-  backup_retention_days         = "7"
-  administrator_login           = "${var.db_username}"
-  administrator_login_password  = "${var.db_password}"
-  identifier                    = "${var.cluster_name}-db"
-  db_name                       = "${var.db_name}"
-  environment                   = "${var.cluster_name}"
-  deletion_protection           = var.db_deletion_protection
+  source                       = "../modules/db/aws"
+  subnet_ids                   = module.network.private_subnets
+  vpc_security_group_ids       = ["${module.network.rds_db_sg_id}"]
+  availability_zone            = element(var.availability_zones, 0)
+  instance_class               = var.db_instance_class ## postgres db instance type
+  engine_version               = var.db_version        ## postgres version
+  storage_type                 = "gp3"
+  storage_gb                   = var.db_storage_gb     ## postgres disk size
+  max_storage_gb               = var.db_max_storage_gb ## storage autoscaling ceiling
+  apply_immediately            = var.db_apply_immediately
+  backup_retention_days        = "7"
+  administrator_login          = var.db_username
+  administrator_login_password = var.db_password
+  identifier                   = "${var.cluster_name}-db"
+  db_name                      = var.db_name
+  environment                  = var.cluster_name
+  deletion_protection          = var.db_deletion_protection
 }
 
 data "aws_caller_identity" "current" {}
@@ -245,21 +236,21 @@ data "aws_caller_identity" "current" {}
 #trivy:ignore:AWS-0041
 #trivy:ignore:AWS-0104
 module "eks" {
-  source          = "terraform-aws-modules/eks/aws"
-  version         = "~> 21.0"
-  name    = var.cluster_name
-  kubernetes_version = var.kubernetes_version
-  vpc_id          = module.network.vpc_id
+  source                                   = "terraform-aws-modules/eks/aws"
+  version                                  = "~> 21.0"
+  name                                     = var.cluster_name
+  kubernetes_version                       = var.kubernetes_version
+  vpc_id                                   = module.network.vpc_id
   enable_cluster_creator_admin_permissions = true
-  endpoint_public_access  = true
-  endpoint_private_access = true
-  endpoint_public_access_cidrs = var.endpoint_public_access_cidrs
-  authentication_mode = "API_AND_CONFIG_MAP"
-  create_cloudwatch_log_group = true
+  endpoint_public_access                   = true
+  endpoint_private_access                  = true
+  endpoint_public_access_cidrs             = var.endpoint_public_access_cidrs
+  authentication_mode                      = "API_AND_CONFIG_MAP"
+  create_cloudwatch_log_group              = true
   # AWS-0038: the module default is api/audit/authenticator; add the other two.
-  enabled_log_types = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
+  enabled_log_types                      = ["api", "audit", "authenticator", "controllerManager", "scheduler"]
   cloudwatch_log_group_retention_in_days = var.cloudwatch_eks_log_group_retention_in_days
-  subnet_ids      = concat(module.network.private_subnets, module.network.public_subnets)
+  subnet_ids                             = concat(module.network.private_subnets, module.network.public_subnets)
   node_security_group_additional_rules = {
     ingress_self_ephemeral = {
       description = "Node to node communication"
@@ -272,18 +263,18 @@ module "eks" {
   }
   addons = {
     vpc-cni = {
-      most_recent              = true
-      before_compute           = true
+      most_recent    = true
+      before_compute = true
       configuration_values = jsonencode({
         env = {
           # Reference docs https://docs.aws.amazon.com/eks/latest/userguide/cni-increase-ip-addresses.html
-          ENABLE_PREFIX_DELEGATION           = "true"
+          ENABLE_PREFIX_DELEGATION = "true"
         }
       })
     }
   }
   compute_config = {
-    enabled    = false
+    enabled = false
   }
   node_security_group_tags = {
     "karpenter.sh/discovery" = var.cluster_name
@@ -295,17 +286,17 @@ module "eks" {
 }
 
 module "eks_managed_node_group" {
-  source = "terraform-aws-modules/eks/aws//modules/eks-managed-node-group"
-  version         = "~> 21.0"
-  name            = "${var.cluster_name}-spot"
-  ami_type        = local.ami_type_map[var.architecture]
-  cluster_name    = var.cluster_name
-  kubernetes_version = var.kubernetes_version
-  subnet_ids      = [module.network.private_subnets[local.az_index_in_network]]
-  vpc_security_group_ids  = [module.eks.node_security_group_id]
-  cluster_service_cidr = module.eks.cluster_service_cidr
+  source                     = "terraform-aws-modules/eks/aws//modules/eks-managed-node-group"
+  version                    = "~> 21.0"
+  name                       = "${var.cluster_name}-spot"
+  ami_type                   = local.ami_type_map[var.architecture]
+  cluster_name               = var.cluster_name
+  kubernetes_version         = var.kubernetes_version
+  subnet_ids                 = [module.network.private_subnets[local.az_index_in_network]]
+  vpc_security_group_ids     = [module.eks.node_security_group_id]
+  cluster_service_cidr       = module.eks.cluster_service_cidr
   use_custom_launch_template = true
-  launch_template_name = "${var.cluster_name}-lt"
+  launch_template_name       = "${var.cluster_name}-lt"
   block_device_mappings = {
     xvda = {
       device_name = "/dev/xvda"
@@ -316,18 +307,18 @@ module "eks_managed_node_group" {
       }
     }
   }
-  min_size     = var.min_worker_nodes
-  max_size     = var.max_worker_nodes
-  desired_size = var.desired_worker_nodes
+  min_size       = var.min_worker_nodes
+  max_size       = var.max_worker_nodes
+  desired_size   = var.desired_worker_nodes
   instance_types = local.selected_instance_types
   ebs_optimized  = "true"
   iam_role_additional_policies = {
-    CSI_DRIVER_POLICY = "arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
+    CSI_DRIVER_POLICY            = "arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy"
     AmazonSSMManagedInstanceCore = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
     SQS_POLICY                   = "arn:aws:iam::aws:policy/AmazonSQSFullAccess"
   }
   update_config = {
-    "max_unavailable_percentage": 10
+    "max_unavailable_percentage" : 10
   }
   labels = {
     Environment = var.cluster_name
@@ -339,10 +330,10 @@ module "eks_managed_node_group" {
 }
 
 module "ebs_csi_irsa" {
-  depends_on = [module.eks]
-  source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts"
-  version = "6.6.1"
-  name = "ebs-csi-driver-${var.cluster_name}"
+  depends_on            = [module.eks]
+  source                = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts"
+  version               = "6.6.1"
+  name                  = "ebs-csi-driver-${var.cluster_name}"
   attach_ebs_csi_policy = true
   oidc_providers = {
     this = {
@@ -369,12 +360,12 @@ resource "aws_security_group_rule" "rds_db_ingress_workers" {
 # Fetching EKS Cluster Data after its creation
 data "aws_eks_cluster" "cluster" {
   depends_on = [module.eks_managed_node_group]
-  name = var.cluster_name
+  name       = var.cluster_name
 }
 
 data "aws_eks_cluster_auth" "cluster" {
   depends_on = [module.eks_managed_node_group]
-  name = var.cluster_name
+  name       = var.cluster_name
 }
 
 data "aws_eks_addon_version" "kube_proxy" {
@@ -394,36 +385,36 @@ data "aws_eks_addon_version" "aws_ebs_csi_driver" {
 }
 
 resource "aws_eks_addon" "kube_proxy" {
-  depends_on = [module.eks_managed_node_group]
-  cluster_name      = var.cluster_name
-  addon_name        = "kube-proxy"
+  depends_on                  = [module.eks_managed_node_group]
+  cluster_name                = var.cluster_name
+  addon_name                  = "kube-proxy"
   addon_version               = data.aws_eks_addon_version.kube_proxy.version
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
 }
 resource "aws_eks_addon" "core_dns" {
-  depends_on = [module.eks_managed_node_group]
-  cluster_name      = var.cluster_name
-  addon_name        = "coredns"
+  depends_on                  = [module.eks_managed_node_group]
+  cluster_name                = var.cluster_name
+  addon_name                  = "coredns"
   addon_version               = data.aws_eks_addon_version.core_dns.version
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
 }
 resource "aws_eks_addon" "aws_ebs_csi_driver" {
-  depends_on = [module.eks_managed_node_group]
-  cluster_name      = var.cluster_name
-  addon_name        = "aws-ebs-csi-driver"
-  service_account_role_arn = module.ebs_csi_irsa.arn
+  depends_on                  = [module.eks_managed_node_group]
+  cluster_name                = var.cluster_name
+  addon_name                  = "aws-ebs-csi-driver"
+  service_account_role_arn    = module.ebs_csi_irsa.arn
   addon_version               = data.aws_eks_addon_version.aws_ebs_csi_driver.version
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
 }
 
 resource "aws_eks_addon" "eks-pod-identity-agent" {
-  count = var.enable_karpenter ? 1 : 0
-  depends_on = [module.eks_managed_node_group]
-  cluster_name      = var.cluster_name
-  addon_name        = "eks-pod-identity-agent"
+  count                       = var.enable_karpenter ? 1 : 0
+  depends_on                  = [module.eks_managed_node_group]
+  cluster_name                = var.cluster_name
+  addon_name                  = "eks-pod-identity-agent"
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
 }
@@ -461,7 +452,7 @@ provider "helm" {
   kubernetes = {
     host                   = data.aws_eks_cluster.cluster.endpoint
     cluster_ca_certificate = base64decode(data.aws_eks_cluster.cluster.certificate_authority[0].data)
-    exec  = {
+    exec = {
       api_version = "client.authentication.k8s.io/v1beta1"
       args        = ["eks", "get-token", "--cluster-name", var.cluster_name]
       command     = "aws"
@@ -482,16 +473,16 @@ provider "kubectl" {
 }
 
 resource "aws_iam_role_policy" "karpenter_policy" {
-  count = var.enable_karpenter ? 1 : 0
+  count      = var.enable_karpenter ? 1 : 0
   depends_on = [module.eks_managed_node_group]
-  name   = "karpenter-policy"
-  role   = module.eks_managed_node_group.iam_role_name
+  name       = "karpenter-policy"
+  role       = module.eks_managed_node_group.iam_role_name
   policy = jsonencode({
-    "Version": "2012-10-17",
-    "Statement": [
+    "Version" : "2012-10-17",
+    "Statement" : [
       {
-        "Effect": "Allow",
-        "Action": [
+        "Effect" : "Allow",
+        "Action" : [
           "ec2:DescribeSpotPriceHistory",
           "pricing:GetProducts",
           "ec2:DescribeInstanceTypeOfferings",
@@ -511,16 +502,16 @@ resource "aws_iam_role_policy" "karpenter_policy" {
           "iam:RemoveRoleFromInstanceProfile",
           "iam:DeleteInstanceProfile"
         ],
-        "Resource": "*"
+        "Resource" : "*"
       }
     ]
   })
 }
 
 module "karpenter" {
-  count = var.enable_karpenter ? 1 : 0
-  source = "terraform-aws-modules/eks/aws//modules/karpenter"
-  version = "21.24.0"
+  count        = var.enable_karpenter ? 1 : 0
+  source       = "terraform-aws-modules/eks/aws//modules/karpenter"
+  version      = "21.24.0"
   cluster_name = module.eks.cluster_name
 
   create_node_iam_role = false
@@ -530,33 +521,33 @@ module "karpenter" {
   create_access_entry = false
 
   tags = {
-    Environment = var.cluster_name
-    Terraform   = "true"
+    Environment         = var.cluster_name
+    Terraform           = "true"
     "KubernetesCluster" = var.cluster_name
   }
 }
 
 resource "helm_release" "karpenter-crd" {
-  count = var.enable_karpenter ? 1 : 0
-  namespace           = "kube-system"
-  name                = "karpenter-crd"
-  repository          = "oci://public.ecr.aws/karpenter"
-  chart               = "karpenter-crd"
-  version             = "1.13.0"
-  wait                = true
-  values = []
+  count      = var.enable_karpenter ? 1 : 0
+  namespace  = "kube-system"
+  name       = "karpenter-crd"
+  repository = "oci://public.ecr.aws/karpenter"
+  chart      = "karpenter-crd"
+  version    = "1.13.0"
+  wait       = true
+  values     = []
 }
 
 resource "helm_release" "karpenter" {
-  count = var.enable_karpenter ? 1 : 0
-  depends_on = [ helm_release.karpenter-crd ]
-  namespace           = "kube-system"
-  name                = "karpenter"
-  repository          = "oci://public.ecr.aws/karpenter"
-  chart               = "karpenter"
-  version             = "1.13.0"
-  wait                = false
-  skip_crds           = true
+  count      = var.enable_karpenter ? 1 : 0
+  depends_on = [helm_release.karpenter-crd]
+  namespace  = "kube-system"
+  name       = "karpenter"
+  repository = "oci://public.ecr.aws/karpenter"
+  chart      = "karpenter"
+  version    = "1.13.0"
+  wait       = false
+  skip_crds  = true
 
   values = [
     <<-EOT
@@ -572,7 +563,7 @@ resource "helm_release" "karpenter" {
 }
 
 resource "kubectl_manifest" "karpenter_node_class" {
-  count = var.enable_karpenter ? 1 : 0
+  count     = var.enable_karpenter ? 1 : 0
   yaml_body = <<-YAML
     apiVersion: karpenter.k8s.aws/v1
     kind: EC2NodeClass
@@ -606,7 +597,7 @@ resource "kubectl_manifest" "karpenter_node_class" {
 }
 
 resource "kubectl_manifest" "karpenter_node_pool" {
-  count = var.enable_karpenter ? 1 : 0
+  count     = var.enable_karpenter ? 1 : 0
   yaml_body = <<-YAML
     apiVersion: karpenter.sh/v1
     kind: NodePool
@@ -659,22 +650,22 @@ resource "kubectl_manifest" "karpenter_node_pool" {
 }
 
 module "eks-cluster-autoscaler" {
-  count = var.enable_ClusterAutoscaler ? 1 : 0
-  source  = "lablabs/eks-cluster-autoscaler/aws"
-  version = "5.0.0"
-  cluster_name = var.cluster_name
-  cluster_identity_oidc_issuer = module.eks.cluster_oidc_issuer_url
+  count                            = var.enable_ClusterAutoscaler ? 1 : 0
+  source                           = "lablabs/eks-cluster-autoscaler/aws"
+  version                          = "5.0.0"
+  cluster_name                     = var.cluster_name
+  cluster_identity_oidc_issuer     = module.eks.cluster_oidc_issuer_url
   cluster_identity_oidc_issuer_arn = module.eks.oidc_provider_arn
-  irsa_role_name = var.cluster_name
-  namespace = "autoscaler"
-  service_account_name = "cluster-autoscaler"
-  service_account_namespace = "autoscaler"
+  irsa_role_name                   = var.cluster_name
+  namespace                        = "autoscaler"
+  service_account_name             = "cluster-autoscaler"
+  service_account_namespace        = "autoscaler"
   values = yamlencode({
     extraArgs = {
-      logtostderr: true
-      stderrthreshold: "info"
-      v: 4
-      scale-down-utilization-threshold: 0.6
+      logtostderr : true
+      stderrthreshold : "info"
+      v : 4
+      scale-down-utilization-threshold : 0.6
     }
   })
 }

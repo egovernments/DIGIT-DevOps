@@ -5,12 +5,33 @@
 ## Secrets live in the SOPS companion security-secrets.yaml (see README), not here.
 
 host: security.digit.org
-siteUrl: "https://security.digit.org/defectdojo"
+## Base host only (no path): FORCE_SCRIPT_NAME adds the /defectdojo prefix to every
+## generated URL, so siteUrl must NOT include it or links double up.
+siteUrl: "https://security.digit.org"
 createSecret: true ## chart generates DD_SECRET_KEY + admin credential into the `defectdojo` secret
 
+## --- Serve DefectDojo under the /defectdojo sub-path (Deepfence owns host root "/") ---
+## OSS DefectDojo 3.x does NOT support a sub-path via DD_URL_PREFIX (legacy, no longer
+## wired to routing). The supported recipe (DefectDojo docs + issue #6171) is:
+##   1. FORCE_SCRIPT_NAME (+ cookie paths) via a mounted local_settings.py  -> below
+##   2. DD_STATIC_URL / DD_MEDIA_URL / DD_LOGIN_URL / DD_LOGIN_REDIRECT_URL  -> extraEnv
+##   3. ingress strips the prefix so Django's path_info is un-prefixed      -> django.ingress
+## DD_URL_PREFIX is intentionally NOT set (the login middleware matches on the stripped
+## path_info, so URL_PREFIX must stay empty).
+localsettingspy: |
+  FORCE_SCRIPT_NAME = "/defectdojo"
+  SESSION_COOKIE_PATH = "/defectdojo"
+  CSRF_COOKIE_PATH = "/defectdojo"
+
 extraEnv:
-  - name: DD_URL_PREFIX ## serve under /defectdojo so assets + redirects are prefix-correct
-    value: defectdojo
+  - name: DD_LOGIN_URL
+    value: /defectdojo/login
+  - name: DD_LOGIN_REDIRECT_URL
+    value: /defectdojo/
+  - name: DD_STATIC_URL
+    value: /defectdojo/static/
+  - name: DD_MEDIA_URL
+    value: /defectdojo/media/
 
 postgresql: ## external Azure Flexible PostgreSQL (unified-dev-server)
   enabled: false
@@ -45,10 +66,14 @@ django:
     ingressClassName: nginx
     activateTLS: true
     secretName: security-digit-org-tls ## cert issued here (cert-manager); ThreatMapper reuses it
-    path: /defectdojo
+    ## Regex capture + rewrite strips "/defectdojo" before the request reaches Django,
+    ## so routing sees the un-prefixed path_info; FORCE_SCRIPT_NAME re-adds it on output.
+    path: /defectdojo(/|$)(.*)
     annotations:
       cert-manager.io/cluster-issuer: letsencrypt-prod
       nginx.ingress.kubernetes.io/proxy-body-size: 200m
+      nginx.ingress.kubernetes.io/use-regex: "true"
+      nginx.ingress.kubernetes.io/rewrite-target: /$2
   nodeSelector:
     dedicated: security
   tolerations:

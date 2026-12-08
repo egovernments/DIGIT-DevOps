@@ -6,6 +6,7 @@
 # vault-unseal-<cluster> and may only use this key. In the env files:
 #   vault.server.seal: {type: awskms, awskms: {region: <region>, kmsKeyId: alias/<cluster>-vault-unseal}}
 #   vault.server.serviceAccount.annotations."eks.amazonaws.com/role-arn": <output vault_unseal_role_arn>
+#     (the role name carries a random suffix: copy the output, do not guess it)
 
 resource "aws_kms_key" "vault_unseal" {
   count                   = var.enable_vault_kms_unseal ? 1 : 0

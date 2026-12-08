@@ -307,3 +307,9 @@ variable "enable_vault_kms_unseal" {
   type        = bool
   default     = true
 }
+
+variable "filestore_public_read" {
+  description = "Make the filestore bucket publicly readable (anonymous s3:GetObject). Default false: files are served only through presigned URLs signed by egov-filestore."
+  type        = bool
+  default     = false
+}

@@ -1,0 +1,83 @@
+## DefectDojo + Deepfence ThreatMapper console, each as one Argo CD Application in
+## the `security` namespace on unified-dev. Upstream charts are pinned; values come
+## from this repo via the $values ref. Prerequisite secrets (external DB/Kafka/Redis,
+## neo4j auth) are listed in deploy-as-code/helm/charts/security-dashboards/README.md
+## -- the first sync stays Degraded until they exist in the `security` namespace.
+---
+## DefectDojo -- CI/SBOM findings triage. External Azure Flexible PostgreSQL
+## (unified-dev-server) + backbone Redis broker; no in-cluster database.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: security-defectdojo
+  namespace: argocd
+spec:
+  project: security-dashboards-project
+  sources:
+    - repoURL: https://raw.githubusercontent.com/DefectDojo/django-DefectDojo/helm-charts
+      chart: defectdojo
+      targetRevision: 1.9.74
+      helm:
+        releaseName: defectdojo
+        valueFiles:
+          - $values/deploy-as-code/helm/environments/security-defectdojo.yaml
+    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+      targetRevision: unified-dev
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: security
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m
+---
+## Deepfence ThreatMapper CONSOLE -- registry/SBOM scanning + threat graph.
+## console_agents.enabled=false (set in values) so the cluster sensor is NOT
+## deployed. Reuses backbone Kafka + Redis + Azure Flexible PG; keeps neo4j
+## (capped) + MinIO in-cluster.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: security-threatmapper-console
+  namespace: argocd
+spec:
+  project: security-dashboards-project
+  sources:
+    - repoURL: https://github.com/deepfence/ThreatMapper.git
+      targetRevision: release-2.5
+      path: deployment-scripts/helm-charts/deepfence-console
+      helm:
+        releaseName: deepfence-console
+        valueFiles:
+          - $values/deploy-as-code/helm/environments/security-threatmapper.yaml
+    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+      targetRevision: unified-dev
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: security
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m

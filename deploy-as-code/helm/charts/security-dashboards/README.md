@@ -49,9 +49,9 @@ How each becomes a live k8s Secret in the `security` namespace:
 | Secret | Keys | Rendered by |
 |--------|------|-------------|
 | `defectdojo-postgresql-specific` | `postgresql-password` | **cluster-configs** (`templates/secrets/security/`), fed `DefectDojo-secrets.yaml` via `secrets://` |
-| `deepfence-postgres-external` | `DEEPFENCE_POSTGRES_USER_DB_{HOST,PORT,NAME,USER,PASSWORD,SSLMODE}` | **cluster-configs**, fed `ThreatMapper-secrets.yaml` |
-| `deepfence-kafka-external` | `DEEPFENCE_KAFKA_BROKERS` | **cluster-configs** |
-| `deepfence-redis-external` | `DEEPFENCE_REDIS_{HOST,PORT,DB_NUMBER,TLS}` | **cluster-configs** |
+| `threatmapper-postgres-external` | `DEEPFENCE_POSTGRES_USER_DB_{HOST,PORT,NAME,USER,PASSWORD,SSLMODE}` | **cluster-configs**, fed `ThreatMapper-secrets.yaml` |
+| `threatmapper-kafka-external` | `DEEPFENCE_KAFKA_BROKERS` | **cluster-configs** |
+| `threatmapper-redis-external` | `DEEPFENCE_REDIS_{HOST,PORT,DB_NUMBER,TLS}` | **cluster-configs** |
 | neo4j auth | `neo4j.secrets.NEO4J_AUTH` | the **ThreatMapper Application** itself (neo4j is in-cluster `create:true`, so the chart builds its own neo4j secrets from this value; it would name-collide if cluster-configs made it). Injected as a `secrets://` values overlay. |
 
 `ThreatMapper-secrets.yaml` is **dual-consumed**: cluster-configs reads its
@@ -69,10 +69,10 @@ The Applications stay `Degraded` until the databases exist.
 ### Databases on the Azure Flexible PG server `unified-dev-server`
 Create two databases + owners, **with the passwords in the `*-secrets.yaml` files**:
 - `defectdojo` (owner `defectdojo`, password = `defectdojo-postgresql-specific.postgresql-password`)
-- `deepfence`  (owner `deepfence`,  password = `deepfence-postgres-external.DEEPFENCE_POSTGRES_USER_DB_PASSWORD`)
+- `deepfence`  (owner `deepfence`,  password = `threatmapper-postgres-external.DEEPFENCE_POSTGRES_USER_DB_PASSWORD`)
 
 > Backbone Redis is assumed auth-less (the chart's redis secret carries no password).
-> Confirm; if it needs auth, add the password to `deepfence-redis-external` and the
+> Confirm; if it needs auth, add the password to `threatmapper-redis-external` and the
 > chart's expected key.
 
 ## Scope notes

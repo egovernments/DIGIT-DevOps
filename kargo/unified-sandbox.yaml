@@ -1,0 +1,103 @@
+# Kargo pipelines of unified-sandbox, rendered on kargo.digit.org by the packaged chart
+# kargo-pipelines (helm.digit.org/digit3/backbone). The Application that reads this file
+# lives on the unified-dev branch: deploy-as-code/helm/charts/argo-cd/unified-dev/kargo/
+# kargo-unified-sandbox-application.yaml. Chart reference: its README.
+#
+# Prod mode, chart-only: every Warehouse watches only the service's Helm chart, so Freight
+# is a chart version (no image Freight); the chart's appVersion selects the image.
+# One independent stage, unified-sandbox: a promotion merges <service>.chart-version into
+# environments/unified-sandbox.yaml on this branch, and the sandbox's Argo CD applies it.
+#
+# Namespaces (unified-sandbox-*) and Kargo's git credentials are created on kargo.digit.org
+# by the unified-dev cluster-configs; a new project here must also be added there.
+kargo-pipelines:
+  defaults:
+    git:
+      repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+    freight:
+      image: false
+      chart: true
+    # Stay on the 3.x line; a new major is an explicit change here.
+    chartSemver: "^3.0.0"
+    envFileWrite: merge
+    serviceDefaults:
+      freightCreationPolicy: Automatic
+      discoveryLimit: 20
+      interval: 5m0s
+    stages:
+      - name: unified-sandbox
+        color: "#2F9E44"
+        branch: unified-sandbox
+        envFile: environments/unified-sandbox.yaml
+        autoPromotion: false
+    # Off until a read-only kubeconfig for the EKS API exists (verify-kubeconfig-unified-sandbox).
+    verify:
+      enabled: false
+    teams:
+      - name: devops
+        role: admin
+        groups: [egovernments:micro-service-devops]
+
+  projects:
+    # backbone release 3.1.2
+    unified-sandbox-backbone:
+      chartRepo: https://helm.digit.org/digit3/backbone
+      services:
+        - name: cluster-configs
+          chartRepo: https://helm.digit.org/digit3/cluster-configs
+        - cert-manager
+        - ingress-nginx
+        - valkey
+        - kafka-kraft
+        - seaweedfs
+        - openbao
+        - elasticsearch-master
+        - elasticsearch-data
+        - kibana
+        - pgadmin
+
+    # core release 3.1.1
+    unified-sandbox-core:
+      chartRepo: https://helm.digit.org/digit3/core
+      services:
+        - keycloak
+        - kong
+        - account
+        - apportion
+        - billing
+        - boundary
+        - boundary-management
+        - employee
+        - employee-onboarding
+        - filestore
+        - idgen
+        - individual
+        - localization
+        - localization-management
+        - mdms-v2
+        - notification
+        - notify
+        - otp
+        - pg-service
+        - registry
+        - template-config
+        - url-shortener
+        - workflow
+
+    # lpms release 3.0.0
+    unified-sandbox-lpms:
+      chartRepo: https://helm.digit.org/digit3/lpms
+      services:
+        - walt
+        - metabase
+        - schema-registry
+        - calculator
+        - ui-access-control
+        - pdf-v3
+        - vc
+        - license-certificate
+        - license-admin
+        - license-citizen
+        - license-employee
+        - license-validator
+        - telemetry-dashboard

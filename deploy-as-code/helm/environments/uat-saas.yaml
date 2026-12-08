@@ -4,14 +4,12 @@ global:
   mode: dev
 
 # ==========================================================================
-#  KONG (API gateway) -- migrating to the published digit3/core/kong chart +
-#  gateway-sync reconciler (routes/plugins from Service gateway/* annotations),
-#  replacing the out-of-band upstream kong (release kong-kong). Shares the live
-#  postgres.egov/postgres kong DB (route continuity). Deployed by
-#  uat-saas-kong-appset (manual sync). PHASE 1 = observe only:
-#    proxy.enabled:false      -> no kong-proxy Service, interim bridge + old kong keep all traffic
-#    gatewaySync.dryRun:true  -> reconciler logs the planned adopt/tag, writes nothing
-#    ingressController:false  -> KIC unused on uat-saas (routes are DB-seeded + gateway-sync)
+#  KONG (API gateway) -- published digit3/core/kong chart + gateway-sync reconciler
+#  (routes/plugins from Service gateway/* annotations), replacing out-of-band kong
+#  (release kong-kong). Shares the live postgres.egov/postgres kong DB. Core traffic
+#  cut over (kong-proxy bridge -> new kong); gateway-sync now LIVE (dryRun:false) to
+#  own the 17 core services' routes/plugins. proxy.enabled:false (bridge serves);
+#  ingressController:false (KIC unused, routes are gateway-sync managed).
 # ==========================================================================
 kong:
   chart-version: "3.1.9"
@@ -69,7 +67,7 @@ kong:
           key: employee-iam-client-secret
   gatewaySync:
     enabled: true
-    dryRun: true
+    dryRun: false
     ensureGatewayProxy: false
     kongAdminUrl: "http://kong-admin.egov.svc.cluster.local:8001"
     domain: "uat-saas.digit.org"

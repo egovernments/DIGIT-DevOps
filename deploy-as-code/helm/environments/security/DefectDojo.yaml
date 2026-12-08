@@ -8,7 +8,19 @@ host: security.digit.org
 ## Base host only (no path): FORCE_SCRIPT_NAME adds the /defectdojo prefix to every
 ## generated URL, so siteUrl must NOT include it or links double up.
 siteUrl: "https://security.digit.org"
-createSecret: true ## chart generates DD_SECRET_KEY + admin credential into the `defectdojo` secret
+## createSecret:false -- the chart would render the `defectdojo` secret as a Helm pre-install
+## hook with random values, which ArgoCD regenerates/deletes each sync (DD_SECRET_KEY rotates ->
+## broken sessions; nginx METRICS_HTTP_AUTH_PASSWORD is non-optional -> CreateContainerConfigError
+## when the hook secret is absent). We manage it via SOPS/cluster-configs instead (stable keys).
+createSecret: false
+
+## disableHooks:true -- the chart tags its ServiceAccount and generated secrets as Helm
+## `pre-install` hooks with `hook-delete-policy: before-hook-creation`. ArgoCD maps those to
+## PreSync and DELETES them before each sync; when a sync stalls on the (initially unhealthy)
+## Deployment they are left deleted and never recreated -> "serviceaccount defectdojo not found"
+## / "secret defectdojo not found". Disabling hooks makes the SA a normal Argo-managed resource;
+## the secrets are supplied via SOPS/cluster-configs instead (createSecret:false + external PG/valkey).
+disableHooks: true
 
 ## --- Serve DefectDojo under the /defectdojo sub-path (Deepfence owns host root "/") ---
 ## OSS DefectDojo 3.x does NOT support a sub-path via DD_URL_PREFIX (legacy, no longer
@@ -22,6 +34,12 @@ localsettingspy: |
   FORCE_SCRIPT_NAME = "/defectdojo"
   SESSION_COOKIE_PATH = "/defectdojo"
   CSRF_COOKIE_PATH = "/defectdojo"
+  # DefectDojo's LoginRequiredMiddleware derives the login page's own exemption from
+  # LOGIN_URL (dojo/middleware.py: EXEMPT_URLS = [re.compile(LOGIN_URL.lstrip("/"))], matched
+  # against the un-prefixed request.path_info). Because DD_LOGIN_URL is "/defectdojo/login"
+  # here, that regex ("defectdojo/login") no longer matches the "login" the pod actually
+  # receives (ingress strips the prefix), so /login would 302-loop. Re-add it explicitly.
+  LOGIN_EXEMPT_URLS = (*LOGIN_EXEMPT_URLS, r"^login$")
 
 extraEnv:
   - name: DD_LOGIN_URL
@@ -68,6 +86,9 @@ django:
     secretName: security-digit-org-tls ## cert issued here (cert-manager); ThreatMapper reuses it
     ## Regex capture + rewrite strips "/defectdojo" before the request reaches Django,
     ## so routing sees the un-prefixed path_info; FORCE_SCRIPT_NAME re-adds it on output.
+    ## pathType must be ImplementationSpecific -- the nginx admission webhook rejects a
+    ## regex path under pathType Prefix.
+    pathType: ImplementationSpecific
     path: /defectdojo(/|$)(.*)
     annotations:
       cert-manager.io/cluster-issuer: letsencrypt-prod

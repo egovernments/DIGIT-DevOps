@@ -1,0 +1,40 @@
+## Security-namespace oauth2-proxy -- reuses charts/backbone-services/oauth2-proxy
+## (the common-library chart), overriding only what differs from the backbone instance.
+## The backbone oauth2-proxy is a separate release and is left untouched.
+namespace: security
+
+image:
+  repository: quay.io/pusher/oauth2_proxy
+  tag: v5.1.0
+  pullPolicy: IfNotPresent
+
+ingress:
+  namespace: security
+  enabled: true
+  context: oauth2
+  hostName: security.digit.org
+  waf:
+    enabled: false
+  ## reuse the cert issued by the DefectDojo ingress instead of the chart default
+  ## <hostName>-tls-certs name
+  tls: |-
+    - hosts:
+        - security.digit.org
+      secretName: security-digit-org-tls
+
+nodeSelector:
+  dedicated: security
+tolerations:
+  - key: dedicated
+    operator: Equal
+    value: security
+    effect: NoSchedule
+
+## client-id/client-secret/cookie-secret come from the cluster-configs-rendered
+## `oauth2-proxy` secret (common.name) in the security namespace.
+config:
+  configFile: |-
+    email_domains = [ "*" ]
+    github_org = "egovernments"
+    github_team = "egov-devops"
+    upstreams = [ "file:///dev/null" ]

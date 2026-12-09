@@ -134,9 +134,10 @@ kyverno:
 #
 # A plain Django web app, so it rides the kargo-managed "root" layout
 # (deploy.layout: root in the project) and lands in the `security` namespace
-# (deploy.namespace: security) beside DefectDojo / Deepfence. SQLite on a small
-# PVC; behind the same oauth2-proxy as the other security pages at
-# https://unified-dev.digit.org/dashboard.
+# (deploy.namespace: security) beside DefectDojo / Deepfence. Served at
+# https://security.digit.org/dashboard, gated by the dedicated security-ns
+# oauth2-proxy (egovernments/egov-devops only) that also fronts DefectDojo /
+# Deepfence -- NOT the backbone proxy, which is bound to unified-dev.digit.org.
 #
 # The Secret (DJANGO_SECRET_KEY + INGEST_TOKEN) is rendered by cluster-configs
 # from environments/security/security-secrets.yaml (Azure KV SOPS) and consumed
@@ -145,18 +146,20 @@ kyverno:
 # `security-dashboard.chart-version` here on promotion.
 #
 # NOTE: wiring CI to POST scans to /dashboard/api/v1/ingest/ will need an
-# oauth2-proxy auth exception on that path.
+# oauth2-proxy auth exception on that path (the ingest API authenticates with
+# INGEST_TOKEN, so it must bypass the GitHub-OAuth gate).
 security-dashboard:
-  host: unified-dev.digit.org
+  host: security.digit.org
   contextPath: dashboard
   ingress:
     className: nginx
     annotations:
-      nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.backbone.svc.cluster.local:4180/oauth2/auth
+      nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.security.svc.cluster.local:4180/oauth2/auth
       nginx.ingress.kubernetes.io/auth-signin: https://$host/oauth2/start?rd=$escaped_request_uri
     tls:
-      # unified-dev.digit.org TLS is terminated by the primary ingress; ride it.
-      enabled: false
+      # security.digit.org cert, same secret DefectDojo / Deepfence terminate with.
+      enabled: true
+      secretName: security-digit-org-tls
   # Managed Azure Flexible PostgreSQL (unified-dev-server), the same server
   # DefectDojo and Deepfence use -- own `securitydashboard` DB/role. No RWO PVC
   # (so no Multi-Attach on rollout), durable + concurrent for CI ingest.

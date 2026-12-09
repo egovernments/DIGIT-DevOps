@@ -313,3 +313,40 @@ variable "filestore_public_read" {
   type        = bool
   default     = false
 }
+
+# GitHub login inside Argo CD (Dex). Callback: https://<argocd_domain>/argocd/api/dex/callback
+# (a GitHub OAuth App whose callback URL is https://<argocd_domain>/ covers it). Empty client id = off.
+variable "argocd_github_client_id" {
+  description = "GitHub OAuth App client ID for Argo CD SSO (Dex). Empty = no GitHub login in Argo CD."
+  type        = string
+  default     = ""
+}
+
+variable "argocd_github_client_secret" {
+  description = "GitHub OAuth App client secret for Argo CD SSO. Pass as TF_VAR_argocd_github_client_secret."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "argocd_github_org" {
+  description = "GitHub organisation whose teams may log in to Argo CD."
+  type        = string
+  default     = "egovernments"
+}
+
+variable "argocd_github_team_roles" {
+  description = "GitHub team slug -> Argo CD built-in role (admin | readonly)."
+  type        = map(string)
+  default = {
+    "micro-service-devops" = "admin"
+    "digit-lts"            = "readonly"
+    "esmagico"             = "readonly"
+  }
+}
+
+variable "argocd_admin_enabled" {
+  description = "Keep Argo CD's local admin account (break-glass). Set false once GitHub login works."
+  type        = bool
+  default     = true
+}

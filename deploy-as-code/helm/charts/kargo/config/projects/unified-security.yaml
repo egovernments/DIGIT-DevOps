@@ -35,7 +35,7 @@ kargo:
   argocd:
     project: security-project
     namespace: kubescape
-    namespaces: [kubescape, kyverno]
+    namespaces: [kubescape, kyverno, security]
     layout: cluster
 
   # Chart-only project: every service here subscribes to a Helm repo and not to
@@ -133,6 +133,23 @@ kargo:
       discoveryLimit: 20
       interval: 30m0s
 
+    # digit3/security/security-dashboard -- the centralized Trivy vulnerability
+    # dashboard (image egovio/security-dashboard, pinned by chart appVersion).
+    # A plain Django web app, NOT a cluster add-on: deploy.layout "root" renders
+    # it without CRDs via the root ApplicationSet, and deploy.namespace lands it
+    # in `security` beside DefectDojo / Deepfence rather than in `kubescape`.
+    # That namespace is in argocd.namespaces above AND in security-project's
+    # destinations. Values live under `security-dashboard` in the stage env file.
+    - name: security-dashboard
+      image: false
+      chart: security-dashboard
+      deploy:
+        namespace: security
+        layout: root
+      freightCreationPolicy: Manual
+      discoveryLimit: 20
+      interval: 30m0s
+
   # BRANCH-PER-ENVIRONMENT, as in unified-core and unified-sdip: each stage
   # writes to the branch that environment's own Argo CD tracks, so a promotion
   # is a commit onto that branch. Promotion is linear and manual: dev takes
@@ -150,7 +167,10 @@ kargo:
     - name: dev
       color: "#3BA9C2"
       branch: unified-dev
-      envFile: deploy-as-code/helm/environments/unified-dev.yaml
+      # Dedicated security env file (not the shared unified-dev.yaml): every
+      # service block above reads its root values from environments/security/
+      # security.yaml, and promotion writes each <service>.chart-version there.
+      envFile: deploy-as-code/helm/environments/security/security.yaml
       autoPromotion: false
     - name: qa
       color: "#D64550"

@@ -130,6 +130,12 @@
     background-repeat:no-repeat;background-position:right 11px center}
   select:disabled{opacity:.5;cursor:not-allowed}
   .hint{font-size:11.5px;color:var(--faint);margin-top:6px}
+  .lblrow{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:7px}
+  .lblrow label.lbl{margin-bottom:0}
+  .svc-search{width:100%;background:var(--inset);color:var(--fg);border:1px solid var(--border-strong);
+    border-radius:var(--r-sm);padding:9px 12px;font-size:13px;font-family:var(--sans);margin-bottom:7px}
+  .svc-search:focus{outline:none;border-color:var(--accent)}
+  .svc-search:disabled{opacity:.5;cursor:not-allowed}
 
   /* searchable branch combobox — the native #selBranch stays hidden as the source of truth */
   .combo{position:relative}
@@ -267,6 +273,9 @@
     font-size:13px;font-weight:600;padding:8px 6px;border-radius:var(--r-xs);display:flex;align-items:center;justify-content:center;gap:7px}
   .seg button[aria-pressed="true"]{color:var(--fg)}
   .seg svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .seg.seg-sm{width:auto;display:inline-grid;grid-template-columns:1fr 1fr;min-width:148px;border-radius:8px;flex:none}
+  .seg.seg-sm button{padding:5px 0;font-size:11.5px}
+  .seg[data-on="tag"] .thumb{transform:translateX(100%)}
   .planimg{display:flex;align-items:center;gap:8px;margin-bottom:12px}
   .imgchip{display:inline-flex;align-items:center;gap:8px;background:var(--ok-bg);color:var(--ok);border-radius:999px;
     padding:6px 12px;font-family:var(--mono);font-size:12.5px;font-weight:600;min-width:0;max-width:100%}
@@ -350,7 +359,14 @@
         <div class="hd"><h2>Trigger a build</h2><span class="tag">workflow_dispatch</span></div>
         <div class="bd">
           <div class="field">
-            <label class="lbl" id="branchLbl"><span class="step">1</span>Branch</label>
+            <div class="lblrow">
+              <label class="lbl" id="branchLbl"><span class="step">1</span><span id="refLblText">Branch</span></label>
+              <div class="seg seg-sm" id="refMode" data-on="branch">
+                <span class="thumb"></span>
+                <button type="button" id="rmBranch" aria-pressed="true">Branch</button>
+                <button type="button" id="rmTag" aria-pressed="false">Tag</button>
+              </div>
+            </div>
             <select id="selBranch" hidden></select>
             <div class="combo" id="branchCombo">
               <button type="button" class="combo-btn" id="branchBtn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="branchLbl branchVal" disabled>
@@ -384,6 +400,7 @@
             </div>
             <div class="field">
               <label class="lbl" for="selService"><span class="step">3</span>Service</label>
+              <input type="text" id="svcSearch" class="svc-search" placeholder="Search services…" autocomplete="off" spellcheck="false" disabled>
               <select id="selService" disabled></select>
             </div>
           </div>
@@ -606,7 +623,8 @@ function signIn(){
 ["click","keydown"].forEach(ev => document.addEventListener(ev, () => { if(TOKEN) armIdle(); }));
 
 /* ---------------- cascade: branch → module → service ---------------- */
-const selB=$("selBranch"), selM=$("selModule"), selS=$("selService");
+const selB=$("selBranch"), selM=$("selModule"), selS=$("selService"), svcSearch=$("svcSearch");
+let svcList=null; // the current module's service list, source for the service search filter
 const resolved=$("resolved"), runBtn=$("runBtn"), runNote=$("runNote");
 const allSvc=$("allSvc"), svcPick=$("svcPick"), allList=$("allList");
 function optEl(v,t){ const o=document.createElement("option"); o.value=v; o.textContent=t; return o; }
@@ -620,6 +638,9 @@ function fill(sel, items, placeholder){
    with the default + develop/master/main pinned on top). ---- */
 const bBtn=$("branchBtn"), bVal=$("branchVal"), bPop=$("branchPop"), bSearch=$("branchSearch"), bList=$("branchList");
 let B_ALL=[], B_PIN=[], bRows=[], bActive=-1;
+let refMode="branch"; // 'branch' | 'tag' — which ref list the combobox shows
+const refLblText=$("refLblText"), rmBranch=$("rmBranch"), rmTag=$("rmTag"), refSeg=$("refMode");
+function refPlural(){ return refMode==="tag" ? "tags" : "branches"; }
 const PIN_SVG='<span class="pin" aria-label="pinned"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 2h6a1 1 0 0 1 .7 1.7L14 5.4V10l3 2.3a1 1 0 0 1-.6 1.8H13v6l-1 2-1-2v-6H7.6a1 1 0 0 1-.6-1.8L10 10V5.4L8.3 3.7A1 1 0 0 1 9 2z"/></svg></span>';
 const PERMANENT_BRANCHES=["develop","master","main"]; // pinned on top when they exist
 function orderBranches(all){
@@ -627,8 +648,8 @@ function orderBranches(all){
   const rest = all.filter(b=>!pins.includes(b)).sort((a,b)=>a.localeCompare(b));
   return {pins, ordered: pins.concat(rest)};
 }
-function branchLoading(){ selB.disabled=true; bBtn.disabled=true; bVal.textContent="Loading branches…"; bVal.classList.add("muted"); }
-function branchFailed(){ fill(selB,[],"Failed to load branches"); bBtn.disabled=true; bVal.textContent="Failed to load branches"; bVal.classList.add("muted"); }
+function branchLoading(){ selB.disabled=true; bBtn.disabled=true; bVal.textContent="Loading "+refPlural()+"…"; bVal.classList.add("muted"); }
+function branchFailed(){ fill(selB,[],"Failed to load "+refPlural()); bBtn.disabled=true; bVal.textContent="Failed to load "+refPlural(); bVal.classList.add("muted"); }
 function setBranches(all){
   const {pins, ordered}=orderBranches(all);
   B_PIN=pins; B_ALL=ordered;
@@ -640,20 +661,20 @@ function setBranches(all){
 }
 function syncBranchLabel(){
   const v=selB.value;
-  if(v){ bVal.textContent=v+(v===DEFAULT_BRANCH?"  (default)":""); bVal.classList.remove("muted"); }
-  else { bVal.textContent="Select branch…"; bVal.classList.add("muted"); }
+  if(v){ bVal.textContent=v+((refMode==="branch"&&v===DEFAULT_BRANCH)?"  (default)":""); bVal.classList.remove("muted"); }
+  else { bVal.textContent=refMode==="tag"?"Select tag…":"Select branch…"; bVal.classList.add("muted"); }
 }
 function renderBranchList(q){
   const needle=(q||"").trim().toLowerCase();
   bRows=B_ALL.filter(b=> !needle || b.toLowerCase().includes(needle));
-  if(!bRows.length){ bList.innerHTML='<div class="combo-empty">No branch matches "'+esc(q)+'"</div>'; bActive=-1; return; }
+  if(!bRows.length){ bList.innerHTML='<div class="combo-empty">No '+(refMode==="tag"?"tag":"branch")+' matches "'+esc(q)+'"</div>'; bActive=-1; return; }
   const cur=bRows.indexOf(selB.value); bActive=cur>=0?cur:0;
   let html="", sepDone=false;
   bRows.forEach((b,i)=>{
     const isPin=B_PIN.includes(b);
     if(!isPin && !sepDone && B_PIN.length && !needle){ html+='<div class="combo-sep"></div>'; sepDone=true; }
     const sel=b===selB.value?' aria-selected="true"':'';
-    const df=b===DEFAULT_BRANCH?'<span class="df">default</span>':'';
+    const df=(refMode==="branch"&&b===DEFAULT_BRANCH)?'<span class="df">default</span>':'';
     html+='<div class="combo-opt'+(isPin?' pinned':'')+(i===bActive?' active':'')+'" role="option" data-i="'+i+'"'+sel+'>'
         + '<span class="nm">'+esc(b)+'</span>'+df+(isPin?PIN_SVG:'')+'</div>';
   });
@@ -711,6 +732,46 @@ async function loadBranches(){
   }catch(e){ branchFailed(); }
 }
 
+// Tags share the branch combobox machinery: no pins, API order (newest first) preserved.
+async function loadTags(){
+  branchLoading();
+  try{
+    let page=1, all=[], more=true;
+    while(more && page<=20){
+      const r = await api("/repos/"+OWNER+"/"+REPO+"/tags?per_page=100&page="+page);
+      if(!r.ok) break;
+      const arr = await r.json();
+      all = all.concat(arr.map(t => t.name));
+      more = arr.length === 100; page++;
+    }
+    setTags(all);
+  }catch(e){ branchFailed(); }
+}
+function setTags(all){
+  B_PIN=[]; B_ALL=all;
+  fill(selB, all.map(t => ({v:t, t:t})), "Select tag…");
+  selB.disabled=false; bBtn.disabled=false;
+  const _pf=document.getElementById("promoFlow"); if(_pf) _pf.hidden=true;
+  syncBranchLabel(); renderBranchList("");
+}
+function loadRefs(){ return refMode==="tag" ? loadTags() : loadBranches(); }
+function setRefMode(mode){
+  if(mode===refMode) return;
+  refMode=mode;
+  refSeg.dataset.on=mode;
+  rmBranch.setAttribute("aria-pressed", String(mode==="branch"));
+  rmTag.setAttribute("aria-pressed", String(mode==="tag"));
+  refLblText.textContent = mode==="tag" ? "Tag" : "Branch";
+  bSearch.placeholder = "Search "+refPlural()+"…";
+  bList.setAttribute("aria-label", mode==="tag" ? "Tags" : "Branches");
+  closeBranch();
+  selB.value=""; B_ALL=[]; B_PIN=[]; bRows=[];
+  selB.dispatchEvent(new Event("change")); // reset module/service/runs for the new ref list
+  loadRefs();
+}
+rmBranch.addEventListener("click", ()=> setRefMode("branch"));
+rmTag.addEventListener("click", ()=> setRefMode("tag"));
+
 /* After connect/refresh, re-select the last-used branch/module/service (or the default
    branch) and load its config + recent runs — so a reload keeps the form populated and
    the runs panel doesn't blank out. */
@@ -767,6 +828,7 @@ function parseConfig(text){
 
 async function loadConfig(branch){
   CFG = null; selM.disabled = true; selS.disabled = true;
+  svcList = null; svcSearch.disabled = true; svcSearch.value = "";
   fill(selM, [], "Reading build-config.yml…"); fill(selS, [], "—"); clearResolved();
   try{
     const r = await api("/repos/"+OWNER+"/"+REPO+"/contents/build/build-config.yml?ref="+encodeURIComponent(branch));
@@ -784,19 +846,29 @@ async function loadConfig(branch){
 
 selB.addEventListener("change", () => {
   clearResolved();
-  if(!selB.value){ selM.disabled=true; selS.disabled=true; fill(selM,[],"—"); fill(selS,[],"—"); renderRuns([]); if(allSvc.checked) applyBuildMode(); saveSel(); return; }
+  if(!selB.value){ selM.disabled=true; selS.disabled=true; svcList=null; svcSearch.disabled=true; svcSearch.value=""; fill(selM,[],"—"); fill(selS,[],"—"); renderRuns([]); if(allSvc.checked) applyBuildMode(); saveSel(); return; }
   loadConfig(selB.value);
   pollRuns(selB.value);
   saveSel();
 });
+function serviceOpt(s){ return {v:s.image, t: s.label + (s.label!==s.image ? "  → "+s.image : "")}; }
+function renderServiceOptions(q){
+  const needle=(q||"").trim().toLowerCase(), prev=selS.value;
+  const list=(svcList||[]).filter(s=> !needle || s.label.toLowerCase().includes(needle) || s.image.toLowerCase().includes(needle));
+  if(!list.length){ fill(selS, [], 'No service matches "'+q+'"'); return; }
+  fill(selS, list.map(serviceOpt), "Select service…");
+  if(prev && list.some(s=>s.image===prev)) selS.value=prev;
+}
 selM.addEventListener("change", () => {
   clearResolved();
-  const list = CFG && CFG[selM.value];
-  selS.disabled = !list;
-  if(!list){ fill(selS, [], "—"); saveSel(); return; }
-  fill(selS, list.map(s => ({v:s.image, t: s.label + (s.label!==s.image ? "  → "+s.image : "")})), "Select service…");
+  svcList = (CFG && CFG[selM.value]) || null;
+  const has = !!svcList;
+  selS.disabled = !has; svcSearch.disabled = !has; svcSearch.value = "";
+  if(!has){ fill(selS, [], "—"); saveSel(); return; }
+  renderServiceOptions("");
   saveSel();
 });
+svcSearch.addEventListener("input", ()=> renderServiceOptions(svcSearch.value));
 selS.addEventListener("change", () => {
   const list = (CFG && CFG[selM.value]) || [];
   const s = list.find(x => x.image === selS.value);

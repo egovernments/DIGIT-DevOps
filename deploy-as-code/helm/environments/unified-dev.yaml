@@ -1933,6 +1933,42 @@ dashboard:
         server: https://unified-uat-am8zcruu.hcp.centralindia.azmk8s.io:443
         tokenSecret: dashboard-collector-unified-uat
   chart-version: '1.3.0'
+
+# digit3/security/security-dashboard -- centralized Trivy vulnerability dashboard
+# (Org > Repo > Service > Vulnerability tree, per-service secured score, branch
+# gates, trends, CI ingest API). A chart-only service like `dashboard` above:
+# the image tag is pinned by the chart's appVersion, so Kargo promotes a chart
+# version and writes `security-dashboard.chart-version` here. The cluster-layout
+# ApplicationSet deploys it (into the `kubescape` namespace, with the other
+# pages) once that key exists -- so nothing deploys until the first promotion.
+#
+# SQLite on a small PVC: no managed Postgres for an internal dashboard. Behind
+# the same oauth2-proxy as the other security pages. NOTE: wiring CI to POST
+# scans to /dashboard/api/v1/ingest/ will need an auth exception on that path.
+security-dashboard:
+  host: unified-dev.digit.org
+  contextPath: dashboard
+  ingress:
+    className: nginx
+    annotations:
+      nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.backbone.svc.cluster.local:4180/oauth2/auth
+      nginx.ingress.kubernetes.io/auth-signin: https://$host/oauth2/start?rd=$escaped_request_uri
+    tls:
+      # The host's TLS is terminated by the primary unified-dev.digit.org
+      # ingress; this path rides it, like the `dashboard` page above.
+      enabled: false
+  postgres:
+    enabled: false
+  persistence:
+    enabled: true
+    size: 1Gi
+  secrets:
+    # Secret kept OUT of git, created out of band in the `kubescape` namespace
+    # (the same pattern the `dashboard` collector tokens above use). It must
+    # carry DJANGO_SECRET_KEY and INGEST_TOKEN (GITHUB_TOKEN optional). Using an
+    # existingSecret also avoids the chart seeding a fresh random DJANGO_SECRET_KEY
+    # on every render, which would leave the Secret perpetually OutOfSync.
+    existingSecret: security-dashboard
 kyverno:
   chart-version: '1.1.0'
   kyverno:

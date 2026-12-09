@@ -14,6 +14,7 @@
 locals {
   argocd_sops_role_arn = var.enable_sops_kms_key && var.sops_argocd_irsa ? module.sops_argocd_irsa[0].arn : ""
   argocd_age           = var.argocd_sops_age_key != ""
+  argocd_github_sso    = var.argocd_github_client_id != "" && var.argocd_domain != ""
 
   argocd_values = {
     configs = {
@@ -43,8 +44,37 @@ locals {
             return hs
           EOT
         },
-        var.argocd_domain != "" ? { url = "https://${var.argocd_domain}/argocd" } : {}
+        var.argocd_domain != "" ? { url = "https://${var.argocd_domain}/argocd" } : {},
+        # GitHub login inside Argo CD (Dex), on top of the oauth2-proxy gate on the ingress.
+        local.argocd_github_sso ? {
+          "dex.config" = yamlencode({
+            connectors = [{
+              type = "github"
+              id   = "github"
+              name = "GitHub"
+              config = {
+                clientID      = var.argocd_github_client_id
+                clientSecret  = "$dex.github.clientSecret" # key in argocd-secret (configs.secret.extra)
+                orgs          = [{ name = var.argocd_github_org, teams = keys(var.argocd_github_team_roles) }]
+                teamNameField = "slug" # groups claim = "<org>:<team-slug>"
+                loadAllGroups = false
+              }
+            }]
+          })
+          "admin.enabled" = tostring(var.argocd_admin_enabled)
+        } : {}
       )
+      # Team -> Argo CD role. Unlisted users get nothing (policy.default empty).
+      rbac = local.argocd_github_sso ? {
+        "policy.default" = ""
+        "scopes"         = "[groups]"
+        "policy.csv" = join("\n", [
+          for team, role in var.argocd_github_team_roles : "g, ${var.argocd_github_org}:${team}, role:${role}"
+        ])
+      } : {}
+      secret = local.argocd_github_sso ? {
+        extra = { "dex.github.clientSecret" = var.argocd_github_client_secret }
+      } : {}
       cmp = {
         create = true
         plugins = {

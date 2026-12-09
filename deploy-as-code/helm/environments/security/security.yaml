@@ -157,11 +157,20 @@ security-dashboard:
     tls:
       # unified-dev.digit.org TLS is terminated by the primary ingress; ride it.
       enabled: false
+  # Managed Azure Flexible PostgreSQL (unified-dev-server), the same server
+  # DefectDojo and Deepfence use -- own `securitydashboard` DB/role. No RWO PVC
+  # (so no Multi-Attach on rollout), durable + concurrent for CI ingest.
+  # POSTGRES_PASSWORD comes from the security-dashboard secret (existingSecret);
+  # RUN_MIGRATIONS=1 creates the schema on first start.
   postgres:
-    enabled: false
-  persistence:
     enabled: true
-    size: 1Gi
+    host: unified-dev-server.postgres.database.azure.com
+    port: 5432
+    database: securitydashboard
+    user: securitydashboard
+    sslmode: require
+  persistence:
+    enabled: false
   # Curated estate: the dashboard shows exactly these repos (not whole-org
   # discovery). Bare names resolve under defaultOrg. syncOnStart=true + the
   # deployment's checksum/config annotation means editing this list rolls the

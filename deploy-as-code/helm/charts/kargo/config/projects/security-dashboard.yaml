@@ -1,0 +1,90 @@
+# security-dashboard Kargo pipeline: the centralized Trivy vulnerability dashboard
+# (chart digit3/security/security-dashboard, image egovio/security-dashboard), DEV -> QA -> UAT.
+#
+# CHART-ONLY, like the security pages in unified-security: the container image is
+# pinned by the chart's own appVersion, so Freight is a Helm chart version and
+# nothing else -- there is no egovio image subscription. A new release is a new
+# published chart version; promoting it is how it reaches qa and then uat.
+#
+# Its own project (not a service inside unified-security) because the kargo-managed
+# ApplicationSets read ONE env file per project -- unified-security's is the shared
+# environments/unified-dev.yaml, whereas this dashboard keeps its values in its own
+# environments/security/dashboard.yaml. The project namespace is `security-dashboard`
+# (Kargo CRs); the workload deploys into the shared `security` namespace.
+#
+# The project's AppProject is the one hand-written Argo object
+# (charts/argo-cd/unified-dev/security/security-dashboard-app-project.yaml).
+kargo:
+  project: security-dashboard
+  git:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+
+  # Application is named plainly `security-dashboard`, no product prefix.
+  argocdAppPrefix: ""
+
+  # Read by the kargo-managed ApplicationSets:
+  #   Application  <argocdAppPrefix><service>  -> security-dashboard
+  #   project      argocd.project              -> security-dashboard-project
+  #   namespace    argocd.namespace            -> security (shared with DefectDojo/Deepfence)
+  #   layout       argocd.layout               -> root (env block AS the chart's root values)
+  argocd:
+    project: security-dashboard-project
+    namespace: security
+    namespaces: [security]
+    layout: root
+
+  # Chart-only: the service subscribes to a Helm repo, not Docker Hub, so no
+  # Docker Hub webhook receiver (it would need a kargo-webhook-dockerhub Secret
+  # that does not exist for this project). Chart versions are picked up by the
+  # Warehouse interval below.
+  webhookReceivers: []
+
+  chartRepo: https://helm.digit.org/digit3/security
+
+  # yaml-merge: the promoted `security-dashboard.chart-version` key must be
+  # CREATED in the env file, not replaced (same reason as unified-security).
+  envFileWrite: merge
+
+  # No post-promotion verify: the deploy-state check reads a Deployment's image
+  # TAG, and a chart-only service carries none.
+  verify:
+    enabled: false
+
+  services:
+    # digit3/security/security-dashboard. Values live under `security-dashboard`
+    # in environments/security/dashboard.yaml; promotion writes
+    # `security-dashboard.chart-version` there and the root-layout ApplicationSet
+    # deploys it.
+    - name: security-dashboard
+      image: false
+      chart: security-dashboard
+      freightCreationPolicy: Manual
+      discoveryLimit: 20
+      interval: 30m0s
+
+  # BRANCH-PER-ENVIRONMENT: each stage writes to the branch that environment's
+  # Argo CD tracks. Linear, manual: dev takes Freight from the Warehouse, qa only
+  # from dev, uat only from qa. The env file is this dashboard's own on each branch.
+  stages:
+    - name: dev
+      color: "#6E56CF"
+      branch: unified-dev
+      envFile: deploy-as-code/helm/environments/security/dashboard.yaml
+      autoPromotion: false
+    - name: qa
+      color: "#D64550"
+      from: dev
+      branch: unified-qa
+      envFile: deploy-as-code/helm/environments/security/dashboard.yaml
+      autoPromotion: false
+    - name: uat
+      color: "#F2C230"
+      from: qa
+      branch: unified-uat
+      envFile: deploy-as-code/helm/environments/security/dashboard.yaml
+      autoPromotion: false
+
+  teams:
+    - name: devops
+      role: admin
+      groups: [egovernments:micro-service-devops]

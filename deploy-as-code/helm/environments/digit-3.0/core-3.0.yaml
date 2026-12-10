@@ -1,0 +1,631 @@
+# DIGIT 3.0 (unified-qa) env values for the core-3-0 and backbone-3-0 Kargo projects.
+
+# See charts/argo-cd/unified-qa/digit-3.0/README.md.
+
+# ==========================================================================
+#  GLOBAL
+#  Namespace, mode and public domain
+# ==========================================================================
+
+global:
+  namespace: core-3-0
+  mode: prod
+  domain: digit-3.unified-qa.digit.org
+# ==========================================================================
+#  CLUSTER-CONFIGS
+#  Namespaces, shared config, service-host maps and secrets
+# ==========================================================================
+cluster-configs:
+  chart-version: 3.1.1
+  namespaces:
+    create: false
+  configmaps:
+    egov-config:
+      namespace: [core-3-0]
+      data:
+        db-host: postgresql-18-rw.backbone-3-0
+        db-name: coredb
+        db-url: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/coredb
+        flyway-locations: filesystem:/flyway/sql,filesystem:/flyway/seed,filesystem:/flyway/qa
+        kafka-brokers: kafka-kraft-controller-headless.backbone-3-0:9092
+        timezone: Asia/Kolkata
+        egov-services-fqdn-name: https://digit-3.unified-qa.digit.org/
+        keycloak-db-url: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/keycloak
+        keycloak-base-url: http://keycloak.core-3-0:8080/keycloak
+        server-tomcat-max-connections: "500"
+        server-tomcat-max-threads: "10"
+        spring-datasource-tomcat-initialSize: "1"
+        spring-datasource-tomcat-max-active: "2"
+        spring-jpa-show-sql: "true"
+        redis-host: redis.backbone
+        redis-port: "6379"
+        redis-address: redis.backbone:6379
+        otel-tracing-export-otlp-endpoint: http://open-telemetry-opentelemetry-collector.monitoring:4318/v1/traces
+        smtp-host: smtp.gmail.com
+        smtp-port: "587"
+        mail-sender-name: eGov Foundation
+        sms-provider-url: http://api.smscountry.com/SMSCwebservice_bulk.aspx
+        platform-tenant: default
+    egov-service-host:
+      namespace: [core-3-0]
+      data:
+        account: http://account.core-3-0:8080/
+        apportion: http://apportion.core-3-0:8080/
+        billing: http://billing.core-3-0:8080/
+        boundary: http://boundary.core-3-0:8080/
+        boundary-management: http://boundary-management.core-3-0:8080/
+        employee: http://employee.core-3-0:8080/
+        filestore: http://filestore.core-3-0:8080/
+        idgen: http://idgen.core-3-0:8080/
+        individual: http://individual.core-3-0:8080/
+        localization: http://localization.core-3-0:8080/
+        mdms-v2: http://mdms-v2.core-3-0:8080/
+        notification: http://notification.core-3-0:8080/
+        notify: http://notify.core-3-0:8080/
+        otp: http://otp.core-3-0:8080/
+        pg-service: http://pg-service.core-3-0:8080/
+        registry: http://registry.core-3-0:8080/
+        template-config: http://template-config.core-3-0:8080/
+        url-shortener: http://url-shortener.core-3-0:8080/
+        workflow: http://workflow.core-3-0:8080/
+        vault: http://vault.backbone-3-0:8200/
+  secrets:
+    db:
+      namespace: [core-3-0]
+    # backbone-3-0: MinIO server root login (rootUser/rootPassword). core-3-0: filestore reads
+    # the same secret's accesskey/secretkey for S3 auth against the in-cluster MinIO (#5997).
+    minio:
+      namespace: [backbone-3-0, core-3-0]
+    docker-registry-secret:
+      namespace: [core-3-0]
+    egov-notification-mail:
+      namespace: [core-3-0]
+    egov-notification-sms:
+      namespace: [core-3-0]
+    kc-admin:
+      namespace: [core-3-0]
+    kc-db:
+      namespace: [core-3-0]
+    employee-iam-secret:
+      namespace: [core-3-0]
+    citizen-broker-secret:
+      namespace: [core-3-0]
+    vault-approle:
+      namespace: [core-3-0]
+    hmac-secret:
+      namespace: [core-3-0]
+    postgresql-18:
+      name: postgresql-18-db
+      namespace: [backbone-3-0]
+    # CNPG superuser (postgres) secret; keycloak db-init connects as postgres with this.
+    postgresql-18-superuser:
+      name: postgresql-18-superuser-db
+      type: kubernetes.io/basic-auth
+      namespace: [backbone-3-0]
+    # Read-only role coreread (pg_read_all_data), used by the pgAdmin READ server;
+    # CNPG sets its password from this Secret. Value in core-3.0-secrets.yaml.
+    postgresql-18-read:
+      name: postgresql-18-read-db
+      type: kubernetes.io/basic-auth
+      namespace: [backbone-3-0]
+    # KRaft cluster id; value in core-3.0-secrets.yaml.
+    kafka-kraft-cluster-id:
+      name: kafka-kraft-cluster-id
+      namespace: [backbone-3-0]
+# ==========================================================================
+#  CORE SERVICES
+#  Application micro-services (alphabetical)
+# ==========================================================================
+account: # Account service
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+apportion: # Payment apportioning
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.5'
+  image:
+    tag: 'master-154c0db'
+billing: # Billing service
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+boundary: # Boundary & location service
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+boundary-management: # Boundary management
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.5'
+  image:
+    tag: 'master-154c0db'
+employee: # Employee service
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+filestore: # File storage (S3 / Blob / MinIO)
+  chart-version: 3.1.6
+  # Chart default is AWS S3 ap-south-1; this environment's object storage is the in-cluster MinIO
+  # (backbone-3-0, #5815). Credentials: secret `minio` in core-3-0, keys accesskey/secretkey (MinIO creds).
+  # Bucket `digit-filestore-bucket` must exist in MinIO (filestore does not create it).
+  s3-endpoint: "minio.backbone-3-0:9000"
+  s3-use-ssl: "false"
+  s3-region: "us-east-1"
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'filestore-studio-bug-46cb83e'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  image:
+    tag: 'filestore-studio-bug-46cb83e'
+idgen: # Formatted ID generation
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+individual: # Individual registry
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+localization: # Localization / i18n
+  chart-version: 3.1.4
+  image:
+    tag: master-154c0db
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: master-154c0db
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  extraEnv:
+    app: |
+      - name: ENV_BOOTSRAP
+        value: "true"
+      - name: THREAD_COUNT
+        value: "10000"
+mdms-v2: # Master Data Management v2
+  # Chart default: heap -Xmx512m inside a 512Mi limit (no room for metaspace/threads/buffers) and 200m CPU
+  # → OOMKilled under large reads (e.g. Studio loading all service designs) and slow restarts fail liveness.
+  heap: "-Xmx640m -Xms256m"
+  resources: |
+    requests:
+      cpu: "200m"
+      memory: "1Gi"
+    limits:
+      cpu: "500m"
+      memory: "1Gi"
+  extraEnv:
+    app: |
+      - name: MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT
+        valueFrom:
+          configMapKeyRef:
+            name: egov-config
+            key: otel-tracing-export-otlp-endpoint
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+notification: # SMS/email notification
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+notify: # Notification dispatch
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.5'
+  image:
+    tag: 'master-154c0db'
+otp: # Login OTP
+  vault-enabled: "true"
+  # Chart default reads key `notification` (old service, no /notify/v3/notifications) → every OTP generate 503s.
+  extraEnv:
+    app: |
+      - name: NOTIFY_BASE_URL
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: notify
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.2.1'
+  image:
+    tag: 'master-154c0db'
+pg-service: # Payment gateway integration
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+registry: # Registry service
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+template-config: # Notification templates
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+url-shortener: # URL shortener
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.4'
+  image:
+    tag: 'master-154c0db'
+workflow: # Configurable workflow engine
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-154c0db'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.5'
+  image:
+    tag: 'master-154c0db'
+# ==========================================================================
+#  API GATEWAY & IDENTITY
+#  Kong gateway and Keycloak identity
+# ==========================================================================
+keycloak: # Identity (Keycloak)
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: false
+    additionalAnnotations: |
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+  chart-version: '3.1.1'
+  image:
+    tag: 'keycloak-spi-custom-build-3348b03'
+kong: # API gateway (Kong)
+  chart-version: 3.1.7
+  # Chart default fullnameOverride is "kong" -> Services kong-proxy/kong-admin,
+  # matching the common chart's default ingress backend (kong-proxy) and digit-lts.
+  namespace: core-3-0
+  initContainers:
+    extraInitContainers: |
+      - name: kong-migration
+        image: {{ include "kong.image" (dict "Values" .Values "repository" .Values.image.repository "tag" .Values.image.tag) }}
+        imagePullPolicy: IfNotPresent
+        args:
+        - -c
+        - kong migrations bootstrap && kong migrations up && kong migrations finish
+        command:
+        - /bin/sh
+        env:
+        - name: KONG_DATABASE
+          value: postgres
+        - name: KONG_PG_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: egov-config
+              key: db-host
+        - name: KONG_PG_PORT
+          value: "5432"
+        - name: KONG_PG_USER
+          valueFrom:
+            secretKeyRef:
+              key: username
+              name: db
+        - name: KONG_PG_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              key: password
+              name: db
+        - name: KONG_PG_DATABASE
+          valueFrom:
+            configMapKeyRef:
+              name: egov-config
+              key: db-name
+  image:
+    tag: 'master-154c0db'
+  # Gateway-sync reconciler: watches annotated Services in these namespaces and
+  # writes Kong routes/plugins from service annotations. Only touches entities
+  # carrying its own ownership tag. Protected routes stay unauthenticated until the
+  # keycloak app realm + auth client are bootstrapped (a separate prerequisite).
+  gatewaySync:
+    enabled: true
+    # Create a local kong-proxy ExternalName in each watched namespace (except kong's
+    # own core-3-0, which has the real kong-proxy) so module Ingresses resolve their
+    # default kong-proxy backend.
+    ensureGatewayProxy: true
+    gatewayProxyUpstream: kong-proxy.core-3-0.svc.cluster.local
+    gatewayProxyPort: 8000
+    domain: digit-3.unified-qa.digit.org
+    kongAdminUrl: http://kong-admin.core-3-0:8001
+    keycloakBaseUrl: http://keycloak.core-3-0:8080/keycloak
+    clientId: auth-server
+    namespaces:
+    - core-3-0
+    - hcm-3-0
+    - studio-3-0
+    - utilities-3-0
+# ==========================================================================
+#  BACKBONE
+#  Datastores and secrets backing the module
+# ==========================================================================
+minio: # Object storage (MinIO)
+  chart-version: '3.5.0'
+  fullnameOverride: minio
+  persistence:
+    size: 20Gi
+    storageClass: managed-csi
+  auth:
+    existingSecret: minio
+    existingSecretKeys:
+      rootUser: rootUser
+      rootPassword: rootPassword
+  # filestore does not create buckets; provision its write/read bucket here.
+  # policy: none => no anonymous access (private); only authenticated S3 creds can read/write.
+  provisioning:
+    buckets:
+    - name: digit-filestore-bucket
+      policy: none
+  ingress:
+    enabled: false
+kafka-kraft: # Dedicated Kafka (isolates digit-3.0 consumer groups from shared backbone); PLAINTEXT, no auth
+  chart-version: '3.0.0'
+  fullnameOverride: kafka-kraft
+  namespace: backbone-3-0
+  controller:
+    replicaCount: 3
+    persistence:
+      size: 8Gi
+      storageClass: managed-csi
+  listeners:
+    client:
+      protocol: PLAINTEXT
+postgresql-18: # In-cluster Postgres 18
+  chart-version: '3.0.3'
+  fullnameOverride: postgresql-18
+  namespaceOverride: backbone-3-0
+  cluster:
+    instances: 1
+    storage:
+      size: 50Gi
+      storageClass: managed-csi
+    affinity:
+      topologyKey: topology.kubernetes.io/zone
+    monitoring:
+      enabled: true
+    enableSuperuserAccess: true
+    superuserSecret: postgresql-18-superuser-db
+    # coredev needs REPLICATION so cdc-audit's Debezium can create its logical slot.
+    # passwordSecret pins the existing password so CNPG does not reset it.
+    roles:
+    - name: coredev
+      ensure: present
+      login: true
+      replication: true
+      passwordSecret:
+        name: postgresql-18-db
+    # Read-only login for pgAdmin's postgresql-18 READ server: reads every table in
+    # every database (pg_read_all_data), writes nothing. Password: postgresql-18-read-db.
+    - name: coreread
+      ensure: present
+      login: true
+      inherit: true
+      inRoles:
+      - pg_read_all_data
+      passwordSecret:
+        name: postgresql-18-read-db
+    initdb:
+      # owner MUST equal the username in postgresql-18-db; initdb runs ONCE.
+      database: coredb
+      owner: coredev
+      secret:
+        name: postgresql-18-db
+    postgresql:
+      # The chart sets no parameters, so Postgres ran its default 100 (97 for apps): too few for
+      # core + hcm + studio, each pod holding a Hikari pool. Changing it restarts the instance.
+      parameters:
+        max_connections: "300"
+      extensions:
+      - name: postgis
+        image:
+          reference: ghcr.io/cloudnative-pg/postgis-extension:3.7.0-202611091303-18-trixie
+        ld_library_path:
+        - system
+        env:
+        - name: GDAL_DATA
+          value: ${image_root}/share/gdal
+        - name: PROJ_DATA
+          value: ${image_root}/share/proj
+  databases:
+  - name: coredb
+    owner: coredev
+    extensions:
+    - name: postgis
+      version: "3.7.0"
+  reconciler:
+    enabled: false
+vault: # Secrets (Vault)
+  chart-version: '3.0.1'
+  global:
+    namespace: backbone-3-0
+  injector:
+    enabled: false
+  server:
+    authDelegator:
+      enabled: false
+    serviceAccount:
+      annotations:
+        azure.workload.identity/client-id: "6691fb69-fb55-4cd7-86c4-39ad830e0df8"
+    extraLabels:
+      azure.workload.identity/use: "true"
+    ha:
+      enabled: true
+      replicas: 1
+      raft:
+        enabled: true
+        setNodeId: true
+        config: |
+          ui = true
+          listener "tcp" {
+            tls_disable = 1
+            address = "[::]:8200"
+            cluster_address = "[::]:8201"
+          }
+          storage "raft" {
+            path = "/vault/data"
+          }
+          seal "azurekeyvault" {
+            tenant_id  = "593ce202-d1a9-4760-ba26-ae35417c00cb"
+            vault_name = "unified-qa-vault-unseal"
+            key_name   = "vault-unseal"
+          }
+          service_registration "kubernetes" {}
+# ==========================================================================
+#  JOBS
+#  Scheduled / one-off jobs
+# ==========================================================================
+
+# needs a cdc-audit vault-token secret, an ecdsa transit key, and postgres logical replication.
+cdc-audit: # CDC audit trail
+  chart-version: '3.0.0'
+  cdc-vault-base-url: "http://vault.backbone-3-0:8200"
+employee-onboarding: # Employee onboarding
+  chart-version: '3.1.3'
+  # The chart reads its own keycloak-base-url, not egov-config's, and its default
+  # (keycloak.keycloak.svc.cluster.local) does not resolve here: Keycloak runs in core-3-0.
+  keycloak-base-url: "http://keycloak.core-3-0:8080/keycloak/"
+localization-management: # Localization management
+  chart-version: '3.1.4'

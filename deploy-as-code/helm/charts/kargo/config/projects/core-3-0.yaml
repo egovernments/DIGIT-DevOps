@@ -1,0 +1,326 @@
+# core-3-0 Kargo pipeline: DIGIT 3.0 core module, DEV -> QA -> UAT.
+# (Project name is "core-3.0" with the dot replaced: a Kargo Project is a Kubernetes
+# namespace, and namespace names cannot contain ".". The core services run in this same
+# namespace core-3-0 (pipeline and workloads co-located). backbone-3.0 (postgresql-18 +
+# vault) is a separate Kargo project backbone-3-0 (config/projects/backbone-3-0.yaml) in its
+# own namespace backbone-3-0, sharing this same env file.)
+#
+# Freight per service = image tag + packaged Helm chart version. No git artifact.
+# Promotion MERGES them into the module's own env file on the stage's branch,
+# creating the keys if absent (nothing is seeded):
+#
+#   deploy-as-code/helm/environments/digit-3.0/core-3.0.yaml
+#     <service>.chart-version                             <- chart (Freight)
+#     <service>.image.tag                                 <- image (Freight)
+#     <service>.initContainers.dbMigration.image.tag      <- same tag, <service>-db image
+#     kong.chart-version, kong.image.tag                  <- chart, image (Freight)
+#     keycloak.chart-version, keycloak.image.tag          <- chart, image (Freight)
+#     cluster-configs.chart-version                       <- chart (Freight)
+#
+# A separate file, not environments/unified-<env>.yaml: the DIGIT 2.x charts share
+# these names and read that file's top-level <name>: sections.
+#
+# Argo CD creates the Applications from this file's kargo.argocd and each service's
+# deploy (charts/argo-cd/unified-dev/kargo-managed/): Application digit3-<service>
+# installs chart <service> at <service>.chart-version with that file's values, once
+# the first promotion has merged chart-version. Adding a service here is all it takes.
+#
+# NOTHING IS AUTOMATIC: Freight is assembled by hand (freightCreationPolicy: Manual)
+# and every promotion is clicked by a person (autoPromotion: false). Promotion is
+# linear: dev takes Freight from the Warehouse, qa only from dev, uat only from qa;
+# uat also takes master-* builds only.
+kargo:
+  project: core-3-0
+  registry: docker.io/egovio
+  argocdAppPrefix: digit3-
+  # Argo CD side, read by the kargo-managed ApplicationSets (one per layout):
+  #   Application  <argocdAppPrefix><service>  (deploy.app overrides)
+  #   project      argocd.project
+  #   namespace    deploy.namespace, else argocd.namespace
+  #   layout       deploy.layout, else argocd.layout -- how the chart takes its values:
+  #                  common   DIGIT common chart: {global, <service>} from the env file
+  #                  root     the <service> section (minus chart-version) as root values
+  #                  configs  the env file + its -secrets.yaml (cluster-configs chart)
+  # namespaces must match digit-3-0-project's destinations; templates/argocd-deploy.yaml
+  # fails the render for a layout or namespace outside them.
+  argocd:
+    project: core-3-0-project
+    namespace: core-3-0
+    namespaces: [core-3-0, backbone-3-0]
+    layout: common
+  # Write promoted keys by merge -- creates them in the env file, no seeding needed.
+  envFileWrite: merge
+  git:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+  # Service charts. https://helm.digit.org/digit3/core/index.yaml holds every core
+  # chart; each Warehouse subscribes by name, so it lists only its own versions,
+  # newest first.
+  chartRepo: https://helm.digit.org/digit3/core
+  # mainline and flyway-branch builds; anchored on the trailing sha so the
+  # -amd64/-arm64 children stay out of Freight.
+  allowTags: '^(master|flyway-branch)-.*[0-9a-f]{7,}$'
+  # masterOnlyStages: [uat] (chart default) -- flyway-branch builds reach dev/qa only.
+  # Post-promotion deploy-state check (templates/analysistemplate.yaml): the Deployment
+  # in core-3-0 must run the promoted tag and be healthy. Enabled on dev only: qa and
+  # uat run no digit3 services yet, so a check there could never pass and would block
+  # promotion -- add verifyKubeconfigSecret to those stages once digit3 is deployed there.
+  # The chart-only service (cluster-configs) is never verified; vault and postgresql-18
+  # are chart-only services of the separate backbone-3-0 Kargo project, outside this pipeline.
+  verify:
+    enabled: true
+    namespace: core-3-0
+
+  # Every service: Freight = egovio/<service> image tag (written to the app AND the
+  # <service>-db migration image) + chart <service> from chartRepo. Warehouses re-scan
+  # Docker Hub and the Helm repo every 5 minutes (interval).
+  services:
+    - name: idgen
+      chart: idgen
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: localization
+      chart: localization
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: url-shortener
+      chart: url-shortener
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: notification
+      chart: notification
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: template-config
+      chart: template-config
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: workflow
+      chart: workflow
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: account
+      chart: account
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: boundary
+      chart: boundary
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: filestore
+      chart: filestore
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: registry
+      chart: registry
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: individual
+      chart: individual
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: employee
+      chart: employee
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: otp
+      chart: otp
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: billing
+      chart: billing
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: apportion
+      chart: apportion
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: pg-service
+      chart: pg-service
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: notify
+      chart: notify
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: boundary-management
+      chart: boundary-management
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: mdms-v2
+      chart: mdms-v2
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: employee-onboarding
+      chart: employee-onboarding
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: localization-management
+      chart: localization-management
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    # Change-data-capture audit trail (embedded Debezium + vault transit signing).
+    - name: cdc-audit
+      chart: cdc-audit
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    # API gateway: the zuul: true ingresses route to kong-proxy (app digit3-kong).
+    # Freight = egovio/kong image tag + chart kong. No -db image: Kong runs its own
+    # migrations (init container) in the module database.
+    - name: kong
+      chart: kong
+      # The kong chart's fullnameOverride is "kong", so the Deployment is kong (verification).
+      deploymentName: kong
+      deploy:
+        layout: root
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    # Identity (account, employee, Kong plugins). Freight = egovio/keycloak image tag +
+    # published chart keycloak (helm.digit.org/digit3/core). No -db image: the chart's
+    # db-init container creates its database.
+    # master/flyway-branch (project default) + the keycloak-spi-custom-build family,
+    # today's only Keycloak builds. Sha-anchored to keep the -amd64 / -arm64 manifest
+    # children out of Freight. These reach dev/qa; uat stays master-only.
+    - name: keycloak
+      chart: keycloak
+      extraAllowTags: '^keycloak-spi-custom-build-.*[0-9a-f]{7,}$'
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    # The module's namespace-scoped ConfigMaps/Secrets (core-3-0-cluster-configs),
+    # rendered into core-3-0 and backbone-3-0 (the postgresql-18 secret).
+    # Chart only: Freight carries just the chart version.
+    - name: cluster-configs
+      image: false
+      chart: cluster-configs
+      chartRepo: https://helm.digit.org/digit3/cluster-configs
+      valuesKey: cluster-configs
+      deploy:
+        layout: configs
+        app: core-3-0-cluster-configs
+        releaseName: core-3-0-cluster-configs
+      freightCreationPolicy: Manual
+      discoveryLimit: 20
+      interval: 5m0s
+
+  stages:
+    - name: dev
+      color: "#3BA9C2"
+      branch: unified-dev
+      envFile: deploy-as-code/helm/environments/digit-3.0/core-3.0.yaml
+      autoPromotion: false
+      verifyKubeconfigSecret: verify-kubeconfig-dev
+    - name: qa
+      color: "#D64550"
+      from: dev
+      branch: unified-qa
+      envFile: deploy-as-code/helm/environments/digit-3.0/core-3.0.yaml
+      autoPromotion: false
+    - name: uat
+      color: "#F2C230"
+      from: qa
+      branch: unified-uat
+      envFile: deploy-as-code/helm/environments/digit-3.0/core-3.0.yaml
+      autoPromotion: false
+
+  teams:
+    - name: devops
+      role: admin
+      groups: [egovernments:micro-service-devops]
+    - name: kargo-core                # view + create Freight + promote to dev/qa (not uat, not admin)
+      role: promoter
+      promoteStages: [dev, qa]
+      manageFreight: true
+      groups: [egovernments:kargo-core]

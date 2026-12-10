@@ -1,0 +1,286 @@
+# DIGIT 3.0 (unified-qa) env values for the hcm-3-0 Kargo project.
+
+# Reuses the shared backbone + core-3-0 kong; secret values in hcm-3.0-secrets.yaml (SOPS).
+
+# ==========================================================================
+#  GLOBAL
+#  Namespace, mode and public domain
+# ==========================================================================
+
+global:
+  namespace: hcm-3-0
+  mode: dev
+  # Shared digit-3.0 gateway host (same as core-3-0/studio-3-0); gateway-sync builds the
+  # Kong routes on this host, so the service Ingresses must match it.
+  domain: digit-3.unified-qa.digit.org
+# ==========================================================================
+#  CLUSTER-CONFIGS
+#  Namespaces, shared config, service-host maps and secrets
+# ==========================================================================
+cluster-configs:
+  chart-version: "3.1.1"
+  namespaces:
+    create: false
+  configmaps:
+    egov-config:
+      namespace: [hcm-3-0]
+      data:
+        # Shared backbone postgres; db-name reuses coredb (dedicated hcmdb later).
+        db-host: postgresql-18-rw.backbone-3-0
+        db-name: coredb
+        db-url: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/coredb
+        flyway-locations: filesystem:/flyway/sql
+        kafka-brokers: kafka-kraft-controller-headless.backbone-3-0:9092
+        timezone: Asia/Kolkata
+        egov-services-fqdn-name: https://digit-3.unified-qa.digit.org/
+        redis-host: redis.backbone
+        redis-port: "6379"
+        redis-address: redis.backbone:6379
+        server-tomcat-max-connections: "500"
+        server-tomcat-max-threads: "10"
+        spring-datasource-tomcat-initialSize: "1"
+        spring-datasource-tomcat-max-active: "2"
+        otel-tracing-export-otlp-endpoint: http://open-telemetry-opentelemetry-collector.monitoring:4318/v1/traces
+        platform-tenant: default
+    egov-service-host:
+      namespace: [hcm-3-0]
+      data:
+        # core-3-0
+        account: "http://account.core-3-0:8080/"
+        apportion: "http://apportion.core-3-0:8080/"
+        billing: "http://billing.core-3-0:8080/"
+        boundary: "http://boundary.core-3-0:8080/"
+        boundary-management: "http://boundary-management.core-3-0:8080/"
+        employee: "http://employee.core-3-0:8080/"
+        filestore: "http://filestore.core-3-0:8080/"
+        idgen: "http://idgen.core-3-0:8080/"
+        individual: "http://individual.core-3-0:8080/"
+        localization: "http://localization.core-3-0:8080/"
+        mdms-v2: "http://mdms-v2.core-3-0:8080/"
+        notification: "http://notification.core-3-0:8080/"
+        notify: "http://notify.core-3-0:8080/"
+        otp: "http://otp.core-3-0:8080/"
+        pg-service: "http://pg-service.core-3-0:8080/"
+        registry: "http://registry.core-3-0:8080/"
+        template-config: "http://template-config.core-3-0:8080/"
+        url-shortener: "http://url-shortener.core-3-0:8080/"
+        workflow: "http://workflow.core-3-0:8080/"
+        # backbone-3-0
+        vault: "http://vault.backbone-3-0:8200/"
+        # hcm-3-0
+        facility: "http://facility.hcm-3-0:8080/"
+        product: "http://product.hcm-3-0:8080/"
+        project: "http://project.hcm-3-0:8080/"
+        project-factory: "http://project-factory.hcm-3-0:8080/"
+  secrets:
+    db:
+      namespace: [hcm-3-0]
+    project-factory:
+      namespace: [hcm-3-0]
+    # SSH deploy key for the persister's config-sync (HCMNXT is private); keys ssh + known_hosts
+    # in hcm-3.0-secrets.yaml. Rendered only once those values exist.
+    git-creds:
+      namespace: [hcm-3-0]
+# ==========================================================================
+#  HCM SERVICES
+#  Application micro-services (alphabetical)
+# ==========================================================================
+facility: # Facility master data & project mapping
+  chart-version: "3.0.1"
+  replicas: 1
+  # The develop Facility code reads these DIGIT 3 URLs. Chart 3.0.1 sets only the legacy EGOV_* hosts.
+  # hcm-3-0 shares redis.backbone with the DIGIT 2 health namespace. The prefix keeps the Redis cache
+  # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142 (chart 3.0.1 has no value for it).
+  extraEnv:
+    app: |
+      - name: DIGIT_IDGEN_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: idgen }
+      - name: DIGIT_SERVICES_BOUNDARY_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: boundary }
+      - name: DIGIT_SERVICES_MDMS_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: mdms-v2 }
+      - name: HCM_CACHE_KEY_PREFIX
+        value: "hcm-3-0"
+  image:
+    tag: 'develop-7b7b177'
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'develop-7b7b177'
+      # The HCM migrate.sh runs Flyway once per schema in SCHEMA_NAME; without it no migration runs.
+      extraEnv: |
+        - name: SCHEMA_NAME
+          value: public
+  ingress:
+    enabled: true
+    gateway: true
+    additionalAnnotations: |
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+persister: # Kafka -> Postgres persister for HCM records
+  # chart-version / image.tag are written by Kargo on promotion (the app appears after the first one).
+  # Kafka + DB come from egov-config above: kafka-kraft-controller-headless.backbone-3-0:9092,
+  # postgresql-18-rw.backbone-3-0:5432/coredb.
+  replicas: 1
+  configSync:
+    enabled: true
+    repo: "git@github.com:egovernments/HCMNXT.git"
+    ref: "develop"
+    link: "hcmnxt"
+  # project-factory (a Node service) has no copy of its yml under backend/, so this reads the local-setup copy.
+  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/project-factory-persister.yml"
+  chart-version: '3.0.0'
+  image:
+    tag: 'v2.9.2-4a60f20'
+product: # Product & product-variant master data
+  chart-version: "3.0.1"
+  replicas: 1
+  # hcm-3-0 shares redis.backbone with the DIGIT 2 health namespace. The prefix keeps the Redis cache
+  # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142 (chart 3.0.1 has no value for it).
+  extraEnv:
+    app: |
+      - name: HCM_HTTP_PROPAGATION_ENABLED
+        value: "false"
+      - name: DIGIT_IDGEN_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: idgen }
+      - name: HCM_CACHE_KEY_PREFIX
+        value: "hcm-3-0"
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'develop-7b7b177'
+      # The HCM migrate.sh runs Flyway once per schema in SCHEMA_NAME; without it no migration runs.
+      extraEnv: |
+        - name: SCHEMA_NAME
+          value: public
+  ingress:
+    enabled: true
+    gateway: true
+  image:
+    tag: 'develop-7b7b177'
+project:
+  # The first Project promotion supplies the chart version and both image tags.
+  # Tenant HCMNXT has no HCM-ATTENDANCE.AttendanceSessions MDMS data yet, and Project create
+  # fails without it. Set this back to "true" once that data exists.
+  attendance-feature-enabled: "false"
+  # hcm-3-0 shares redis.backbone with the DIGIT 2 health namespace. The prefix keeps the Redis cache
+  # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142 and chart 3.1.0
+  # (helm-charts #241).
+  cache-key-prefix: "hcm-3-0"
+  ingress:
+    enabled: true
+    gateway: true
+  chart-version: '3.1.0'
+  image:
+    tag: 'develop-5e72d05'
+  initContainers:
+    dbMigration:
+      image:
+        tag: 'develop-5e72d05'
+project-factory: # Campaign setup (projects / facilities / resources)
+  chart-version: "3.0.1"
+  replicas: 1
+  # The migration writes the eg_cm_* tables to coredb.public (egov-config db-url).
+  # Chart 3.0.1 points the app at postgresql.backbone-3-0/postgres, which does not exist.
+  extraEnv:
+    app: |
+      - name: DB_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-config, key: db-host }
+      - name: DB_NAME
+        valueFrom:
+          configMapKeyRef: { name: egov-config, key: db-name }
+      - name: DB_SCHEMA
+        value: public
+      # Service hosts. Without them the code uses localhost for MDMS, boundary and IdGen, and the
+      # DIGIT 2 gateway (https://unified-qa.digit.org/) for every other service, with the caller's token.
+      # DIGIT 3 core services in core-3-0:
+      - name: EGOV_MDMS_V2_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: mdms-v2 }
+      - name: EGOV_BOUNDARY_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: boundary }
+      - name: DIGIT_IDGEN_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: idgen }
+      # The image calls the v1 localization and filestore paths, which DIGIT 3 does not serve, so these
+      # calls fail until HCMNXT #125 and #126. These hosts keep the calls (and the token) in the cluster.
+      # Remove these two when the pod runs an image with #125 and #126: those images do not read them.
+      - name: EGOV_LOCALIZATION_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: localization }
+      - name: EGOV_FILESTORE_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: filestore }
+      # Images with HCMNXT #125 and #126 call localization and filestore v3 at DIGIT_BASE_URL, and stop at
+      # startup when it is not set. One origin serves both paths, so this is the in-cluster Kong proxy.
+      # Kong needs a JWT, and those images send no Authorization on these calls, so the calls get 401
+      # until project-factory sends the caller's token. The campaign draft does not make these calls.
+      - name: DIGIT_BASE_URL
+        value: "http://kong-proxy.core-3-0:8000/"
+      # HCM services in hcm-3-0:
+      - name: EGOV_PROJECT_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: project }
+      - name: EGOV_FACILITY_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: facility }
+      - name: EGOV_PRODUCT_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: product }
+      # Services that do not run on DIGIT 3 yet. The .invalid domain never resolves, so a call fails
+      # at once and sends no token out of the cluster.
+      - name: EGOV_USER_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_HRMS_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_HEALTH_INDIVIDUAL_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_ATTENDANCE_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_WORKER_REGISTRY_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_SERVICE_REQUEST_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_PLAN_SERVICE_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EGOV_CENSUS_HOST
+        value: "http://not-deployed.invalid/"
+      - name: EXCEL_INGESTION_HOST
+        value: "http://not-deployed.invalid/"
+  image:
+    tag: 'develop-7b7b177'
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'develop-7b7b177'
+      # The HCM migrate.sh runs Flyway once per schema in SCHEMA_NAME; without it no migration runs.
+      extraEnv: |
+        - name: SCHEMA_NAME
+          value: public
+  ingress:
+    enabled: true
+    gateway: true
+stock:
+  # Promote after verifying Project and its facility links, with a build that contains HCMNXT #141
+  # and #142, and chart 3.1.0 (helm-charts #241), so that the cache key prefix below applies.
+  # hcm-3-0 shares redis.backbone with the DIGIT 2 health namespace. The prefix keeps the Redis cache
+  # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142.
+  cache-key-prefix: "hcm-3-0"
+  ingress:
+    enabled: true
+    gateway: true
+  chart-version: '3.1.0'
+  image:
+    tag: 'develop-5e72d05'
+  initContainers:
+    dbMigration:
+      image:
+        tag: 'develop-5e72d05'

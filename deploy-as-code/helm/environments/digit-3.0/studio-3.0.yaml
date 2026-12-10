@@ -96,8 +96,11 @@ cluster-configs:
   secrets:
     db:
       namespace: [studio-3-0]
-    # Secret of Studio's Keycloak client (studio-service), the same in every tenant's realm;
-    # read by public-service and public-service-init.
+    # Studio's Keycloak client (studio-service), read by public-service and public-service-init:
+    # - realm-secret-key: the key each realm's own studio-service secret is derived from (set in a
+    #   realm by Enable Studio, step 2). A random value, never the client-secret value.
+    # - client-secret: the old secret shared by every realm, used only as a fallback until each
+    #   tenant has pressed Enable/Update Studio; removed after that changeover.
     studio-keycloak:
       namespace: [studio-3-0]
       name: studio-keycloak
@@ -184,6 +187,14 @@ public-service:
           configMapKeyRef:
             name: egov-service-host
             key: localization
+      # Key of each realm's own studio-service secret (see cluster-configs.secrets.studio-keycloak).
+      # optional: pods start without it (the old shared secret is used meanwhile).
+      - name: STUDIO_KEYCLOAK_REALM_SECRET_KEY
+        valueFrom:
+          secretKeyRef:
+            name: studio-keycloak
+            key: realm-secret-key
+            optional: true
   image:
     tag: studio-digit3-migration-9c54817
   initContainers:
@@ -271,6 +282,21 @@ public-service-init:
         value: "egov-dev-assets"
       - name: ONBOARDING_UI_MDMS_CONTEXT_PATH
         value: "mdms-v2"
+      # Key of each realm's own studio-service secret (see cluster-configs.secrets.studio-keycloak);
+      # Enable Studio's step 2 fails without it. optional: the pod starts without it.
+      - name: STUDIO_KEYCLOAK_REALM_SECRET_KEY
+        valueFrom:
+          secretKeyRef:
+            name: studio-keycloak
+            key: realm-secret-key
+            optional: true
+      # Onboarding sign-in checks: the token's issuer must be <this>/realms/<REALM> (the browser-facing
+      # Keycloak URL), and it must have been issued to one of these clients: employee = the Studio UI;
+      # auth-server = the Postman tenant-setup folder and the Automation tests (password grant).
+      - name: KEYCLOAK_PUBLIC_BASE_URL
+        value: "https://digit-3.unified-dev.digit.org/keycloak"
+      - name: ONBOARDING_ALLOWED_CLIENTS
+        value: "employee,auth-server"
   image:
     tag: studio-digit3-migration-6c51f93
   initContainers:

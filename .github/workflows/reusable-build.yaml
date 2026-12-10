@@ -91,6 +91,11 @@ on:
         required: false
         type: string
         default: "https://security.digit.org/defectdojo"
+      dashboard_ingest_url:
+        description: "Security-dashboard ingest endpoint. Each code/image scan POSTs its findings + 0-10 score + gate here. Skipped when the dashboard_ingest_token secret is not supplied."
+        required: false
+        type: string
+        default: "https://security.digit.org/dashboard/api/v1/ingest/"
     secrets:
       DOCKER_USERNAME:
         required: true
@@ -104,6 +109,9 @@ on:
         required: false
       defectdojo_token:
         description: "DefectDojo API token used to upload Trivy results (reimport-scan). Optional — upload is skipped when absent, so callers without it are unaffected."
+        required: false
+      dashboard_ingest_token:
+        description: "Bearer token for the security-dashboard ingest API. Optional — ingest is skipped when absent, so callers without it are unaffected."
         required: false
     outputs:
       docker_image:
@@ -316,6 +324,46 @@ jobs:
             -F "branch_tag=${{ inputs.build_branch || github.ref_name }}" \
             -F "commit_hash=${{ github.sha }}" || true
 
+      # Publish the code scan (findings + 0-10 score + gate) to the central security
+      # dashboard. Non-blocking, runs even when the gate blocked (!cancelled()), and
+      # no-ops when the ingest token is absent. Independent of the gh-pages dashboard
+      # (publish_dashboard) — this is the path that replaces it.
+      - name: Publish code scan to security dashboard
+        if: ${{ !cancelled() && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
+        continue-on-error: true
+        env:
+          SD_URL: ${{ inputs.dashboard_ingest_url }}
+          SD_TOKEN: ${{ secrets.dashboard_ingest_token }}
+          ORG: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          SERVICE: ${{ needs.resolve-config.outputs.image_name }}
+          BRANCH: ${{ inputs.build_branch || github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          PIPELINE: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -z "$SD_TOKEN" ] && { echo "No dashboard_ingest_token; skipping dashboard ingest."; exit 0; }
+          [ -f code-scan.json ] || { echo "code-scan.json missing; skipping."; exit 0; }
+          CRIT=$(jq '[.Results[]? | (.Vulnerabilities[]?, .Secrets[]?) | select(.Severity=="CRITICAL")] | length' code-scan.json)
+          GATE=pass; [ "$CRIT" -gt 0 ] && GATE=fail
+          read C H M L U S < <(jq -r '[.Results[]?.Vulnerabilities[]?.Severity] as $v
+            | [ ($v|map(select(.=="CRITICAL"))|length), ($v|map(select(.=="HIGH"))|length),
+                ($v|map(select(.=="MEDIUM"))|length),  ($v|map(select(.=="LOW"))|length),
+                ($v|map(select(.=="UNKNOWN"))|length), ([.Results[]?.Secrets[]?]|length) ] | @tsv' code-scan.json)
+          SCORE=$(awk -v c="$C" -v h="$H" -v m="$M" -v l="$L" -v u="$U" -v s="$S" -v a=1 'BEGIN{
+            if(c+h+m+l+u+s==0){print 10; exit}
+            pen=(c*10+h*3+m*1+l*0.5+u*0.5+s*5)/(a>0?a:1); v=10/(1+pen/14.0);
+            v=int(v+0.5); if(v<1)v=1; if(v>10)v=10; print v}')
+          jq -n --arg org "$ORG" --arg repo "$REPO" --arg svc "$SERVICE" \
+                --arg branch "$BRANCH" --arg gate "$GATE" --arg run_id "$RUN_ID" \
+                --arg pipeline "$PIPELINE" --argjson score "$SCORE" \
+                --slurpfile report code-scan.json \
+                '{organization:$org, repository:$repo, service:$svc, kind:"code",
+                  branch:$branch, gate:$gate, run_id:$run_id, pipeline:$pipeline,
+                  score:$score, report:$report[0]}' > ingest-code.json
+          curl -sS -m 90 -o /dev/null -w "Dashboard code ingest: HTTP %{http_code}\n" \
+            -X POST "$SD_URL" -H "Authorization: Bearer $SD_TOKEN" \
+            -H "Content-Type: application/json" --data-binary @ingest-code.json || true
+
   # Build the image, scan the BUILT image, then push only if the scan passes.
   # Order within this job: build (local, app + db) -> image-scan (app + db,
   # default branch only) -> push (multi-arch) + cosign. Kept in one job because a
@@ -522,6 +570,47 @@ jobs:
             -F "active=true" -F "verified=false" -F "close_old_findings=true" \
             -F "branch_tag=${{ inputs.build_branch || github.ref_name }}" \
             -F "commit_hash=${{ github.sha }}" || true
+
+      # Publish the combined (app + db) image scan to the central security dashboard.
+      # Non-blocking, runs even when the gate blocked (!cancelled()), no-ops without
+      # the ingest token. Independent of the gh-pages dashboard (publish_dashboard).
+      - name: Publish image scan to security dashboard
+        if: ${{ !cancelled() && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
+        continue-on-error: true
+        env:
+          SD_URL: ${{ inputs.dashboard_ingest_url }}
+          SD_TOKEN: ${{ secrets.dashboard_ingest_token }}
+          ORG: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          SERVICE: ${{ needs.resolve-config.outputs.image_name }}
+          BRANCH: ${{ inputs.build_branch || github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          PIPELINE: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HAS_DB: ${{ needs.resolve-config.outputs.db_work_dir != '' }}
+        run: |
+          [ -z "$SD_TOKEN" ] && { echo "No dashboard_ingest_token; skipping dashboard ingest."; exit 0; }
+          [ -f image-scan.json ] || { echo "image-scan.json missing; skipping."; exit 0; }
+          ASSETS=1; [ "$HAS_DB" = "true" ] && [ -f image-db.json ] && ASSETS=2
+          CRIT=$(jq '[.Results[]? | (.Vulnerabilities[]?, .Secrets[]?) | select(.Severity=="CRITICAL")] | length' image-scan.json)
+          GATE=pass; [ "$CRIT" -gt 0 ] && GATE=fail
+          read C H M L U S < <(jq -r '[.Results[]?.Vulnerabilities[]?.Severity] as $v
+            | [ ($v|map(select(.=="CRITICAL"))|length), ($v|map(select(.=="HIGH"))|length),
+                ($v|map(select(.=="MEDIUM"))|length),  ($v|map(select(.=="LOW"))|length),
+                ($v|map(select(.=="UNKNOWN"))|length), ([.Results[]?.Secrets[]?]|length) ] | @tsv' image-scan.json)
+          SCORE=$(awk -v c="$C" -v h="$H" -v m="$M" -v l="$L" -v u="$U" -v s="$S" -v a="$ASSETS" 'BEGIN{
+            if(c+h+m+l+u+s==0){print 10; exit}
+            pen=(c*10+h*3+m*1+l*0.5+u*0.5+s*5)/(a>0?a:1); v=10/(1+pen/14.0);
+            v=int(v+0.5); if(v<1)v=1; if(v>10)v=10; print v}')
+          jq -n --arg org "$ORG" --arg repo "$REPO" --arg svc "$SERVICE" \
+                --arg branch "$BRANCH" --arg gate "$GATE" --arg run_id "$RUN_ID" \
+                --arg pipeline "$PIPELINE" --argjson score "$SCORE" \
+                --slurpfile report image-scan.json \
+                '{organization:$org, repository:$repo, service:$svc, kind:"image",
+                  branch:$branch, gate:$gate, run_id:$run_id, pipeline:$pipeline,
+                  score:$score, report:$report[0]}' > ingest-image.json
+          curl -sS -m 90 -o /dev/null -w "Dashboard image ingest: HTTP %{http_code}\n" \
+            -X POST "$SD_URL" -H "Authorization: Bearer $SD_TOKEN" \
+            -H "Content-Type: application/json" --data-binary @ingest-image.json || true
 
       # --- Push (multi-arch) — reached only if the gate above did not fail.
       #     success() is explicit so a failed gate skips the push. ---

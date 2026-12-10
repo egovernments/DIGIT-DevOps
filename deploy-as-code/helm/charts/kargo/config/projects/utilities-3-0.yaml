@@ -1,0 +1,83 @@
+# utilities-3-0 Kargo pipeline: DIGIT 3.0 shared helper services (inbox, pdf-v3) (dev -> qa -> uat).
+# Reuses the shared backbone (backbone-3-0) and core-3-0's services; no kong/keycloak of its own.
+# Consumed cross-namespace by studio-3-0 (and later hcm-3-0).
+kargo:
+  project: utilities-3-0
+  registry: docker.io/egovio
+  argocdAppPrefix: digit3-
+  argocd:
+    project: utilities-3-0-project
+    namespace: utilities-3-0
+    namespaces: [utilities-3-0]
+    layout: common
+  envFileWrite: merge
+  git:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+  chartRepo: https://helm.digit.org/digit3/utilities
+  # Each service pins its own allowTags: inbox ships only a feature-branch build, pdf-v3 only a dev build.
+  allowTags: '^(master|develop)-[0-9a-f]{7,}$'
+  verify:
+    enabled: true
+    namespace: utilities-3-0
+
+  services:
+    - name: inbox
+      chart: inbox
+      allowTags: '^feature-inbox-postgres-store-[0-9a-f]{7,}$'
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: pdf-v3
+      chart: pdf-v3
+      allowTags: '^dev-[0-9a-f]{7,}(-[0-9]+)?$'
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    # Chart-only: module ConfigMaps/Secrets, rendered into utilities-3-0.
+    - name: cluster-configs
+      image: false
+      chart: cluster-configs
+      chartRepo: https://helm.digit.org/digit3/cluster-configs
+      valuesKey: cluster-configs
+      deploy:
+        layout: configs
+        app: utilities-3-0-cluster-configs
+        releaseName: utilities-3-0-cluster-configs
+      freightCreationPolicy: Manual
+      discoveryLimit: 20
+      interval: 5m0s
+
+  stages:
+    - name: dev
+      color: "#3BA9C2"
+      branch: unified-dev
+      envFile: deploy-as-code/helm/environments/digit-3.0/utilities-3.0.yaml
+      autoPromotion: false
+      verifyKubeconfigSecret: verify-kubeconfig-dev
+    - name: qa
+      color: "#D64550"
+      from: dev
+      branch: unified-qa
+      envFile: deploy-as-code/helm/environments/digit-3.0/utilities-3.0.yaml
+      autoPromotion: false
+    - name: uat
+      color: "#F2C230"
+      from: qa
+      branch: unified-uat
+      envFile: deploy-as-code/helm/environments/digit-3.0/utilities-3.0.yaml
+      autoPromotion: false
+
+  teams:
+    - name: devops
+      role: admin
+      groups: [egovernments:micro-service-devops]
+    # Freight creation + promotion (all stages) for the nilenso team.
+    - name: nilenso
+      role: promoter
+      manageFreight: true
+      groups: [egovernments:nilenso]

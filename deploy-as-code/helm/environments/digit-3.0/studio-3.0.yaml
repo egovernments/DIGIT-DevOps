@@ -1,0 +1,445 @@
+# DIGIT 3.0 (unified-qa) env values for the studio-3-0 Kargo project: DIGIT Studio on DIGIT 3.0.
+# Same settings as DIGIT Studio on digit-lts (environments/digit-studio-lts.yaml, digit-lts branch),
+# pointed at core-3-0 (core services, kong, keycloak) and backbone-3-0 (postgres, kafka).
+# Runs beside DIGIT Studio on DIGIT 2.9 (namespace studio, environments/unified-studio-dev.yaml).
+# Secret values in studio-3.0-secrets.yaml (SOPS).
+
+# ==========================================================================
+#  GLOBAL
+# ==========================================================================
+
+global:
+  namespace: studio-3-0
+  # services run image.tag (not the chart's appVersion), so Kargo image promotions deploy
+  mode: dev
+  # The core host, not studio-3.unified-qa.digit.org: the Studio UI has no API host setting
+  # (globalConfigsStudioLTS.js) and calls the platform (/keycloak, /mdms-v2, ...) and Studio's own
+  # APIs on the origin it is served from, so it must be served from the host the platform is on.
+  domain: digit-3.unified-qa.digit.org
+# ==========================================================================
+#  CLUSTER-CONFIGS
+#  Shared config, service-host maps and secrets, all in studio-3-0
+# ==========================================================================
+cluster-configs:
+  chart-version: "3.1.1"
+  namespaces:
+    create: false
+  configmaps:
+    egov-config:
+      namespace: [studio-3-0]
+      data:
+        # backbone-3-0 postgres, database coredb (as core-3-0 and hcm-3-0). Studio's tables are
+        # in each tenant's schema (schema per tenant); studio-db-url's schema "studio" holds only
+        # what is not per tenant (Flyway history of services that keep it there).
+        db-host: postgresql-18-rw.backbone-3-0
+        db-name: coredb
+        db-port: "5432"
+        db-ssl-mode: disable
+        db-url: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/coredb
+        db-url-no-schema: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/coredb
+        studio-db-url: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/coredb?currentSchema=studio
+        studio-db-url-no-schema: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/coredb
+        domain: "https://digit-3.unified-qa.digit.org"
+        egov-services-fqdn-name: "https://digit-3.unified-qa.digit.org/"
+        flyway-locations: "filesystem:/flyway/sql,filesystem:/flyway/seed,filesystem:/flyway/qa"
+        # DIGIT 3.0's own Kafka (as core-3-0 and hcm-3-0); DIGIT 2.9 uses backbone's.
+        kafka-brokers: kafka-kraft-controller-headless.backbone-3-0:9092
+        redis-host: redis.backbone
+        redis-port: "6379"
+        redis-address: redis.backbone:6379
+        timezone: Asia/Kolkata
+        platform-tenant: default
+        # Keys the published common-3.1.1 charts require (datasource/tomcat/otel).
+        server-tomcat-max-connections: "500"
+        server-tomcat-max-threads: "10"
+        server-tomcat-threads-max: "10"
+        db-pool-max-size: "10"
+        db-pool-min-idle: "2"
+        db-pool-connection-timeout-ms: "5000"
+        spring-datasource-tomcat-initialSize: "1"
+        spring-datasource-tomcat-max-active: "2"
+        spring-jpa-show-sql: "false"
+        otel-enabled: "false"
+        otel-exporter-otlp-endpoint: "http://open-telemetry-opentelemetry-collector.monitoring:4318"
+        otel-tracing-export-otlp-endpoint: "http://open-telemetry-opentelemetry-collector.monitoring:4318/v1/traces"
+        tracer-errors-provideexceptionindetails: "true"
+        # Read by the charts' 2.9 settings; no meaning on DIGIT 3.0 (flat tenants).
+        egov-state-level-tenant-id: "STUDIO"
+        state-level-tenantid-length: "1"
+        state-schema-index-position-tenantid: "0"
+        is-environment-central-instance: "false"
+    egov-service-host:
+      namespace: [studio-3-0]
+      data:
+        # core-3-0
+        account: "http://account.core-3-0:8080/"
+        billing: "http://billing.core-3-0:8080/"
+        boundary: "http://boundary.core-3-0:8080/"
+        employee: "http://employee.core-3-0:8080/"
+        filestore: "http://filestore.core-3-0:8080/"
+        idgen: "http://idgen.core-3-0:8080/"
+        individual: "http://individual.core-3-0:8080/"
+        keycloak: "http://keycloak.core-3-0:8080/"
+        localization: "http://localization.core-3-0:8080/"
+        mdms-v2: "http://mdms-v2.core-3-0:8080/"
+        notification: "http://notification.core-3-0:8080/"
+        notify: "http://notify.core-3-0:8080/"
+        otp: "http://otp.core-3-0:8080/"
+        workflow: "http://workflow.core-3-0:8080/"
+        # studio-3-0
+        public-service: "http://public-service.studio-3-0:8080/"
+        public-service-init: "http://public-service-init.studio-3-0:8080/"
+        studio-pdf-helper-service: "http://studio-pdf-helper-service.studio-3-0:8080/"
+        service-request: "http://studio-service-request.studio-3-0:8080/"
+        # pdf-v3 (digitnxt/license-certificate), deployed in the utilities-3-0 module.
+        pdf-service: "http://pdf-v3.utilities-3-0:8080/"
+  secrets:
+    db:
+      namespace: [studio-3-0]
+    # Studio's Keycloak client (studio-service), read by public-service and public-service-init:
+    # - realm-secret-key: the key each realm's own studio-service secret is derived from (set in a
+    #   realm by Enable Studio, step 2). A random value, never the client-secret value.
+    # - client-secret: the old secret shared by every realm, used only as a fallback until each
+    #   tenant has pressed Enable/Update Studio; removed after that changeover.
+    studio-keycloak:
+      namespace: [studio-3-0]
+      name: studio-keycloak
+    # Required by the studio-pdf-helper-service chart; unused on DIGIT 3.0 (no GitHub, no restart).
+    github-config:
+      namespace: [studio-3-0]
+      name: github-config
+# ==========================================================================
+#  STUDIO SERVICES (published charts helm.digit.org/digit3/studio)
+#  Image tags = the builds running on digit-lts on 2026-11-26; Kargo promotes newer ones.
+# ==========================================================================
+digit-studio:
+  chart-version: "3.0.2"
+  # The UI's runtime config, injected into index.html by nginx. globalConfigsStudioLTS.js fixes
+  # KEYCLOAK_URL to test-lts, so on its own the UI here signs in on test-lts's Keycloak (which
+  # rejects this host's redirect_uri). The inline script after it answers KEYCLOAK_URL with this
+  # host's own Keycloak; every other key stays the file's. No '$' in it: nginx would expand it.
+  jsInjection:
+    subFilter: |
+      sub_filter  '<head>' '<head> <script src=https://egov-dev-assets.s3.ap-south-1.amazonaws.com/analytics/analytics.js type=text/javascript async></script> <script src=https://egov-dev-assets.s3.ap-south-1.amazonaws.com/globalConfigsStudioLTS.js type=text/javascript></script> <script type=text/javascript>(function(){var get=window.globalConfigs.getConfig;window.globalConfigs.getConfig=function(key){return key==="KEYCLOAK_URL"?window.location.origin+"/keycloak":get(key);};})();</script> ';
+  ingress:
+    additionalAnnotations: |
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+  resources: |
+    limits:
+      cpu: "100m"
+      memory: "256Mi"
+    requests:
+      cpu: "30m"
+      memory: "100Mi"
+  image:
+    tag: studio-keycloak-ui-248b334-2242
+public-service:
+  chart-version: "3.0.3"
+  db-sslmode: disable
+  replicas: 1
+  heap: '-Xmx256m -Xms118m'
+  memory_limits: 512Mi
+  mdms-search-enpoint: "mdms-v2/v1/_search"
+  mdms-search-v2-endpoint: "mdms-v2/v2"
+  mdms-v2-search-endpoint: "mdms-v2/v2"
+  mdms-v2-create-endpoint: "mdms-v2/v2/_create"
+  mdms-service-host: "http://mdms-v2.core-3-0:8080/"
+  mdms-v2-update-endpoint: "mdms-v2/v2/_update"
+  # TODO before the first escalation: a system user of the tenant (digit-lts value is STUDIO's there).
+  auto-escalation-system-user-uuid: "069bcd98-8ee2-4a60-9a44-9716da096527"
+  # Schema per tenant, the same as public-service-init (they share tables, init creates them).
+  tenant-migration-enabled: true
+  keycloak-client-secret:
+    name: studio-keycloak
+    key: client-secret
+  # SMS and email through DIGIT 3.0 notify (in-cluster). Every saved application goes to the
+  # inbox (Postgres store) as an item, on topic inbox-item-upsert.
+  # The *_HOST entries: the published chart reads old egov-service-host key names; these
+  # (same env names; merged by name, last wins) read the DIGIT 3.0 names instead.
+  extraEnv:
+    app: |
+      - name: NOTIFY_BASE_URL
+        value: "http://notify.core-3-0:8080/"
+      - name: INBOX_ITEM_TOPIC
+        value: "inbox-item-upsert"
+      - name: WORKFLOW_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: workflow
+      - name: BOUNDARY_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: boundary
+      - name: BILLING_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: billing
+      - name: IDGEN_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: idgen
+      - name: LOCALIZATION_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: localization
+      # Key of each realm's own studio-service secret (see cluster-configs.secrets.studio-keycloak).
+      # optional: pods start without it (the old shared secret is used meanwhile).
+      - name: STUDIO_KEYCLOAK_REALM_SECRET_KEY
+        valueFrom:
+          secretKeyRef:
+            name: studio-keycloak
+            key: realm-secret-key
+            optional: true
+  image:
+    tag: studio-digit3-migration-9c54817
+  initContainers:
+    dbMigration:
+      image:
+        tag: studio-digit3-migration-9c54817
+public-service-init:
+  chart-version: "3.0.2"
+  db-sslmode: disable
+  replicas: 1
+  heap: '-Xmx256m -Xms118m'
+  memory_limits: 512Mi
+  mdms-search-enpoint: "mdms-v2/v1/_search"
+  mdms-search-v2-endpoint: "mdms-v2/v2"
+  mdms-v2-search-endpoint: "mdms-v2/v2/_search"
+  mdms-v2-create-endpoint: "mdms-v2/v2/_create"
+  mdms-service-host: "http://mdms-v2.core-3-0:8080/"
+  mdms-v2-update-endpoint: "mdms-v2/v2/_update"
+  # A tenant's schema is created when account publishes account-migration; deploy Studio before
+  # creating the tenant. A tenant that existed before needs one in-cluster POST /internal/migrate.
+  tenant-migration-enabled: true
+  # Kong (gateway-sync): the chart's annotation plus the two tenant-onboarding paths without auth
+  # plugins. The Setup Studio page calls them before the tenant's Studio access rules exist (the run
+  # writes them); public-service-init verifies the token itself (realm keys, tenant = token's realm,
+  # SUPERUSER to start a run). Replaces the chart's additionalAnnotations string, so it repeats
+  # route-auth. Moves into the chart once it has a production appVersion.
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: protected
+      gateway/open-paths: "~/public-service-init/v1/onboarding/_onboard-tenant$ (POST),~/public-service-init/v1/onboarding/_status$ (GET)"
+  keycloak-client-secret:
+    name: studio-keycloak
+    key: client-secret
+  # The published chart reads old egov-service-host key names; the entries below (same env
+  # names; merged by name, last wins) read the DIGIT 3.0 names instead.
+  extraEnv:
+    app: |
+      - name: WORKFLOW_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: workflow
+      - name: BILLING_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: billing
+      - name: IDGEN_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: idgen
+      - name: LOCALIZATION_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: localization
+      # Tenant onboarding (Enable Studio, public-service-init 3.0 builds with /v1/onboarding):
+      # the account check, the document categories, notify templates and pdf-v3 tables.
+      - name: DIGIT3_ACCOUNT_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: account
+      - name: DIGIT3_FILESTORE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: filestore
+      - name: NOTIFY_BASE_URL
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: notify
+      - name: EGOV_PDF_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: pdf-service
+      # Per-environment keys of the UI settings record (MDMS env.GlobalConfig) that Enable Studio
+      # creates for a new tenant: the values this environment's UI uses today
+      # (globalConfigsStudioLTS.js). ONBOARDING_UI_ENVIRONMENT and ONBOARDING_UI_MATOMO_* stay
+      # unset: no Matomo here. Read only when the record is created; an existing one is never changed.
+      - name: ONBOARDING_UI_S3BUCKET
+        value: "egov-dev-assets"
+      - name: ONBOARDING_UI_MDMS_CONTEXT_PATH
+        value: "mdms-v2"
+      # Key of each realm's own studio-service secret (see cluster-configs.secrets.studio-keycloak);
+      # Enable Studio's step 2 fails without it. optional: the pod starts without it.
+      - name: STUDIO_KEYCLOAK_REALM_SECRET_KEY
+        valueFrom:
+          secretKeyRef:
+            name: studio-keycloak
+            key: realm-secret-key
+            optional: true
+      # Onboarding sign-in checks: the token's issuer must be <this>/realms/<REALM> (the browser-facing
+      # Keycloak URL), and it must have been issued to one of these clients: employee = the Studio UI;
+      # auth-server = the Postman tenant-setup folder and the Automation tests (password grant).
+      - name: KEYCLOAK_PUBLIC_BASE_URL
+        value: "https://digit-3.unified-qa.digit.org/keycloak"
+      - name: ONBOARDING_ALLOWED_CLIENTS
+        value: "employee,auth-server"
+  image:
+    tag: studio-digit3-migration-6c51f93
+  initContainers:
+    dbMigration:
+      image:
+        tag: studio-digit3-migration-6c51f93
+studio-pdf:
+  chart-version: "3.0.2"
+  # The published chart reads old egov-service-host key names; the entries below (same env
+  # names; merged by name, last wins) read the DIGIT 3.0 names instead.
+  # EGOV_USER/WORKFLOW/COLLECTION_HOST are not read by the DIGIT 3.0 build: left empty. EGOV_MDMS_HOST is
+  # MDMS v2: the service's config, to check a document is issued in the application's state.
+  extraEnv:
+    app: |
+      - name: EGOV_FILESTORE_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: filestore
+      - name: EGOV_LOCALIZATION_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: localization
+      - name: EGOV_BILLING_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: billing
+      - name: EGOV_MDMS_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: mdms-v2
+      - name: EGOV_USER_HOST
+        value: ""
+      - name: EGOV_WORKFLOW_HOST
+        value: ""
+      - name: EGOV_COLLECTION_HOST
+        value: ""
+  resources: |
+    limits:
+      cpu: "100m"
+      memory: "512Mi"
+    requests:
+      cpu: "50m"
+      memory: "256Mi"
+  image:
+    tag: studio-digit3-migration-bb034bb
+studio-pdf-helper-service:
+  chart-version: "3.0.1"
+  db-sslmode: disable
+  # Saves the designer's PDF designs as pdf-v3 templates (EGOV_PDF_HOST below; pdf-v3 is not
+  # deployed yet) and embeds their
+  # images, downloading them only from PDF_IMAGE_HOSTS: the hosts filestore's file links point
+  # to. core-3-0 filestore now stores in the in-cluster MinIO (S3_ENDPOINT minio.backbone-3-0:9000,
+  # bucket digit-filestore-bucket, #5997); presigned links use that host. Check one real link.
+  # KUBE_API_URL and KUBE_TOKEN: the chart reads them from secret github-config keys kubeapiurl
+  # and kubeToken, which are not in that secret here; the DIGIT 3.0 build reads neither, so set
+  # them empty (merged by name, last wins) and the pod does not need those keys.
+  extraEnv:
+    app: |
+      - name: EGOV_PDF_HOST
+        value: "http://pdf-v3.utilities-3-0:8080"
+      - name: PDF_IMAGE_HOSTS
+        value: "minio.backbone-3-0:9000,minio.backbone-3-0"
+      - name: KUBE_API_URL
+        value: ""
+      - name: KUBE_TOKEN
+        value: ""
+  resources: |
+    limits:
+      cpu: "100m"
+      memory: "512Mi"
+    requests:
+      cpu: "50m"
+      memory: "256Mi"
+  image:
+    tag: studio-digit3-migration-1d58fef
+  initContainers:
+    dbMigration:
+      image:
+        tag: studio-digit3-migration-1d58fef
+studio-calculator-service:
+  chart-version: "3.0.0"
+  replicas: 1
+  memory_limits: 256Mi
+  # The chart prefixes /<ingress context>: /studio-calculator-service/v1/health.
+  healthChecks:
+    enabled: true
+    livenessProbePath: "/v1/health"
+    readinessProbePath: "/v1/health"
+  image:
+    tag: studio-digit3-migration-8f35f13
+  resources: |
+    limits:
+      cpu: "200m"
+      memory: "512Mi"
+    requests:
+      cpu: "50m"
+      memory: "256Mi"
+studio-service-request:
+  chart-version: "3.0.1"
+  mdmsV1SearchEndpoint: "/mdms-v2/v1/_search"
+  # Writes its own rows in each tenant's schema. Chart 3.0.1 has no tenant-migration setting, so
+  # it goes in extraEnv.app, which replaces the chart's own extraEnv.app: its
+  # SPRING_DATASOURCE_URL is repeated. The EGOV_*_HOST entries read the DIGIT 3.0
+  # egov-service-host key names in place of the chart's old ones.
+  extraEnv:
+    app: |
+      - name: SPRING_DATASOURCE_URL
+        valueFrom:
+          configMapKeyRef:
+            name: egov-config
+            key: studio-db-url
+      - name: TENANT_MIGRATION_ENABLED
+        value: "true"
+      - name: EGOV_MDMS_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: mdms-v2
+      - name: EGOV_IDGEN_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: idgen
+      - name: EGOV_LOCALIZATION_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: localization
+  # The chart prefixes /<ingress context>: /studio-service-request/health/liveness.
+  healthChecks:
+    enabled: true
+    livenessProbePath: "/health/liveness"
+    readinessProbePath: "/health/readiness"
+  image:
+    tag: studio-digit3-migration-4474490
+  initContainers:
+    dbMigration:
+      image:
+        tag: studio-digit3-migration-4474490
+  heap: "-Xmx320m -Xms256m"
+  memory_limits: "512Mi"
+  cpu_limits: "200m"

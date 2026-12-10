@@ -602,6 +602,15 @@ boundary-service:
   heap: '-Xmx512m -Xms512m'
   memory_limits: 1024Mi
   cpu_limits: 500m
+  # Producer settings HCM ran with; master builds leave them to Kafka defaults (create calls publish synchronously)
+  extraEnv:
+    app: |
+      - name: SPRING_KAFKA_PRODUCER_RETRIES
+        value: "3"
+      - name: SPRING_KAFKA_PRODUCER_PROPERTIES_LINGER_MS
+        value: "1"
+      - name: SPRING_KAFKA_PRODUCER_PROPERTIES_MAX_BLOCK_MS
+        value: "15000"
 health-hrms:
   replicas: 1
   heap: '-Xmx256m -Xms256m'
@@ -956,6 +965,11 @@ report:
 pdf-service:
   image:
     tag: "pdf-service-security-fixes-1eacb70"
+  # Master builds fail the whole PDF when a format function throws; HCM PDFs expect "NA" for that field
+  extraEnv:
+    app: |
+      - name: FUNCTION_MAPPING_ERROR_AS_NA
+        value: "true"
   initContainers:
     dbMigration:
       image:

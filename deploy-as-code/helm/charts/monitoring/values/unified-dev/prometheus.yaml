@@ -26,9 +26,19 @@ prometheus:
     # Alertmanager config would send the alert to its default receiver. So
     # Prometheus drops Sherlog's Watchdog before it reaches Alertmanager. Other
     # alerts, and any other Watchdog, are not changed.
+    #
+    # Sherlog's TargetDown for two scrape targets that are down on purpose:
+    # kube-proxy (on EKS it serves its metrics on 127.0.0.1:10249, so it is
+    # down on every node) and redis-exporter (down today, no Service). Without
+    # this drop, the alert goes to Sherlog every day (Sherlog cannot skip it by
+    # job) and to the main receivers. kube-prometheus-stack's own TargetDown is
+    # off (defaultRules.rules.general: false in ../prometheus.yaml).
     additionalAlertRelabelConfigs:
     - source_labels: [alertname, namespace]
       regex: Watchdog;sherlog
+      action: drop
+    - source_labels: [alertname, namespace, job]
+      regex: TargetDown;sherlog;(kube-proxy|redis-exporter)
       action: drop
 
     # env: prometheus.externalLabels — identifies this cluster in federated views

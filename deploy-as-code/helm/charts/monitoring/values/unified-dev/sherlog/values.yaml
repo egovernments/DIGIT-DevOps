@@ -1,4 +1,4 @@
-# sherlog — unified-dev (Azure AKS) values
+# sherlog — unified-dev values (Kubernetes: AWS EKS or Azure AKS)
 #
 # Sherlog: automatic root-cause analysis. An alert fires -> deterministic
 # pre-checks -> an agent (HolmesGPT) reads logs, metrics and traces through
@@ -33,10 +33,13 @@
 # GITHUB_ISSUES_REPO, with the token GITHUB_ISSUES_TOKEN. Both are in the Secret
 # sherlog-notify, which cluster-configs renders (secrets/sherlog-notify-secret.yaml)
 # when cluster-configs.secrets.sherlog-notify has the repository and the token.
-# Until then the trigger pod waits (CreateContainerConfigError); nothing else is
-# affected. Issues can hold names or addresses from logs (no pattern removes
-# them), so use a private repository. The fixer (below) works on the same
-# repository: it must also hold the code.
+# Until then the trigger pod waits (CreateContainerConfigError). Alertmanager
+# still sends Sherlog's alerts to the sherlog-trigger Service, which has no ready
+# pod, so AlertmanagerFailedToSendAlerts fires to the main receivers. Set the
+# three SOPS values (sherlog-model-key, sherlog-notify, sherlog-fixer-token)
+# before or with the merge. Issues can hold names or addresses from logs (no
+# pattern removes them), so use a private repository if possible. The fixer
+# (below) works on the same repository: it must also hold the code.
 mode: live
 notifySecretName: sherlog-notify
 
@@ -94,7 +97,10 @@ persistence:
   # data, below): one code archive of up to fixer.maxArchiveMb (1024 MB) and the
   # unpacked code.
   size: 6Gi
-  storageClass: managed-csi     # AKS (disk.csi.azure.com), as the other unified-dev overlays
+  # Empty: the PVC has no storageClassName, so the cluster's default class
+  # applies (gp3 on EKS, from infra-as-code/terraform/unified-dev-aws; the
+  # class "default", an Azure disk, on AKS).
+  storageClass: ""
 
 # The fixer: draft pull requests from approved Sherlog issues, made in this
 # cluster (Sherlog's Kubernetes guide, "Fixes in the cluster"). A collaborator
@@ -113,10 +119,11 @@ persistence:
 # run; nothing else is affected. Only the sherlog-fixer-proxy pod gets the token.
 #
 # The job folder: on the trigger's data volume (fixer.jobs.volume data, the
-# chart's default), so the fixer adds no disk. managed-csi is an Azure disk
-# (ReadWriteOnce), so the chart schedules the sherlog-fixer pod on the trigger's
-# node. A second disk is not needed, and azurefile-csi (SMB, ReadWriteMany) does
-# not keep file modes: the trigger would refuse every new file of a fix.
+# chart's default), so the fixer adds no disk. The default class is a block disk
+# (ReadWriteOnce: EBS gp3 on EKS, Azure disk on AKS), so the chart schedules the
+# sherlog-fixer pod on the trigger's node. A second disk is not needed. Do not
+# use an SMB class (azurefile-csi): it does not keep file modes, and the
+# trigger would refuse every new file of a fix.
 #
 # Isolation: the sherlog-fixer pod can reach only sherlog-fixer-proxy:4002 (and
 # DNS), by NetworkPolicy. That needs a policy engine (see networkPolicy below).
@@ -141,10 +148,15 @@ kubernetesToolset:
   enabled: false
 
 # Limits the agent pod to the proxy and DNS, and the fixer pod to the
-# sherlog-fixer-proxy and DNS (the chart refuses the fixer without it). NOTE:
-# the AKS cluster in infra-as-code/terraform/modules/kubernetes/azure sets no
-# network_policy, so AKS may not enforce this. Without a policy engine, the
+# sherlog-fixer-proxy and DNS (the chart refuses the fixer without it). A
+# NetworkPolicy has an effect only with a policy engine. Without one, the
 # fixer pod (Claude Code on code from GitHub) can reach Loki, Prometheus,
 # Jaeger and the internet. Sherlog's check.sh shows it ("REACHABLE").
+#   EKS: the VPC CNI network policy agent (addons.vpc-cni in
+#        infra-as-code/terraform/unified-dev-aws/main.tf). The DevOps team
+#        applies it. Do not merge the fixer before it is on.
+#   AKS: infra-as-code/terraform/modules/kubernetes/azure sets no
+#        network_policy. A change of network_policy can replace the cluster:
+#        run terraform plan first.
 networkPolicy:
   enabled: true

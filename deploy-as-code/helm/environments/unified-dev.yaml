@@ -1227,13 +1227,18 @@ logging-config:
 ##    this cluster does not have, and asks the node for a remote sampling
 ##    strategy on port 5778. With no answer, that client samples 0.1% of traces.
 ##    Now: UDP to the jaeger receiver of Jaeger v2 (Service jaeger.monitoring,
-##    port 6831/UDP), and every trace is sampled.
+##    port 6831/UDP). The client samples 10% of new traces (probabilistic,
+##    0.1) and follows the decision of an incoming trace.
 ##  - tracer 2.9 (Spring Boot 3, for example egov-persister, gateway): the
 ##    OpenTelemetry Spring Boot starter. extraEnv.java sets
 ##    OTEL_TRACES_EXPORTER=none; this list comes later and wins (the common
 ##    chart keeps the last value of a name). Spans go as OTLP/HTTP to the
 ##    OpenTelemetry collector, which sends them to jaeger:4317. Only the traces
 ##    endpoint is set: the metrics and logs exporters do not change.
+##    The starter samples 10% of new traces (parentbased_traceidratio, 0.1)
+##    and follows the decision of an incoming trace.
+## 10%, not every trace: less load on Jaeger and Elasticsearch. An error in a
+## trace that is not sampled is still in the logs (Loki).
 ## Jaeger, the collector and the receivers: charts/monitoring/values/unified-dev/.
 common:
   extraEnv:
@@ -1245,9 +1250,9 @@ common:
       - name: JAEGER_AGENT_PORT
         value: "6831"
       - name: JAEGER_SAMPLER_TYPE
-        value: const
+        value: probabilistic
       - name: JAEGER_SAMPLER_PARAM
-        value: "1"
+        value: "0.1"
       - name: TRACER_OPENTRACING_ENABLED
         value: "true"
       - name: OTEL_SERVICE_NAME
@@ -1258,6 +1263,10 @@ common:
         value: http/protobuf
       - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
         value: http://open-telemetry-opentelemetry-collector.monitoring:4318/v1/traces
+      - name: OTEL_TRACES_SAMPLER
+        value: parentbased_traceidratio
+      - name: OTEL_TRACES_SAMPLER_ARG
+        value: "0.1"
 jaeger:
   host: "jaeger-agent.monitoring"
   port: "6831"

@@ -1,0 +1,103 @@
+# DIGIT 3.0 (unified-dev) env values for the lpms-3-0 Kargo project.
+# LPMS (licence & property management) services (pdf-v3). pdf-v3 is consumed cross-namespace by
+# studio-3-0 (studio-pdf-helper saves designs as pdf-v3 templates). Reuses the shared backbone
+# (backbone-3-0 postgres + kafka) and core-3-0's services; secret values in lpms-3.0-secrets.yaml (SOPS).
+
+# ==========================================================================
+#  GLOBAL
+#  Namespace, mode and public domain
+# ==========================================================================
+
+global:
+  namespace: lpms-3-0
+  mode: dev
+  # The core host: route /pdf-v3 is consumed same-origin by UIs served on the platform host,
+  # so gateway routes resolve there (as studio-3-0 does).
+  domain: digit-3.unified-dev.digit.org
+
+# ==========================================================================
+#  CLUSTER-CONFIGS
+#  Shared config, service-host maps and secrets, all in lpms-3-0
+# ==========================================================================
+
+cluster-configs:
+  chart-version: "3.1.1"
+
+  namespaces:
+    create: false
+
+  configmaps:
+    egov-config:
+      namespace: [lpms-3-0]
+      data:
+        # Shared backbone-3-0 postgres (coredb) + DIGIT 3.0 kafka, as every 3.0 module.
+        db-host: postgresql-18-rw.backbone-3-0
+        db-name: coredb
+        db-port: "5432"
+        db-ssl-mode: disable
+        db-url: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/coredb
+        db-url-no-schema: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/coredb
+        flyway-locations: "filesystem:/flyway/sql"
+        kafka-brokers: kafka-kraft-controller-headless.backbone-3-0:9092
+        redis-host: redis.backbone
+        redis-port: "6379"
+        redis-address: redis.backbone:6379
+        timezone: Asia/Kolkata
+        platform-tenant: default
+        egov-services-fqdn-name: "https://digit-3.unified-dev.digit.org/"
+        # Keys the published common-3.1.1 charts require (datasource / tomcat / otel).
+        server-tomcat-max-connections: "500"
+        server-tomcat-max-threads: "10"
+        server-tomcat-threads-max: "10"
+        db-pool-max-size: "10"
+        db-pool-min-idle: "2"
+        db-pool-connection-timeout-ms: "5000"
+        spring-datasource-tomcat-initialSize: "1"
+        spring-datasource-tomcat-max-active: "2"
+        spring-jpa-show-sql: "false"
+        otel-enabled: "false"
+        otel-exporter-otlp-endpoint: "http://open-telemetry-opentelemetry-collector.monitoring:4318"
+        otel-tracing-export-otlp-endpoint: "http://open-telemetry-opentelemetry-collector.monitoring:4318/v1/traces"
+        tracer-errors-provideexceptionindetails: "true"
+        is-environment-central-instance: "false"
+
+    egov-service-host:
+      namespace: [lpms-3-0]
+      data:
+        # core-3-0 (the services pdf-v3 calls)
+        filestore: "http://filestore.core-3-0:8080/"
+        localization: "http://localization.core-3-0:8080/"
+        mdms-v2: "http://mdms-v2.core-3-0:8080/"
+        workflow: "http://workflow.core-3-0:8080/"
+
+  secrets:
+    db:
+      namespace: [lpms-3-0]
+
+# ==========================================================================
+#  LPMS SERVICES (published charts helm.digit.org/digit3/lpms)
+# ==========================================================================
+
+pdf-v3: # PDF generation (Playwright); studio-pdf-helper saves designs as pdf-v3 templates
+  chart-version: "3.0.0"
+  replicas: 1
+  image:
+    tag: 'dev-0abe325-8'
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'dev-0abe325-8'
+  ingress:
+    enabled: true
+    gateway: true
+  # The app reads EGOV_FILESTORE_HOST as the filestore files API (it appends /upload) and
+  # LOCALIZATION_SERVICE_URL (it appends /localization/v3/messages). The chart passes the bare
+  # egov-service-host filestore URL and LOCALIZATION_SERVICE_HOST, which the app does not read
+  # (its default is the public digit-lts URL).
+  extraEnv:
+    app: |
+      - name: EGOV_FILESTORE_HOST
+        value: "http://filestore.core-3-0:8080/filestore/v3/files"
+      - name: LOCALIZATION_SERVICE_URL
+        value: "http://localization.core-3-0:8080"

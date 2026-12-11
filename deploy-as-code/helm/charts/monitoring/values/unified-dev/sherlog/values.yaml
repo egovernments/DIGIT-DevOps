@@ -6,10 +6,11 @@
 # and ghcr.io/egovernments/sherlog*, source egovernments/innovations, folder sherlog/.
 #
 # DEPENDS ON SHERLOG 0.8.0, NOT RELEASED YET (Jaeger support, egovernments/innovations
-# PR #14). Until the chart 0.8.0 is published, the monitoring-sherlog Application
-# cannot fetch it and stays in error; nothing else is affected. Fallback: set
-# targetRevision 0.7.3 in monitoring-applications.yaml and remove stores.jaegerUrl
-# below. 0.7.3 then works on logs and metrics only.
+# PR #14, and the fixer in the Helm chart, PR #15). Until the chart 0.8.0 is
+# published, the monitoring-sherlog Application cannot fetch it and stays in error;
+# nothing else is affected. Fallback: set targetRevision 0.7.3 in
+# monitoring-applications.yaml and remove stores.jaegerUrl below. 0.7.3 then works
+# on logs and metrics only, and has no fixer (it ignores the fixer values).
 #
 # Files of this Application, in the order Helm reads them:
 #   rendered/pack-values.json       the pack (packs/unified-dev) as a ConfigMap
@@ -34,8 +35,8 @@
 # when cluster-configs.secrets.sherlog-notify has the repository and the token.
 # Until then the trigger pod waits (CreateContainerConfigError); nothing else is
 # affected. Issues can hold names or addresses from logs (no pattern removes
-# them), so use a private repository. The fixer (draft pull requests) is not part
-# of this install.
+# them), so use a private repository. The fixer (below) works on the same
+# repository: it must also hold the code.
 mode: live
 notifySecretName: sherlog-notify
 
@@ -89,15 +90,61 @@ lokiRules:
   enabled: false
 
 persistence:
-  size: 1Gi
+  # 1Gi for state and reports, 5Gi for the fixer's job folder (fixer.jobs.volume
+  # data, below): one code archive of up to fixer.maxArchiveMb (1024 MB) and the
+  # unpacked code.
+  size: 6Gi
   storageClass: managed-csi     # AKS (disk.csi.azure.com), as the other unified-dev overlays
+
+# The fixer: draft pull requests from approved Sherlog issues, made in this
+# cluster (Sherlog's Kubernetes guide, "Fixes in the cluster"). A collaborator
+# with write access adds the label sherlog-autofix to a Sherlog issue. The
+# trigger downloads the code of githubIssuesRepo, the sherlog-fixer pod runs
+# Claude Code on it (file tools only), and the trigger checks the change and
+# opens a draft pull request from a branch of the token account's fork. At most
+# 3 fixes a day (UTC). Do not also set up Sherlog's GitHub workflow in that
+# repository: one approval would give two pull requests.
+#
+# The model token is in the Secret sherlog-fixer-token (key token): a Claude
+# OAuth token made with `claude setup-token`. An Anthropic API key also works.
+# cluster-configs renders it (secrets/sherlog-fixer-token-secret.yaml) from the
+# SOPS value cluster-configs.secrets.sherlog-fixer-token.token. Until it is set,
+# the sherlog-fixer-proxy pod waits (CreateContainerConfigError) and no fix can
+# run; nothing else is affected. Only the sherlog-fixer-proxy pod gets the token.
+#
+# The job folder: on the trigger's data volume (fixer.jobs.volume data, the
+# chart's default), so the fixer adds no disk. managed-csi is an Azure disk
+# (ReadWriteOnce), so the chart schedules the sherlog-fixer pod on the trigger's
+# node. A second disk is not needed, and azurefile-csi (SMB, ReadWriteMany) does
+# not keep file modes: the trigger would refuse every new file of a fix.
+#
+# Isolation: the sherlog-fixer pod can reach only sherlog-fixer-proxy:4002 (and
+# DNS), by NetworkPolicy. That needs a policy engine (see networkPolicy below).
+fixer:
+  enabled: true
+  modelTokenSecret:
+    name: sherlog-fixer-token
+    key: token
+  daily: 3
+  # TODO: the branch that fixes start from and pull requests target, in the code
+  # repository (githubIssuesRepo, not chosen yet). Empty: its default branch.
+  base: ""
+  # TODO: the logins that can approve a fix, if the token's account cannot push
+  # to githubIssuesRepo (for example a bot with the Triage role). Empty: the
+  # trigger reads each approver's access level, which needs push access.
+  approvers: []
+  jobs:
+    volume: data
 
 # Reading cluster state (pods, events) with a Kubernetes role: off.
 kubernetesToolset:
   enabled: false
 
-# Limits the agent pod to the proxy and DNS. NOTE: the AKS cluster in
-# infra-as-code/terraform/modules/kubernetes/azure sets no network_policy, so
-# AKS may not enforce this. Sherlog's check.sh shows it ("REACHABLE").
+# Limits the agent pod to the proxy and DNS, and the fixer pod to the
+# sherlog-fixer-proxy and DNS (the chart refuses the fixer without it). NOTE:
+# the AKS cluster in infra-as-code/terraform/modules/kubernetes/azure sets no
+# network_policy, so AKS may not enforce this. Without a policy engine, the
+# fixer pod (Claude Code on code from GitHub) can reach Loki, Prometheus,
+# Jaeger and the internet. Sherlog's check.sh shows it ("REACHABLE").
 networkPolicy:
   enabled: true

@@ -25,8 +25,9 @@ cluster-configs:
     ## CreateNamespace, because this Application also renders the posthog-*
     ## Secrets into it (secrets/posthog-secret.yaml).
     ## sherlog: the same reason. The monitoring-sherlog Application deploys
-    ## into it, and this Application renders the sherlog-model-key Secret into
-    ## it (secrets/sherlog-model-key-secret.yaml).
+    ## into it, and this Application renders the sherlog-model-key,
+    ## sherlog-notify and sherlog-fixer-token Secrets into it
+    ## (secrets/sherlog-*-secret.yaml).
     values: [ backbone, egov, monitoring, playground, temporal, kargo, unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, utilities-3-0, lpms-3-0, sdip, unified-sdip, posthog, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security, sherlog ]
     ## Kargo will not adopt a namespace that already exists without this label:
     ## the Project goes Stalled/ExistingNamespaceMissingLabel. These namespaces
@@ -305,13 +306,36 @@ cluster-configs:
       ## Where Sherlog (monitoring-sherlog Application, live mode) opens its issues.
       ## githubIssuesRepo: owner/name of a PRIVATE repository (issues can hold names
       ## or addresses from logs). The token is cluster-configs.secrets.sherlog-notify.
-      ## githubIssuesToken in the SOPS-encrypted unified-dev-secrets.yaml: a
-      ## fine-grained token with Issues read and write on that repository only.
+      ## githubIssuesToken in the SOPS-encrypted unified-dev-secrets.yaml.
       ## Until both are set, the Secret is not rendered and the sherlog-trigger pod
       ## waits (CreateContainerConfigError); nothing else is affected.
+      ## Sherlog's fixer (fixer.enabled in monitoring/values/unified-dev/sherlog/
+      ## values.yaml) works on this repository too, so it must also hold the code
+      ## that the fixer changes, and the token is also the fixer's GitHub token.
+      ## Besides read and write on the issues, the token must read the code and
+      ## pull requests, delete labels, make a fork of the repository in its own
+      ## account, push branches to that fork and open pull requests. A classic
+      ## token can do this: public_repo for a public repository, repo for a
+      ## private one (and the organization must allow forks of private
+      ## repositories). A fine-grained token cannot: it reaches the repositories
+      ## of one owner only, so it cannot write to the fork in its own account and
+      ## to the organization's repository (it works only with fixer.pushRepo set
+      ## to a repository of the same owner). If the token's account cannot push to
+      ## the repository (for example the Triage role), set fixer.approvers.
       namespace: sherlog
       name: sherlog-notify
       githubIssuesRepo: ""   # TODO: the repository is still to be chosen
+    sherlog-fixer-token:
+      ## The model token of Sherlog's fixer (monitoring-sherlog Application,
+      ## pod sherlog-fixer-proxy), key token: a Claude OAuth token made with
+      ## `claude setup-token` (it starts with sk-ant-oat). An Anthropic API key
+      ## also works. The token itself is cluster-configs.secrets.
+      ## sherlog-fixer-token.token in the SOPS-encrypted unified-dev-secrets.yaml.
+      ## Until it is set, the Secret is not rendered, the sherlog-fixer-proxy pod
+      ## waits (CreateContainerConfigError) and no fix can run; nothing else is
+      ## affected.
+      namespace: sherlog
+      name: sherlog-fixer-token
     kargo:
       ## Kargo project list override (chart keeps adminSecret/dexSecret).
       projects: [ unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, unified-sdip, unified-security, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security ]

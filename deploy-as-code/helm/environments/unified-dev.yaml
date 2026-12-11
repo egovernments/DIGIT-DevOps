@@ -24,7 +24,7 @@ cluster-configs:
     ## posthog: created here, not only by the backbone ApplicationSet's
     ## CreateNamespace, because this Application also renders the posthog-*
     ## Secrets into it (secrets/posthog-secret.yaml).
-    values: [ backbone, egov, monitoring, playground, temporal, kargo, unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, utilities-3-0, sdip, unified-sdip, posthog, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms ]
+    values: [ backbone, egov, monitoring, playground, temporal, kargo, unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, utilities-3-0, sdip, unified-sdip, posthog, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security ]
     ## Kargo will not adopt a namespace that already exists without this label:
     ## the Project goes Stalled/ExistingNamespaceMissingLabel. These namespaces
     ## are created here, so they are labeled here too -- the kargo-pipelines
@@ -53,6 +53,8 @@ cluster-configs:
       unified-sandbox-core:
         kargo.akuity.io/project: "true"
       unified-sandbox-lpms:
+        kargo.akuity.io/project: "true"
+      unified-sandbox-security:
         kargo.akuity.io/project: "true"
   root-ingress:
     cert-issuer: letsencrypt-prod
@@ -290,7 +292,7 @@ cluster-configs:
       namespace: posthog
     kargo:
       ## Kargo project list override (chart keeps adminSecret/dexSecret).
-      projects: [ unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, unified-sdip, unified-security, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms ]
+      projects: [ unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, unified-sdip, unified-security, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security ]
 employee:
   image:
     tag: "multiarch"
@@ -963,8 +965,12 @@ report:
       branch: "UNIFIED-DEV" ##### Change repo branch with Your fork Repo branch
   report-locationsfile-path: "file:///work-dir/configs/reports/reportFileLocationsv1.txt"
 pdf-service:
+  ## CERT-In CERTIn-17164426 pdf-service fix (validates request values and
+  ## config code before Function() evaluation), Digit-Core-Private PR #23,
+  ## built from commit 54efb6c. Digest-pinned -- the tag is kept alongside for
+  ## readability, but the digest is what resolves.
   image:
-    tag: "master-hcm-core-changes-d45088e"
+    tag: "fix-pdf-service-eval-validation-54efb6c@sha256:cb93d5a0962dcccf99bb021aae4bcf4a4597dabaa5b9312bcc2ed99617ee5cc2"
   # Master builds fail the whole PDF when a format function throws; HCM PDFs expect "NA" for that field
   extraEnv:
     app: |
@@ -973,7 +979,7 @@ pdf-service:
   initContainers:
     dbMigration:
       image:
-        tag: "v4.4.0"
+        tag: "fix-pdf-service-eval-validation-54efb6c@sha256:14a155b3d36398f7bc7aa65cc702961535a29595335aee0a6c4f32d9d2968722"
     gitSync:
       repo: "git@github.com:egovernments/configs" ##### Change repo url with Your fork Repo url
       branch: "UNIFIED-DEV" ##### Change repo branch with Your fork Repo branch

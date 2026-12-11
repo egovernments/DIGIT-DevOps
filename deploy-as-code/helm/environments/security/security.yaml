@@ -151,11 +151,27 @@ kyverno:
 security-dashboard:
   host: security.digit.org
   contextPath: dashboard
+  # v0.0.9 (chart appVersion, published via helm-charts #284): GitHub App
+  # (digit-devops-workflows) installation token for stable server-side reads +
+  # per-user build-access checks, so the dashboard no longer breaks when a user's
+  # 8h GitHub OAuth token expires. Build dispatch still uses the signed-in user's
+  # token (so the user, not the App, is the run's triggerer).
+  extraEnv:
+  - name: GITHUB_APP_CLIENT_ID
+    value: "Iv23liwr07NUR6SrePdR"
+  - name: GITHUB_APP_INSTALLATION_ID
+    value: "178508789"
+  - name: GITHUB_APP_PRIVATE_KEY
+    valueFrom:
+      secretKeyRef:
+        name: security-dashboard
+        key: GITHUB_APP_PRIVATE_KEY
   ingress:
     className: nginx
     annotations:
       nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.security.svc.cluster.local:4180/oauth2/auth
       nginx.ingress.kubernetes.io/auth-signin: https://$host/oauth2/start?rd=$escaped_request_uri
+      nginx.ingress.kubernetes.io/auth-response-headers: X-Auth-Request-User,X-Auth-Request-Access-Token
     # Second, un-authed ingress for /dashboard/api/v1 (ingest + onboard) so CI can
     # POST scans with INGEST_TOKEN, bypassing the OAuth gate above. The endpoints
     # still enforce the bearer token; UI routes stay gated. Needs chart >= 0.0.4.
@@ -185,6 +201,8 @@ security-dashboard:
   # pod and re-runs sync_estate, so changes here go live on the next sync.
   # digitnxt repos to be added later.
   config:
+    buildDispatchEnabled: true
+    buildWorkflowFile: code-build.yaml
     estate:
       defaultOrg: egovernments
       repos:
@@ -200,4 +218,15 @@ security-dashboard:
       - DIGIT-Analytics
   secrets:
     existingSecret: security-dashboard
-  chart-version: '0.0.5'
+  # Central posture collector reaches remote clusters over the API with a
+  # read-only ServiceAccount token (token + ca.crt live in the per-cluster
+  # dashboard-collector-<name> Secret in this namespace). Needs chart >= 0.0.4.
+  posture:
+    remoteClusters:
+    - name: unified-qa
+      server: https://unified-qa-teq1w3mb.hcp.centralindia.azmk8s.io:443
+      secretName: dashboard-collector-unified-qa
+    - name: unified-sandbox
+      server: https://50B2A997EB8EDED20207C0A9205560A2.gr7.ap-south-1.eks.amazonaws.com
+      secretName: dashboard-collector-unified-sandbox
+  chart-version: '0.0.15'

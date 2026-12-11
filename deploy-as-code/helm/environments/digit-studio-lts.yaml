@@ -323,9 +323,25 @@ public-service-init:
   # migrated when account-java publishes account-migration. Tenants that existed
   # before this (e.g. STUDIO) need one in-cluster POST /internal/migrate each.
   tenant-migration-enabled: true
+  # Kong (gateway-sync): the chart's annotation plus the reads the Studio UI makes before sign-in (its
+  # settings, labels and services, and the logo and landing page images), without auth plugins. Exact
+  # paths; everything else stays protected. Replaces the chart's additionalAnnotations string, so it
+  # repeats route-auth. Moves into the chart once it has a production appVersion.
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: protected
+      gateway/open-paths: "~/public-service-init/v1/public/mdms/v1$ (GET),~/public-service-init/v1/public/mdms/v2$ (GET),~/public-service-init/v1/public/localization$ (GET),~/public-service-init/v1/public/service$ (GET),~/public-service-init/v1/public/file$ (GET)"
   keycloak-client-secret:
     name: studio-keycloak
     key: client-secret
+  # The public images are read from filestore in-cluster.
+  extraEnv:
+    app: |
+      - name: DIGIT3_FILESTORE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: filestore
   image:
     tag: studio-digit3-migration-3a2e0eb
   initContainers:

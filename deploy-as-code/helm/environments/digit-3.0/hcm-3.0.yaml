@@ -52,9 +52,11 @@ cluster-configs:
         boundary: "http://boundary.core-3-0:8080/"
         boundary-management: "http://boundary-management.core-3-0:8080/"
         employee: "http://employee.core-3-0:8080/"
+        employee-onboarding: "http://employee-onboarding.core-3-0:8080/"
         filestore: "http://filestore.core-3-0:8080/"
         idgen: "http://idgen.core-3-0:8080/"
         individual: "http://individual.core-3-0:8080/"
+        keycloak: "http://keycloak.core-3-0:8080/keycloak"
         localization: "http://localization.core-3-0:8080/"
         mdms-v2: "http://mdms-v2.core-3-0:8080/"
         notification: "http://notification.core-3-0:8080/"
@@ -68,6 +70,7 @@ cluster-configs:
         # backbone-3-0
         vault: "http://vault.backbone-3-0:8200/"
         # hcm-3-0
+        excel-ingestion: "http://excel-ingestion.hcm-3-0:8080/"
         facility: "http://facility.hcm-3-0:8080/"
         product: "http://product.hcm-3-0:8080/"
         project: "http://project.hcm-3-0:8080/"
@@ -85,6 +88,14 @@ cluster-configs:
 #  HCM SERVICES
 #  Application micro-services (alphabetical)
 # ==========================================================================
+excel-ingestion: # Campaign workbook generation and validation
+  chart-version: "3.0.0"
+  image:
+    tag: 'develop-c57ef5a'
+  initContainers:
+    dbMigration:
+      image:
+        tag: 'develop-c57ef5a'
 facility: # Facility master data & project mapping
   chart-version: "3.0.1"
   replicas: 1
@@ -130,8 +141,8 @@ persister: # Kafka -> Postgres persister for HCM records
     repo: "git@github.com:egovernments/HCMNXT.git"
     ref: "develop"
     link: "hcmnxt"
-  # project-factory (a Node service) has no copy of its yml under backend/, so this reads the local-setup copy.
-  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/project-factory-persister.yml"
+  # Project Factory and Excel ingestion keep their mappings under local-setup.
+  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/project-factory-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/excel-ingestion-persister.yml"
   chart-version: '3.0.0'
   image:
     tag: 'v2.9.2-4a60f20'
@@ -185,6 +196,11 @@ project:
 project-factory: # Campaign setup (projects / facilities / resources)
   chart-version: "3.0.1"
   replicas: 1
+  lifecycle:
+    preStop:
+      exec: null
+      sleep:
+        seconds: 10
   # The migration writes the eg_cm_* tables to coredb.public (egov-config db-url).
   # Chart 3.0.1 points the app at postgresql.backbone-3-0/postgres, which does not exist.
   extraEnv:
@@ -209,21 +225,18 @@ project-factory: # Campaign setup (projects / facilities / resources)
       - name: DIGIT_IDGEN_BASE_URL
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: idgen }
-      # The image calls the v1 localization and filestore paths, which DIGIT 3 does not serve, so these
-      # calls fail until HCMNXT #125 and #126. These hosts keep the calls (and the token) in the cluster.
-      # Remove these two when the pod runs an image with #125 and #126: those images do not read them.
       - name: EGOV_LOCALIZATION_HOST
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: localization }
       - name: EGOV_FILESTORE_SERVICE_HOST
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: filestore }
-      # Images with HCMNXT #125 and #126 call localization and filestore v3 at DIGIT_BASE_URL, and stop at
-      # startup when it is not set. One origin serves both paths, so this is the in-cluster Kong proxy.
-      # Kong needs a JWT, and those images send no Authorization on these calls, so the calls get 401
-      # until project-factory sends the caller's token. The campaign draft does not make these calls.
-      - name: DIGIT_BASE_URL
-        value: "http://kong-proxy.core-3-0:8000/"
+      - name: EGOV_INDIVIDUAL_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: individual }
+      - name: EGOV_EMPLOYEE_ONBOARDING_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: employee-onboarding }
       # HCM services in hcm-3-0:
       - name: EGOV_PROJECT_HOST
         valueFrom:
@@ -234,6 +247,9 @@ project-factory: # Campaign setup (projects / facilities / resources)
       - name: EGOV_PRODUCT_HOST
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: product }
+      - name: EXCEL_INGESTION_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: excel-ingestion }
       # Services that do not run on DIGIT 3 yet. The .invalid domain never resolves, so a call fails
       # at once and sends no token out of the cluster.
       - name: EGOV_USER_HOST
@@ -252,15 +268,13 @@ project-factory: # Campaign setup (projects / facilities / resources)
         value: "http://not-deployed.invalid/"
       - name: EGOV_CENSUS_HOST
         value: "http://not-deployed.invalid/"
-      - name: EXCEL_INGESTION_HOST
-        value: "http://not-deployed.invalid/"
   image:
-    tag: 'develop-7b7b177'
+    tag: 'develop-c57ef5a'
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'develop-7b7b177'
+        tag: 'develop-c57ef5a'
       # The HCM migrate.sh runs Flyway once per schema in SCHEMA_NAME; without it no migration runs.
       extraEnv: |
         - name: SCHEMA_NAME

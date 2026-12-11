@@ -1,0 +1,98 @@
+# sherlog — unified-dev (Azure AKS) values
+#
+# Sherlog: automatic root-cause analysis. An alert fires -> deterministic
+# pre-checks -> an agent (HolmesGPT) reads logs, metrics and traces through
+# Sherlog's proxy -> a report. Chart and images: ghcr.io/egovernments/charts/sherlog
+# and ghcr.io/egovernments/sherlog*, source egovernments/innovations, folder sherlog/.
+#
+# DEPENDS ON SHERLOG 0.8.0, NOT RELEASED YET (Jaeger support, egovernments/innovations
+# PR #14). Until the chart 0.8.0 is published, the monitoring-sherlog Application
+# cannot fetch it and stays in error; nothing else is affected. Fallback: set
+# targetRevision 0.7.3 in monitoring-applications.yaml and remove stores.jaegerUrl
+# below. 0.7.3 then works on logs and metrics only.
+#
+# Files of this Application, in the order Helm reads them:
+#   rendered/pack-values.json       the pack (packs/unified-dev) as a ConfigMap
+#   rendered/standards-values.json  alert rules and routing, from sherlog.yaml
+#   values.yaml                     this file (wins on conflicts)
+#
+# Render (after a change to packs/ or sherlog.yaml), from a clone of
+# egovernments/innovations at the tag of the chart version, with Python 3 and PyYAML:
+#   S=<this folder>
+#   sherlog/deploy/helm/pack-values.sh $S/packs/unified-dev > $S/rendered/pack-values.json
+#   (cd sherlog && python3 -m sherlog.standards render --config $S/sherlog.yaml \
+#      --packs-dir $S/packs --out /tmp/sherlog-render \
+#      --trigger-url http://sherlog-trigger:8080/alerts --alert-label namespace=sherlog)
+#   cp /tmp/sherlog-render/helm-values.json $S/rendered/standards-values.json
+# This is what deploy/helm/standards-values.sh does in a container.
+# Then copy the Loki rule from /tmp/sherlog-render/loki/sherlog.yaml into
+# loki.alerting_groups in ../loki.yaml.
+
+# Shadow mode: reports are written to the trigger's volume (/data/reports) and
+# nothing is sent anywhere: no Slack, no webhook, no GitHub issue. No GitHub
+# token is needed. The fixer (draft pull requests) is not part of this install.
+mode: shadow
+notifySecretName: ""
+
+# At most 5 investigations a day (model cost). Further alerts are logged by the
+# trigger and not investigated.
+dailyInvestigations: 5
+
+# This cluster's stores, as the proxy pod sees them. The proxy allows only
+# reads and removes personal data by pattern (packs/unified-dev/redaction-rules.yaml).
+stores:
+  lokiUrl: http://loki-stack.monitoring:3100                         # loki-stack 2.10.1 (Loki 2.9.3), no auth
+  prometheusUrl: http://kube-prometheus-stack-prometheus.monitoring:9090
+  # Jaeger v2 query service (chart 4.4.7): port 16686, base path "/" (no
+  # jaeger_query.base_path in values/unified-dev/jaeger.yaml). Needs Sherlog 0.8.0.
+  jaegerUrl: http://jaeger.monitoring:16686
+
+# The model key stays in the proxy; the agent never gets it. The Secret
+# sherlog-model-key (key api-key) is rendered by cluster-configs from the SOPS
+# value cluster-configs.secrets.sherlog-model-key.apiKey in
+# environments/unified-dev-secrets.yaml. Until that value is set, the proxy pod
+# does not start (CreateContainerConfigError).
+model:
+  provider: openai              # the provider Sherlog is tested with; anthropic also works (see Sherlog's docs)
+  upstream: https://api.openai.com
+  holmesModel: ""               # empty: HolmesGPT's default
+  apiKeySecret:
+    name: sherlog-model-key
+    key: api-key
+
+# Route 5b of Sherlog's Kubernetes guide, with an AlertmanagerConfig:
+# kube-prometheus-stack's Alertmanager sends alerts labelled sherlog="true"
+# (critical or warning) to http://sherlog-trigger.sherlog.svc:8080/alerts. Its
+# main config (Secret "alertmanager", SOPS) does not change. The operator adds
+# the matcher namespace="sherlog"; the rendered rules carry that label.
+alertmanager:
+  enabled: false
+alertmanagerConfig:
+  enabled: true
+  labels: {}                    # alertmanagerConfigSelector is {} (all)
+
+# The rendered Prometheus rules as a PrometheusRule. Prometheus selects rules
+# with release: kube-prometheus-stack (ruleSelectorNilUsesHelmValues).
+prometheusRules:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack
+
+# The Loki rule is in ../loki.yaml (loki.alerting_groups), not here: loki-stack
+# has no rules sidecar to read a ConfigMap from this chart.
+lokiRules:
+  enabled: false
+
+persistence:
+  size: 1Gi
+  storageClass: managed-csi     # AKS (disk.csi.azure.com), as the other unified-dev overlays
+
+# Reading cluster state (pods, events) with a Kubernetes role: off.
+kubernetesToolset:
+  enabled: false
+
+# Limits the agent pod to the proxy and DNS. NOTE: the AKS cluster in
+# infra-as-code/terraform/modules/kubernetes/azure sets no network_policy, so
+# AKS may not enforce this. Sherlog's check.sh shows it ("REACHABLE").
+networkPolicy:
+  enabled: true

@@ -24,7 +24,10 @@ cluster-configs:
     ## posthog: created here, not only by the backbone ApplicationSet's
     ## CreateNamespace, because this Application also renders the posthog-*
     ## Secrets into it (secrets/posthog-secret.yaml).
-    values: [ backbone, egov, monitoring, playground, temporal, kargo, unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, utilities-3-0, lpms-3-0, sdip, unified-sdip, posthog, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security ]
+    ## sherlog: the same reason. The monitoring-sherlog Application deploys
+    ## into it, and this Application renders the sherlog-model-key Secret into
+    ## it (secrets/sherlog-model-key-secret.yaml).
+    values: [ backbone, egov, monitoring, playground, temporal, kargo, unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, utilities-3-0, lpms-3-0, sdip, unified-sdip, posthog, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security, sherlog ]
     ## Kargo will not adopt a namespace that already exists without this label:
     ## the Project goes Stalled/ExistingNamespaceMissingLabel. These namespaces
     ## are created here, so they are labeled here too -- the kargo-pipelines
@@ -290,6 +293,14 @@ cluster-configs:
       ## posthog-app / posthog-db / posthog-clickhouse-users for the posthog chart
       ## (backbone ApplicationSet). Values come from unified-dev-secrets.yaml.
       namespace: posthog
+    sherlog-model-key:
+      ## The model API key of Sherlog (monitoring-sherlog Application), key
+      ## api-key. The key itself is cluster-configs.secrets.sherlog-model-key.apiKey
+      ## in the SOPS-encrypted unified-dev-secrets.yaml. Until it is set, the
+      ## Secret is not rendered and the sherlog-proxy pod waits
+      ## (CreateContainerConfigError); nothing else is affected.
+      namespace: sherlog
+      name: sherlog-model-key
     kargo:
       ## Kargo project list override (chart keeps adminSecret/dexSecret).
       projects: [ unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, unified-sdip, unified-security, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security ]
@@ -1171,6 +1182,47 @@ kafka-config:
 logging-config:
   es-host: "elasticsearch-data.es-upgrade"
   es-port: "9200"
+## Tracing for DIGIT services: replaces extraEnv.jaeger of the common library
+## chart (charts/common/values.yaml) for every chart rendered with this file.
+## The common chart adds these variables only to services with
+## tracing-enabled. Two tracer generations run here:
+##  - tracer 2.1.x and older (for example egov-user, the v1.x images):
+##    jaeger-client 0.31 reads the JAEGER_* variables. The chart default sends
+##    UDP to the node IP (status.hostIP:6831), for a jaeger-agent DaemonSet that
+##    this cluster does not have, and asks the node for a remote sampling
+##    strategy on port 5778. With no answer, that client samples 0.1% of traces.
+##    Now: UDP to the jaeger receiver of Jaeger v2 (Service jaeger.monitoring,
+##    port 6831/UDP), and every trace is sampled.
+##  - tracer 2.9 (Spring Boot 3, for example egov-persister, gateway): the
+##    OpenTelemetry Spring Boot starter. extraEnv.java sets
+##    OTEL_TRACES_EXPORTER=none; this list comes later and wins (the common
+##    chart keeps the last value of a name). Spans go as OTLP/HTTP to the
+##    OpenTelemetry collector, which sends them to jaeger:4317. Only the traces
+##    endpoint is set: the metrics and logs exporters do not change.
+## Jaeger, the collector and the receivers: charts/monitoring/values/unified-dev/.
+common:
+  extraEnv:
+    jaeger: |
+      - name: JAEGER_SERVICE_NAME
+        value: {{ template "common.name" . }}
+      - name: JAEGER_AGENT_HOST
+        value: jaeger.monitoring
+      - name: JAEGER_AGENT_PORT
+        value: "6831"
+      - name: JAEGER_SAMPLER_TYPE
+        value: const
+      - name: JAEGER_SAMPLER_PARAM
+        value: "1"
+      - name: TRACER_OPENTRACING_ENABLED
+        value: "true"
+      - name: OTEL_SERVICE_NAME
+        value: {{ template "common.name" . }}
+      - name: OTEL_TRACES_EXPORTER
+        value: otlp
+      - name: OTEL_EXPORTER_OTLP_TRACES_PROTOCOL
+        value: http/protobuf
+      - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+        value: http://open-telemetry-opentelemetry-collector.monitoring:4318/v1/traces
 jaeger:
   host: "jaeger-agent.monitoring"
   port: "6831"

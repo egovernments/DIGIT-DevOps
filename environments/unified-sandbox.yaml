@@ -989,9 +989,9 @@ license-sandbox:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
 
 '
-  chart-version: '3.0.1'
+  chart-version: '3.0.2'
   image:
-    tag: 'v0.7.4'
+    tag: 'v0.7.5'
 # Own hostname (no /metabase rewrite snippet: snippets are disabled on the sandbox ingress-nginx).
 # DNS: metabase.try.digit.org -> the ingress-nginx load balancer.
 metabase:
@@ -1119,7 +1119,6 @@ walt:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
 
 '
-
 # ── security ──────────────────────────────────────────────────────────────────────────────────
 # Kyverno (admission policy) and Kubescape (posture + image CVE scanning), both in the `security`
 # namespace, from helm.digit.org/digit3/security. Argo project: argocd/projects/security.yaml.
@@ -1127,7 +1126,6 @@ walt:
 #
 # Everything is REPORT-ONLY. Kyverno records violations in PolicyReports and admits the resource;
 # Kubescape only reads. Nothing on this cluster is rejected by either chart today.
-
 kyverno:
   chart-version: '1.1.0'
   # Chart defaults already in force and deliberately not repeated here: the upstream Pod Security
@@ -1146,22 +1144,19 @@ kyverno:
       # resource shapes are not ours to change, and digit-workload-source would report every one of
       # them as "not deployed by Argo CD" -- true, and useless.
       exclude:
-        - kube-system
-        - kube-public
-        - kube-node-lease
-        - argocd
-        - security
-
+      - kube-system
+      - kube-public
+      - kube-node-lease
+      - argocd
+      - security
 kubescape:
   chart-version: '1.1.1'
   kubescape-operator:
     # Every report and dashboard keys off this; left unset each cluster reports as "cluster".
     clusterName: unified-sandbox
-
     # The operator hardcodes its namespace into every object from this value -- `helm -n security`
     # alone is ignored and the whole release still renders into `kubescape`.
     ksNamespace: security
-
     # EKS, so the CIS framework is the EKS one. The chart defaults to cis-aks-t1.2.0 for the AKS
     # clusters; leaving that here would score this cluster against a benchmark for another cloud.
     #
@@ -1172,15 +1167,14 @@ kubescape:
     #   curl -sL https://github.com/kubescape/regolibrary/releases/latest/download/frameworks \
     #     | jq -r '.[].name' | sort
     defaultFrameworks:
-      - allcontrols
-      - nsa
-      - cis-eks-t1.8.0
-
+    - allcontrols
+    - nsa
+    - cis-eks-t1.8.0
     # Scan everything except the scanner's own namespace. Deliberately NOT excluding kube-system,
     # kube-public or kube-node-lease: the CIS benchmark is largely about the control-plane add-ons
     # that live there, so excluding them makes the score meaningless.
     excludeNamespaces: "security"
 
-    # persistence.storageClass stays at the chart's "-" (cluster default). Terraform marks gp3 as
-    # the default StorageClass on this cluster (infra-as-code/terraform/aws/main.tf), so the PVCs
-    # land on gp3 without naming it here.
+# persistence.storageClass stays at the chart's "-" (cluster default). Terraform marks gp3 as
+# the default StorageClass on this cluster (infra-as-code/terraform/aws/main.tf), so the PVCs
+# land on gp3 without naming it here.

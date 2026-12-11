@@ -1,5 +1,5 @@
 # DIGIT 3.0 (unified-dev) env values for the utilities-3-0 Kargo project.
-# Shared helper services (inbox, pdf-v3) used cross-namespace by studio-3-0 (and later hcm-3-0).
+# Shared helper services (inbox) used cross-namespace by studio-3-0 (and later hcm-3-0).
 # Reuses the shared backbone (backbone-3-0 postgres + kafka) and core-3-0's services; secret
 # values in utilities-3.0-secrets.yaml (SOPS).
 
@@ -11,7 +11,7 @@
 global:
   namespace: utilities-3-0
   mode: dev
-  # The core host: routes (/inbox, /pdf-v3) are consumed same-origin by UIs served on the
+  # The core host: route /inbox is consumed same-origin by UIs served on the
   # platform host, so gateway routes resolve there (as studio-3-0 does).
   domain: digit-3.unified-dev.digit.org
 
@@ -64,7 +64,7 @@ cluster-configs:
     egov-service-host:
       namespace: [utilities-3-0]
       data:
-        # core-3-0 (the services inbox / pdf-v3 call)
+        # core-3-0 (the services inbox calls)
         filestore: "http://filestore.core-3-0:8080/"
         localization: "http://localization.core-3-0:8080/"
         mdms-v2: "http://mdms-v2.core-3-0:8080/"
@@ -121,27 +121,3 @@ inbox: # Unified task list; products push items on inbox-item-upsert, inbox stor
             key: workflow
       - name: WORKFLOW_BUSINESSSERVICE_SEARCH_PATH
         value: "/workflow/v3/process/definition"
-
-pdf-v3: # PDF generation (Playwright); studio-pdf-helper saves designs as pdf-v3 templates
-  chart-version: "3.0.0"
-  replicas: 1
-  image:
-    tag: 'dev-0abe325-8'
-  initContainers:
-    dbMigration:
-      enabled: true
-      image:
-        tag: 'dev-0abe325-8'
-  ingress:
-    enabled: true
-    gateway: true
-  # The app reads EGOV_FILESTORE_HOST as the filestore files API (it appends /upload) and
-  # LOCALIZATION_SERVICE_URL (it appends /localization/v3/messages). The chart passes the bare
-  # egov-service-host filestore URL and LOCALIZATION_SERVICE_HOST, which the app does not read
-  # (its default is the public digit-lts URL).
-  extraEnv:
-    app: |
-      - name: EGOV_FILESTORE_HOST
-        value: "http://filestore.core-3-0:8080/filestore/v3/files"
-      - name: LOCALIZATION_SERVICE_URL
-        value: "http://localization.core-3-0:8080"

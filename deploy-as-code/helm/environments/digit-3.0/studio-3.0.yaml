@@ -91,8 +91,8 @@ cluster-configs:
         public-service-init: "http://public-service-init.studio-3-0:8080/"
         studio-pdf-helper-service: "http://studio-pdf-helper-service.studio-3-0:8080/"
         service-request: "http://studio-service-request.studio-3-0:8080/"
-        # pdf-v3 (digitnxt/license-certificate), deployed in the utilities-3-0 module.
-        pdf-service: "http://pdf-v3.utilities-3-0:8080/"
+        # pdf-v3 (digitnxt/license-certificate), deployed in the lpms-3-0 module.
+        pdf-service: "http://pdf-v3.lpms-3-0:8080/"
   secrets:
     db:
       namespace: [studio-3-0]
@@ -219,12 +219,14 @@ public-service-init:
   # Kong (gateway-sync): the chart's annotation plus the two tenant-onboarding paths without auth
   # plugins. The Setup Studio page calls them before the tenant's Studio access rules exist (the run
   # writes them); public-service-init verifies the token itself (realm keys, tenant = token's realm,
-  # SUPERUSER to start a run). Replaces the chart's additionalAnnotations string, so it repeats
-  # route-auth. Moves into the chart once it has a production appVersion.
+  # SUPERUSER to start a run). The /v1/public paths are the reads the Studio UI makes before sign-in
+  # (its settings, labels and services, and the logo and landing page images). Replaces the chart's
+  # additionalAnnotations string, so it repeats route-auth. Moves into the chart once it has a
+  # production appVersion.
   service:
     additionalAnnotations: |
       gateway/route-auth: protected
-      gateway/open-paths: "~/public-service-init/v1/onboarding/_onboard-tenant$ (POST),~/public-service-init/v1/onboarding/_status$ (GET)"
+      gateway/open-paths: "~/public-service-init/v1/onboarding/_onboard-tenant$ (POST),~/public-service-init/v1/onboarding/_status$ (GET),~/public-service-init/v1/public/mdms/v1$ (GET),~/public-service-init/v1/public/mdms/v2$ (GET),~/public-service-init/v1/public/localization$ (GET),~/public-service-init/v1/public/service$ (GET),~/public-service-init/v1/public/file$ (GET)"
   keycloak-client-secret:
     name: studio-keycloak
     key: client-secret
@@ -349,8 +351,7 @@ studio-pdf:
 studio-pdf-helper-service:
   chart-version: "3.0.1"
   db-sslmode: disable
-  # Saves the designer's PDF designs as pdf-v3 templates (EGOV_PDF_HOST below; pdf-v3 is not
-  # deployed yet) and embeds their
+  # Saves the designer's PDF designs as pdf-v3 templates (EGOV_PDF_HOST below) and embeds their
   # images, downloading them only from PDF_IMAGE_HOSTS: the hosts filestore's file links point
   # to. core-3-0 filestore now stores in the in-cluster MinIO (S3_ENDPOINT minio.backbone-3-0:9000,
   # bucket digit-filestore-bucket, #5997); presigned links use that host. Check one real link.
@@ -360,7 +361,7 @@ studio-pdf-helper-service:
   extraEnv:
     app: |
       - name: EGOV_PDF_HOST
-        value: "http://pdf-v3.utilities-3-0:8080"
+        value: "http://pdf-v3.lpms-3-0:8080"
       - name: PDF_IMAGE_HOSTS
         value: "minio.backbone-3-0:9000,minio.backbone-3-0"
       - name: KUBE_API_URL

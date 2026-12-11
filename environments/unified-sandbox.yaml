@@ -44,6 +44,15 @@ deployment:
       project: backbone
       namespace: playground
       chartRepo: https://helm.digit.org/digit3/backbone
+    # ── security ──
+    kyverno:
+      project: security
+      namespace: security
+      chartRepo: https://helm.digit.org/digit3/security
+    kubescape:
+      project: security
+      namespace: security
+      chartRepo: https://helm.digit.org/digit3/security
     # ── core ──
     keycloak:
       project: core
@@ -1109,3 +1118,61 @@ walt:
     additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
 
 '
+
+# ── security ──────────────────────────────────────────────────────────────────────────────────
+# Kyverno (admission policy) and Kubescape (posture + image CVE scanning), both in the `security`
+# namespace, from helm.digit.org/digit3/security. Argo project: argocd/projects/security.yaml.
+# Kargo stage writes chart-version here, as for every other service.
+#
+# Everything is REPORT-ONLY. Kyverno records violations in PolicyReports and admits the resource;
+# Kubescape only reads. Nothing on this cluster is rejected by either chart today.
+
+kyverno:
+  chart-version: '1.1.0'
+  # Chart defaults already in force and deliberately not repeated here: the upstream Pod Security
+  # `baseline` set at Audit, failurePolicy Ignore on every webhook, and the two upstream Helm hooks
+  # (legacyPolicyCheck, crds.migration) disabled because they wedge Argo CD syncs.
+  digitPolicies:
+    # Audit: record the violation, admit the resource. Enforce is a later, deliberate change --
+    # and the sensible way to make it is per policy and per namespace, not cluster-wide at once.
+    action: Audit
+    namespaces:
+      # Empty include = every namespace.
+      include: []
+      # Replaces the chart's list rather than adding to it (Helm does not merge lists), so this is
+      # the chart's default with its AKS-only entries dropped and `kyverno` replaced by `security`,
+      # which is where Kyverno itself runs here. These are the cluster's own machinery: their
+      # resource shapes are not ours to change, and digit-workload-source would report every one of
+      # them as "not deployed by Argo CD" -- true, and useless.
+      exclude:
+        - kube-system
+        - kube-public
+        - kube-node-lease
+        - argocd
+        - security
+
+kubescape:
+  chart-version: '1.1.1'
+  kubescape-operator:
+    # Every report and dashboard keys off this; left unset each cluster reports as "cluster".
+    clusterName: unified-sandbox
+
+    # The operator hardcodes its namespace into every object from this value -- `helm -n security`
+    # alone is ignored and the whole release still renders into `kubescape`.
+    ksNamespace: security
+
+    # EKS, so the CIS framework is the EKS one. The chart defaults to cis-aks-t1.2.0 for the AKS
+    # clusters; leaving that here would score this cluster against a benchmark for another cloud.
+    defaultFrameworks:
+      - allcontrols
+      - nsa
+      - cis-eks-t1.2.0
+
+    # Scan everything except the scanner's own namespace. Deliberately NOT excluding kube-system,
+    # kube-public or kube-node-lease: the CIS benchmark is largely about the control-plane add-ons
+    # that live there, so excluding them makes the score meaningless.
+    excludeNamespaces: "security"
+
+    # persistence.storageClass stays at the chart's "-" (cluster default). Terraform marks gp3 as
+    # the default StorageClass on this cluster (infra-as-code/terraform/aws/main.tf), so the PVCs
+    # land on gp3 without naming it here.

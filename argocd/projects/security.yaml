@@ -1,0 +1,22 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: security
+  namespace: argocd
+spec:
+  description: unified-sandbox security (Kyverno policy engine, Kubescape posture and CVE scanning)
+  sourceRepos:
+    - https://github.com/egovernments/DIGIT-DevOps.git
+    - https://helm.digit.org/digit3/security
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: security}
+    # Kubescape's aggregated API server needs RoleBinding/storage-auth-reader in
+    # kube-system to read the extension-apiserver-authentication ConfigMap. It is
+    # the only object either chart renders outside its own namespace.
+    - {server: https://kubernetes.default.svc, namespace: kube-system}
+  # Both charts are cluster-wide by nature: CRDs, admission webhooks, cluster RBAC,
+  # an APIService and a PriorityClass.
+  clusterResourceWhitelist:
+    - {group: '*', kind: '*'}
+  namespaceResourceWhitelist:
+    - {group: '*', kind: '*'}

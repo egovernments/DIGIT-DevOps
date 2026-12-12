@@ -79,6 +79,44 @@ loki:
       max_query_lookback: 720h
     chunk_store_config:
       max_look_back_period: 720h
+    # Loki's ruler, for Sherlog's log rule (alerting_groups below). It sends
+    # alerts to kube-prometheus-stack's Alertmanager, which forwards alerts
+    # labelled sherlog="true" to Sherlog (AlertmanagerConfig of the
+    # monitoring-sherlog Application). Rules are read from /rules/<tenant>/;
+    # without auth the tenant is "fake", where the chart mounts alerting_groups.
+    ruler:
+      storage:
+        type: local
+        local:
+          directory: /rules
+      rule_path: /tmp/scratch            # /tmp is an emptyDir of the chart
+      alertmanager_url: http://kube-prometheus-stack-alertmanager.monitoring:9093
+      enable_alertmanager_v2: true       # Loki 2.9 uses the v1 API by default; Alertmanager v0.26 deprecates it, v0.27 removes it
+      ring:
+        kvstore:
+          store: inmemory                # one Loki replica
+      enable_api: true
+
+  # Sherlog's log rule, rendered from charts/monitoring/values/unified-dev/sherlog/
+  # (sherlog.yaml, component `logs`; output loki/sherlog.yaml). Do not edit here:
+  # change sherlog.yaml, render again and copy the group. The chart puts it in
+  # the ConfigMap loki-stack-alerting-rules, mounted at /rules/fake.
+  # namespace: sherlog is required by the AlertmanagerConfig route (the
+  # Prometheus Operator matches it); it is not the namespace of the service.
+  alerting_groups:
+    - name: sherlog.logs
+      rules:
+        - alert: LogErrors
+          expr: sum by (app) (count_over_time({app=~".+", app!~"loki|promtail|jaeger", namespace=~"egov|health|studio|urban|care|sdip|core-3-0|hcm-3-0|studio-3-0|utilities-3-0|lpms-3-0"} |~ " ERROR |\"level\":\"ERROR\"" [1h])) > 5
+          for: 5m
+          labels:
+            severity: warning
+            sherlog: 'true'
+            component: logs
+            namespace: sherlog
+          annotations:
+            summary: '{{ $labels.app }} is logging errors'
+            runbook_url: https://grafana.com/docs/loki/latest/alert/
 
 promtail:
   # env: promtail.tolerations — operator: Exists so the log agent runs on every

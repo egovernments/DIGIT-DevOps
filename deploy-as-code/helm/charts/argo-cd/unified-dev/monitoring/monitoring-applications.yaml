@@ -148,7 +148,8 @@ spec:
       helm:
         releaseName: jaeger
         valueFiles:
-          - $values/deploy-as-code/helm/charts/monitoring/values/jaeger.yaml
+          # Only the unified-dev file. values/jaeger.yaml is for chart 0.35.0
+          # (Jaeger v1) and 4.4.7 ignores its keys; see the header of the file below.
           - $values/deploy-as-code/helm/charts/monitoring/values/unified-dev/jaeger.yaml
     - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
       targetRevision: unified-dev
@@ -199,6 +200,56 @@ spec:
       selfHeal: true
     syncOptions:
       - CreateNamespace=true
+      - ServerSideApply=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m
+---
+## Sherlog: automatic root-cause analysis on alerts, in its own namespace.
+## Reads Loki, Prometheus and Jaeger through its proxy. Live mode: one GitHub
+## issue per problem (Secret sherlog-notify, from cluster-configs). Values, pack and the rendered rules:
+## charts/monitoring/values/unified-dev/sherlog/ (values.yaml says how to render).
+## The chart is OCI, public, the same pattern as the kargo Application.
+## 0.8.0 (Jaeger support) is not published yet; until it is, this Application
+## shows an error and nothing else is affected. Fallback: 0.7.3 without
+## stores.jaegerUrl (logs and metrics only).
+## Its log rule is in values/unified-dev/loki.yaml (monitoring-loki).
+## cluster-configs creates the sherlog namespace (namespaces.values in
+## environments/unified-dev.yaml) and the sherlog-* Secrets in it. This
+## Application has no CreateNamespace=true: monitoring-project does not allow
+## the Namespace kind, and cluster-configs owns the namespace.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring-sherlog
+  namespace: argocd
+spec:
+  project: monitoring-project
+  sources:
+    - repoURL: ghcr.io/egovernments/charts
+      chart: sherlog
+      targetRevision: 0.8.0
+      helm:
+        releaseName: sherlog
+        valueFiles:
+          - $values/deploy-as-code/helm/charts/monitoring/values/unified-dev/sherlog/rendered/pack-values.json
+          - $values/deploy-as-code/helm/charts/monitoring/values/unified-dev/sherlog/rendered/standards-values.json
+          - $values/deploy-as-code/helm/charts/monitoring/values/unified-dev/sherlog/values.yaml
+    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+      targetRevision: unified-dev
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: sherlog
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
       - ServerSideApply=true
       - ApplyOutOfSyncOnly=true
     retry:

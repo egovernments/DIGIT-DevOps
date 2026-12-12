@@ -1,0 +1,42 @@
+# Sherlog's monitoring standard for unified-dev: which components this cluster runs. Sherlog renders the alert rules
+# and the routing from it (rendered/standards-values.json). After a change: render again (see values.yaml, "Render").
+#
+# Kubernetes: AWS EKS or Azure AKS. A component is declared only when Prometheus scrapes its metrics and its rules
+# select the scrape job (blackbox: job blackbox-exporter, prometheus.yaml). A declared component without metrics fires
+# SherlogMetricsMissing. TargetDown (always on) fires for every scrape target that is down. Left out, with the reason:
+#   node, prometheus, alertmanager  kube-prometheus-stack jobs are node-exporter and kube-prometheus-stack-*,
+#                                   the standard's rules select job="node" / "prometheus" / "alertmanager"
+#   postgres, redis, kafka*,        no exporter is deployed (Postgres is a managed PostgreSQL: Amazon RDS on EKS,
+#   elasticsearch                   Azure Database for PostgreSQL on AKS; the redis-exporter scrape target has no
+#                                   Service; kafka-kraft metrics are off)
+#   jvm, services                   DIGIT services' metrics are not scraped (their ServiceMonitors have no
+#                                   release: kube-prometheus-stack label) and they export no OpenTelemetry metrics
+#   loki                            Loki's own metrics are not scraped
+#   cadvisor, container-stats       Docker-oriented rules; kube-prometheus-stack's kubernetes-apps rules cover pods
+# Add a component when its exporter is scraped, then check it with Sherlog's tools/contract.sh.
+product: unified-dev
+pack: unified-dev
+
+components:
+  blackbox: {}               # job blackbox-exporter (prometheus.yaml additionalScrapeConfigs): /monitoring, /pgadmin, /kibana
+  otelcol: {}                # the OpenTelemetry collector's own metrics (ServiceMonitor, open-telemetry.yaml)
+  logs:
+    # More than 5 error lines in 1 hour for one app, for 5 minutes (the standard's defaults).
+    # Only the DIGIT application namespaces; backbone, monitoring and system namespaces are out.
+    scope: 'namespace=~"egov|health|studio|urban|care|sdip|core-3-0|hcm-3-0|studio-3-0|utilities-3-0|lpms-3-0"'
+    exclude_services: [loki, promtail, jaeger]
+
+investigate:
+  severities: [critical, warning]
+  # Not investigated: alerts whose service (the app or job label) is in this list.
+  #   redis-exporter  a scrape target that is down today
+  #   kube-proxy      on EKS, kube-proxy serves its metrics on 127.0.0.1:10249, so Prometheus cannot scrape it
+  # NOTE: Sherlog names a TargetDown alert by its component ("sherlog"), not by its job, so this list does not stop
+  # TargetDown for these two jobs. Prometheus drops Sherlog's TargetDown for them before Alertmanager
+  # (additionalAlertRelabelConfigs in ../prometheus.yaml). kube-controller-manager, kube-scheduler and etcd have no
+  # scrape targets on EKS or AKS (managed control plane), so TargetDown does not fire for them.
+  skip_services: [loki, promtail, jaeger, redis-exporter, kube-proxy]
+
+notify:
+  slack: false
+  deadman: false

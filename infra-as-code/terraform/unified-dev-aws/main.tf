@@ -156,9 +156,39 @@ module "eks" {
       user_name         = "egov-unified-dev-kube-user"
     }
   }
+  # The Amazon VPC CNI as an EKS add-on, with its network policy agent on, so that
+  # the cluster enforces Kubernetes NetworkPolicies. Without a policy engine, a
+  # NetworkPolicy has no effect.
+  #
+  # WARNING, read before you apply:
+  # - The DevOps team applies this change. Run `terraform plan` first.
+  # - When the agent starts, the cluster also starts to enforce the NetworkPolicies
+  #   that exist today. Charts in this repository have NetworkPolicy templates,
+  #   for example defectdojo, minio, cert-manager, prometheus-operator, airflow,
+  #   argo-cd, clickhouse, posthog and kafka-kraft. Most are off in the unified-dev
+  #   values. Find the live ones with `kubectl get networkpolicy -A` before the
+  #   apply, and test those workloads after it.
+  # - Sherlog's fixer (monitoring-sherlog, fixer.enabled) runs code from GitHub.
+  #   Its isolation is a NetworkPolicy. Do not merge the fixer before this agent
+  #   is on.
+  # - If the VPC CNI is the self-managed aws-node DaemonSet that EKS installs,
+  #   OVERWRITE lets the add-on take it over (custom settings on aws-node are
+  #   replaced). If vpc-cni is already an EKS add-on (aws eks describe-addon),
+  #   import it into module.eks.aws_eks_addon.before_compute["vpc-cni"] first.
+  # - Needs VPC CNI 1.14 or later (most_recent) and the node role's CNI policy.
+  addons = {
+    vpc-cni = {
+      before_compute              = true
+      most_recent                 = true
+      resolve_conflicts_on_create = "OVERWRITE"
+      configuration_values = jsonencode({
+        enableNetworkPolicy = "true"
+      })
+    }
+  }
   timeouts = {
     create = "30m"
-    delete = "15m" 
+    delete = "15m"
     update = "60m"
   }
   node_security_group_tags = {

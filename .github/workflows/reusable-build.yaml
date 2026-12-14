@@ -812,6 +812,57 @@ jobs:
           fi
           echo "Signed (${SIGNED}) with cosign keyless — GitHub OIDC → Fulcio → Rekor." >> "$GITHUB_STEP_SUMMARY"
 
+      # Supply-chain: a CycloneDX SBOM per pushed image, attested with cosign keyless so
+      # consumers can `cosign verify-attestation`. SBOM built from the local scan image
+      # (no registry pull), attestation bound to the pushed digest. Scanned branches only.
+      - name: Generate SBOM (application)
+        if: ${{ success() && inputs.push && inputs.enable_cosign && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        env:
+          TRIVY_OFFLINE_SCAN: 'true'
+          TRIVY_TIMEOUT: 15m
+        with:
+          scan-type: image
+          image-ref: local-scan/${{ inputs.service }}:${{ needs.resolve-config.outputs.tag }}
+          format: cyclonedx
+          output: sbom-app.cdx.json
+          exit-code: '0'
+          hide-progress: true
+
+      - name: Generate SBOM (database)
+        if: ${{ success() && inputs.push && inputs.enable_cosign && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' && needs.resolve-config.outputs.db_work_dir != '' }}
+        uses: aquasecurity/trivy-action@a9c7b0f06e461e9d4b4d1711f154ee024b8d7ab8 # v0.36.0
+        env:
+          TRIVY_OFFLINE_SCAN: 'true'
+          TRIVY_TIMEOUT: 15m
+        with:
+          scan-type: image
+          image-ref: local-scan/${{ inputs.service }}-db:${{ needs.resolve-config.outputs.tag }}
+          format: cyclonedx
+          output: sbom-db.cdx.json
+          exit-code: '0'
+          hide-progress: true
+
+      - name: Attest SBOM (cosign keyless)
+        if: ${{ success() && inputs.push && inputs.enable_cosign && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
+        env:
+          APP_REPO: ${{ inputs.registry_namespace }}/${{ inputs.service }}
+          DB_REPO: ${{ inputs.registry_namespace }}/${{ inputs.service }}-db
+          APP_DIGEST: ${{ steps.build_app.outputs.digest }}
+          DB_DIGEST: ${{ steps.build_db.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # Attest by digest (immutable), same identity path as the signature.
+          test -n "$APP_DIGEST" || { echo "::error::no application digest to attest"; exit 1; }
+          [ -f sbom-app.cdx.json ] || { echo "::error::application SBOM missing"; exit 1; }
+          cosign attest --yes --type cyclonedx --predicate sbom-app.cdx.json "${APP_REPO}@${APP_DIGEST}"
+          ATT="app"
+          if [ -n "${DB_DIGEST:-}" ] && [ -f sbom-db.cdx.json ]; then
+            cosign attest --yes --type cyclonedx --predicate sbom-db.cdx.json "${DB_REPO}@${DB_DIGEST}"
+            ATT="app, db"
+          fi
+          echo "- SBOM attested (${ATT}) — CycloneDX via cosign keyless. Verify: \`cosign verify-attestation --type cyclonedx <image>@<digest>\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Summary
         if: ${{ always() }}
         env:

@@ -1,0 +1,74 @@
+{% extends "scanner/base.html" %}
+{% block title %}Findings · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb"><a href="{% url 'overview' %}">Home</a><span>/</span>findings</div>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Findings</h1>
+    <p class="page-desc">Every open vulnerability across the estate on <code>{{ branch }}</code> &mdash; search by CVE or package, filter by severity.</p>
+  </div>
+  {% include "scanner/_branchswitch.html" %}
+</div>
+
+<div class="stat-row stat-row-4">
+  <div class="stat crit"><div class="n">{{ summary.CRITICAL }}</div><div class="l">Critical</div></div>
+  <div class="stat high"><div class="n">{{ summary.HIGH }}</div><div class="l">High</div></div>
+  <div class="stat"><div class="n">{{ summary.MEDIUM }}</div><div class="l">Medium</div></div>
+  <div class="stat"><div class="n">{{ summary.TOTAL }}</div><div class="l">Total open · <span class="dim">{{ fixable_total }} fixable</span></div></div>
+</div>
+
+<form class="find-bar" method="get">
+  <input type="hidden" name="branch" value="{{ branch }}">
+  <div class="find-group">
+    <label>Severity</label>
+    <select name="severity">
+      <option value="">All</option>
+      <option value="CRITICAL" {% if active_sev == "CRITICAL" %}selected{% endif %}>Critical</option>
+      <option value="HIGH" {% if active_sev == "HIGH" %}selected{% endif %}>High</option>
+      <option value="MEDIUM" {% if active_sev == "MEDIUM" %}selected{% endif %}>Medium</option>
+      <option value="LOW" {% if active_sev == "LOW" %}selected{% endif %}>Low</option>
+    </select>
+  </div>
+  <div class="find-group">
+    <label>Layer</label>
+    <select name="kind">
+      <option value="">Code + image</option>
+      <option value="code" {% if active_kind == "code" %}selected{% endif %}>Code</option>
+      <option value="image" {% if active_kind == "image" %}selected{% endif %}>Image</option>
+    </select>
+  </div>
+  <label class="find-check"><input type="checkbox" name="fixable" value="1" {% if only_fixable %}checked{% endif %}> Fixable only</label>
+  <div class="find-search">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+    <input type="text" name="q" value="{{ q }}" placeholder="CVE, package or title…" autocomplete="off">
+  </div>
+  <button type="submit" class="run-btn find-apply">Apply</button>
+</form>
+
+<div class="pick-note">Showing {{ shown }} of {{ matched }} matching finding{{ matched|pluralize }}{% if matched > cap %} (top {{ cap }} by severity){% endif %}.</div>
+
+<div class="card">
+  <table class="grid">
+    <thead>
+      <tr><th>Severity</th><th>Vulnerability</th><th>Package</th><th>Installed → Fixed</th><th>Repository · Service</th><th>Layer</th></tr>
+    </thead>
+    <tbody>
+      {% for f in rows %}
+      <tr>
+        <td><span class="sev-tag {{ f.severity }}">{{ f.severity }}</span></td>
+        <td>{% if f.url %}<a class="vuln-id" href="{{ f.url }}" target="_blank" rel="noopener">{{ f.vuln_id }}</a>{% else %}<span class="vuln-id">{{ f.vuln_id }}</span>{% endif %}</td>
+        <td class="pkg">{{ f.pkg|default:"—" }}</td>
+        <td class="nowrap">{% if f.fixed %}<span class="dim">{{ f.installed|default:"—" }}</span> <span class="fixarrow">→</span> <span class="fixable" style="padding:1px 7px">{{ f.fixed }}</span>{% else %}<span class="dim">{{ f.installed|default:"—" }}</span> <span class="muted">· no fix</span>{% endif %}</td>
+        <td class="name-cell">
+          <a href="{% url 'service' f.scan.service.repository.organization.name f.scan.service.repository.name f.scan.service.name %}?branch={{ branch }}">{{ f.scan.service.repository.name }} · {{ f.scan.service.name }}</a>
+        </td>
+        <td><span class="kindtag">{{ f.scan.kind }}</span></td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="6">No findings match these filters on <code>{{ branch }}</code>.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

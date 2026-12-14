@@ -1,0 +1,69 @@
+<div class="card estate" id="estate">
+  <div class="estate-head">
+    <span><b>Repositories</b><span class="estate-sub">{{ rows|length }} total · {{ stat_live }} scanning live</span></span>
+    <div class="estate-tools">
+      <div class="estate-search">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+        <input type="text" id="estateSearch" placeholder="Search repositories…" autocomplete="off">
+      </div>
+      <div class="estate-filter" id="estateFilter">
+        <button class="ef active" data-f="all" type="button">All</button>
+        <button class="ef" data-f="live" type="button">Live</button>
+        <button class="ef" data-f="not_onboarded" type="button">Not onboarded</button>
+      </div>
+    </div>
+  </div>
+  <table class="grid estate-grid">
+    <thead>
+      <tr>
+        <th>Repository</th>{% if show_org %}<th>Org</th>{% endif %}
+        <th>Last scan</th><th>Scanning</th><th class="right">Services</th><th class="right">Security</th>
+      </tr>
+    </thead>
+    <tbody id="estateBody">
+      {% for row in rows %}
+      <tr class="{% if row.repo.status == 'live' %}is-live{% else %}is-off{% endif %}"
+          data-name="{{ row.repo.name|lower }}" data-status="{{ row.repo.status }}">
+        <td class="name-cell">
+          {% if row.repo.status == 'live' %}
+            <a href="{% url 'repo' row.repo.organization.name row.repo.name %}">{{ row.repo.name }}<span class="go">→</span></a>
+          {% else %}<span class="repo-off">{{ row.repo.name }}</span>{% endif %}
+        </td>
+        {% if show_org %}<td class="dim">{{ row.repo.organization.name }}</td>{% endif %}
+        <td class="muted nowrap">{% if row.last_scan %}{{ row.last_scan|timesince }} ago{% else %}—{% endif %}</td>
+        <td>
+          <span class="badge {{ row.repo.status }}">{{ row.repo.get_status_display }}</span>
+          {% if row.stale %}<span class="badge stale" title="No scan in the last few days">stale</span>{% endif %}
+        </td>
+        <td class="right dim nowrap">{{ row.services }}</td>
+        <td class="right">{% include "scanner/_score.html" with score=row.score %}</td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="{% if show_org %}6{% else %}5{% endif %}">No repositories yet — POST a scan to <code>/dashboard/api/v1/ingest/</code>.</td></tr>
+      {% endfor %}
+      <tr class="emptyrow nomatch" id="estateNoMatch" hidden><td colspan="{% if show_org %}6{% else %}5{% endif %}">No repositories match.</td></tr>
+    </tbody>
+  </table>
+</div>
+<script>
+(function(){
+  var root=document.getElementById('estate'); if(!root||root.dataset.wired) return; root.dataset.wired='1';
+  var search=document.getElementById('estateSearch'), body=document.getElementById('estateBody'),
+      none=document.getElementById('estateNoMatch'), filter='all';
+  var rows=[].slice.call(body.querySelectorAll('tr[data-name]'));
+  function apply(){
+    var q=search.value.trim().toLowerCase(), shown=0;
+    rows.forEach(function(r){
+      var okq=!q||r.dataset.name.indexOf(q)>=0, okf=filter==='all'||r.dataset.status===filter;
+      var vis=okq&&okf; r.hidden=!vis; if(vis)shown++;
+    });
+    none.hidden=shown>0;
+  }
+  search.addEventListener('input', apply);
+  document.getElementById('estateFilter').addEventListener('click', function(e){
+    var b=e.target.closest('.ef'); if(!b) return;
+    this.querySelectorAll('.ef').forEach(function(x){x.classList.remove('active');});
+    b.classList.add('active'); filter=b.dataset.f; apply();
+  });
+})();
+</script>

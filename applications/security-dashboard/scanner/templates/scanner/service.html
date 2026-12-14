@@ -1,0 +1,87 @@
+{% extends "scanner/base.html" %}
+{% block title %}{{ service.name }} · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb">
+  <a href="{% url 'overview' %}">Home</a><span>/</span>
+  <a href="{% url 'org' repository.organization.name %}">{{ repository.organization.name }}</a><span>/</span>
+  <a href="{% url 'repo' repository.organization.name repository.name %}">{{ repository.name }}</a><span>/</span>
+  <a href="{% url 'repo_security' repository.organization.name repository.name %}">security</a><span>/</span>
+  {{ service.name }}
+</div>
+<div class="page-head">
+  <div>
+    <h1 class="page-title">{{ service.name }}</h1>
+    <p class="page-desc">
+      {{ repository.name }} · {{ total.TOTAL }} finding{{ total.TOTAL|pluralize }} ·
+      <span class="verdict {{ verdict.key }}">{{ verdict.label }}</span>
+      {% include "scanner/_score.html" with score=score %}
+      {% if fixable %}<span class="fixable">{{ fixable }} fixable</span>{% endif %}
+      {% if stale %}<span class="badge stale sm">stale</span>{% endif %}
+    </p>
+  </div>
+  {% include "scanner/_branchswitch.html" %}
+</div>
+
+<div class="svc-grid">
+  <div class="stat-row stat-4-in">
+    <div class="stat crit"><div class="n">{{ total.CRITICAL }}</div><div class="l">Critical</div></div>
+    <div class="stat high"><div class="n">{{ total.HIGH }}</div><div class="l">High</div></div>
+    <div class="stat"><div class="n">{{ total.MEDIUM }}</div><div class="l">Medium</div></div>
+    <div class="stat"><div class="n">{{ total.LOW }}</div><div class="l">Low</div></div>
+  </div>
+  {% if spark %}
+  <div class="trend-card">
+    <div class="trend-top">
+      <div class="trend-label">Secured trend</div>
+      {% if trend %}
+      <div class="trend-delta {% if trend.pct > 0 %}up{% elif trend.pct < 0 %}down{% endif %}">
+        {% if trend.pct > 0 %}▲ +{{ trend.pct }}%{% elif trend.pct < 0 %}▼ {{ trend.pct }}%{% else %}± 0%{% endif %}
+      </div>{% endif %}
+    </div>
+    <svg class="spark band-{{ spark.band }}" viewBox="0 0 {{ spark.w }} {{ spark.h }}" preserveAspectRatio="none" aria-hidden="true">
+      <polyline class="spark-area" points="{{ spark.area }}"/>
+      <polyline class="spark-line" points="{{ spark.poly }}"/>
+      <circle class="spark-dot" cx="{{ spark.x }}" cy="{{ spark.y }}" r="2.6"/>
+    </svg>
+    <div class="trend-foot">
+      <span class="score {{ spark.band }} tiny"><b>{{ spark.pct }}%</b></span> now
+      · {{ builds }} builds{% if trend.findings > 0 %} · <span class="trend-reg">+{{ trend.findings }} new finding{{ trend.findings|pluralize }}</span>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+{% url 'service' repository.organization.name repository.name service.name as base_url %}
+<div class="filter-bar">
+  <a class="fbtn {% if not active_sev and not active_kind %}active{% endif %}" href="{{ base_url }}?branch={{ branch }}">All</a>
+  <a class="fbtn {% if active_sev == 'CRITICAL' %}active{% endif %}" href="{{ base_url }}?branch={{ branch }}&severity=CRITICAL">Critical</a>
+  <a class="fbtn {% if active_sev == 'HIGH' %}active{% endif %}" href="{{ base_url }}?branch={{ branch }}&severity=HIGH">High</a>
+  <a class="fbtn {% if active_sev == 'MEDIUM' %}active{% endif %}" href="{{ base_url }}?branch={{ branch }}&severity=MEDIUM">Medium</a>
+  <a class="fbtn {% if active_sev == 'LOW' %}active{% endif %}" href="{{ base_url }}?branch={{ branch }}&severity=LOW">Low</a>
+  <span style="flex:1"></span>
+  <a class="fbtn {% if active_kind == 'code' %}active{% endif %}" href="{{ base_url }}?branch={{ branch }}&kind=code">code</a>
+  <a class="fbtn {% if active_kind == 'image' %}active{% endif %}" href="{{ base_url }}?branch={{ branch }}&kind=image">image</a>
+</div>
+
+<div class="card">
+  <table class="grid">
+    <thead>
+      <tr><th>Severity</th><th>Vulnerability</th><th>Package</th><th>Installed</th><th>Fixed in</th><th>Scan</th></tr>
+    </thead>
+    <tbody>
+      {% for f in findings %}
+      <tr>
+        <td><span class="sev-tag {{ f.severity }}">{{ f.severity }}</span></td>
+        <td>{% if f.url %}<a class="vuln-id" href="{{ f.url }}" target="_blank" rel="noopener">{{ f.vuln_id }}</a>{% else %}<span class="vuln-id">{{ f.vuln_id }}</span>{% endif %}</td>
+        <td class="pkg">{{ f.pkg }}</td>
+        <td class="muted">{{ f.installed|default:"—" }}</td>
+        <td class="dim">{{ f.fixed|default:"—" }}</td>
+        <td><span class="kindtag">{{ f.scan.kind }}</span></td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="6">No findings for this filter.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

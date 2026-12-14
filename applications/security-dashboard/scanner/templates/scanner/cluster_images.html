@@ -1,0 +1,71 @@
+{% extends "scanner/base.html" %}
+{% block title %}{{ cluster }} · Image CVEs · Security Posture{% endblock %}
+{% block content %}
+{% include "scanner/_clustertabs.html" %}
+
+{% if not has_ks %}
+<div class="card pad" style="text-align:center;color:var(--fg-faint);padding:56px">
+  No image-CVE data for <code>{{ cluster }}</code>. Run
+  <code>python manage.py poll_kubescape {{ cluster }} --kubeconfig ~/.kube/{{ cluster }}</code>.
+</div>
+{% else %}
+
+<div class="stat-row mh-roll">
+  <div class="stat"><div class="n" style="color:var(--crit)">{{ posture.cve_critical_unique }}</div><div class="l">Critical</div><div class="stat-sub">{{ posture.cve_critical }} across containers</div></div>
+  <div class="stat"><div class="n" style="color:var(--high)">{{ posture.cve_high_unique }}</div><div class="l">High</div><div class="stat-sub">{{ posture.cve_high }} across containers</div></div>
+  <div class="stat"><div class="n">{{ posture.cve_images }}</div><div class="l">Distinct images</div></div>
+  <div class="stat"><div class="n">{{ posture.cve_workloads }}</div><div class="l">Containers scanned</div></div>
+</div>
+
+<p class="cve-note">Counts are <strong>unique per image</strong> — fix the image once and every workload running it improves. The container totals beside them show exposure (the same image counted per place it runs).</p>
+
+<section class="m-panel">
+  <div class="m-panel-head"><div><div class="m-panel-title">Worst images</div><div class="m-panel-sub">critical CVEs per distinct image</div></div></div>
+  <div class="hbars">
+    {% for b in bars %}
+    <div class="hbar-row static">
+      <span class="hbar-label mono" title="{{ b.label }}">{{ b.label }}</span>
+      <span class="hbar-track"><span class="hbar-fill c-crit" style="width:{{ b.pct }}%"></span></span>
+      <span class="hbar-n">{{ b.n }}</span>
+    </div>
+    {% empty %}<div class="hbar-empty">No critical CVEs in running images.</div>{% endfor %}
+  </div>
+</section>
+
+<form class="find-bar" method="get">
+  <div class="find-group"><label>Has</label>
+    <select name="severity"><option value="">All images</option>
+      <option value="critical" {% if active_sev == 'critical' %}selected{% endif %}>Critical CVEs</option>
+      <option value="high" {% if active_sev == 'high' %}selected{% endif %}>High CVEs</option>
+    </select></div>
+  <div class="find-search">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+    <input type="text" name="q" value="{{ q }}" placeholder="image name…" autocomplete="off">
+  </div>
+  <button type="submit" class="run-btn find-apply">Apply</button>
+</form>
+
+<div class="pick-note">Showing {{ shown }} of {{ total_images }} image{{ total_images|pluralize }} (worst first).</div>
+
+<div class="card">
+  <table class="grid">
+    <thead><tr><th>Image</th><th class="num">Critical</th><th class="num">High</th><th class="num">Medium</th><th class="num">Low</th><th class="num">Workloads</th><th class="num">NS</th></tr></thead>
+    <tbody>
+      {% for iv in rows %}
+      <tr>
+        <td class="mono img-cell" title="{{ iv.image }}">{{ iv.image }}</td>
+        <td class="num">{% if iv.critical %}<span class="cve-crit">{{ iv.critical }}</span>{% else %}<span class="dim">0</span>{% endif %}</td>
+        <td class="num">{% if iv.high %}<span class="cve-high">{{ iv.high }}</span>{% else %}<span class="dim">0</span>{% endif %}</td>
+        <td class="num dim">{{ iv.medium }}</td>
+        <td class="num dim">{{ iv.low }}</td>
+        <td class="num dim">{{ iv.workloads }}</td>
+        <td class="num dim">{{ iv.namespaces }}</td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="7">No images match these filters.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

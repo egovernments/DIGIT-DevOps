@@ -1,0 +1,85 @@
+{% extends "scanner/base.html" %}
+{% block title %}Onboarding · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb"><a href="{% url 'overview' %}">Home</a><span>/</span>onboarding</div>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Onboarding</h1>
+    <p class="page-desc">Bring a repository into the Trivy build pipeline and track which repos are scanning live.</p>
+  </div>
+</div>
+
+<div class="stat-row stat-row-4">
+  <div class="stat"><div class="n">{{ total }}</div><div class="l">Registered</div></div>
+  <div class="stat"><div class="n" style="color:#4ec488">{{ live|length }}</div><div class="l">Scanning live</div></div>
+  <div class="stat"><div class="n" style="color:var(--med)">{{ in_progress|length }}</div><div class="l">In progress</div></div>
+  <div class="stat"><div class="n">{{ pending|length }}</div><div class="l">Not onboarded</div></div>
+</div>
+
+<div class="ob-grid">
+  <div class="card pad">
+    <div class="card-head"><span>Register a repository</span></div>
+    <form method="post" class="ob-form">
+      {% csrf_token %}
+      <div class="field">
+        <label><span class="step">1</span> Organization</label>
+        <input type="text" name="organization" value="{{ default_org }}" class="ob-input" required>
+      </div>
+      <div class="field">
+        <label><span class="step">2</span> Repository</label>
+        <input type="text" name="repository" placeholder="e.g. health-campaign-services" class="ob-input" required>
+      </div>
+      <div class="field">
+        <label><span class="step">3</span> Pipeline <span class="muted">(optional)</span></label>
+        <input type="text" name="pipeline" placeholder="reusable-build engine" class="ob-input">
+      </div>
+      <button type="submit" class="run-btn">Register repository</button>
+      <p class="field-hint">Registering marks the repo <b>in&nbsp;progress</b>. It flips to <b>live</b> automatically on the first build the poller reads from its gh-pages Trivy data.</p>
+    </form>
+  </div>
+
+  <div class="card pad ob-recipe">
+    <div class="card-head"><span>What onboarding does</span></div>
+    <ol class="ob-steps">
+      <li><b>Commit the Build setup.</b> The “Build — Setup” scaffolder adds <code>code-build.yaml</code> and the Trivy dashboard workflow, and publishes a gh-pages data branch.</li>
+      <li><b>Grant the App bypass.</b> Add the <code>digit-devops-workflows</code> App to the branch ruleset so Setup can commit on protected branches.</li>
+      <li><b>Scan on every build.</b> Each build writes code + image Trivy results to gh-pages; this dashboard polls them every 30&nbsp;min — no push needed.</li>
+    </ol>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="estate-head"><b>Estate status</b><span class="estate-sub">{{ total }} repositor{{ total|pluralize:"y,ies" }}</span></div>
+  <table class="grid">
+    <thead><tr><th>Repository</th><th>Status</th><th class="right">Services</th><th class="right">Action</th></tr></thead>
+    <tbody>
+      {% for c in live %}
+      <tr>
+        <td class="name-cell"><a href="{% url 'repo' c.repo.organization.name c.repo.name %}">{{ c.repo.organization.name }}/{{ c.repo.name }}</a></td>
+        <td><span class="badge live">Scanning live</span></td>
+        <td class="right">{{ c.services }}</td>
+        <td class="right"><a class="tool-link" href="{% url 'repo_metrics' c.repo.organization.name c.repo.name %}">Metrics →</a></td>
+      </tr>
+      {% endfor %}
+      {% for c in in_progress %}
+      <tr>
+        <td class="name-cell"><a href="{% url 'repo' c.repo.organization.name c.repo.name %}">{{ c.repo.organization.name }}/{{ c.repo.name }}</a></td>
+        <td><span class="badge in_progress">In progress</span></td>
+        <td class="right">{{ c.services }}</td>
+        <td class="right"><a class="tool-link" href="{% url 'build' c.repo.organization.name c.repo.name %}">Build →</a></td>
+      </tr>
+      {% endfor %}
+      {% for c in pending %}
+      <tr>
+        <td class="name-cell repo-off">{{ c.repo.organization.name }}/{{ c.repo.name }}</td>
+        <td><span class="badge not_onboarded">Not onboarded</span></td>
+        <td class="right muted">{{ c.services }}</td>
+        <td class="right"><a class="tool-link" href="https://github.com/{{ c.repo.organization.name }}/{{ c.repo.name }}/actions" target="_blank" rel="noopener">Run Setup ↗</a></td>
+      </tr>
+      {% endfor %}
+      {% if not total %}<tr class="emptyrow"><td colspan="4">No repositories registered yet.</td></tr>{% endif %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

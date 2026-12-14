@@ -1,0 +1,138 @@
+{% extends "scanner/base.html" %}
+{% block title %}{{ repository.name }} · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb">
+  <a href="{% url 'overview' %}">Home</a><span>/</span>
+  <a href="{% url 'org' repository.organization.name %}">{{ repository.organization.name }}</a><span>/</span>
+  {{ repository.name }}
+</div>
+
+<div class="page-head">
+  <div class="ci-id">
+    <span class="ci-avatar">{{ repository.name|slice:":2"|upper }}</span>
+    <div>
+      <div class="ci-kicker">Continuous Integration</div>
+      <div class="ci-repo">{{ repository.organization.name }}/{{ repository.name }}</div>
+    </div>
+  </div>
+  {% include "scanner/_branchswitch.html" %}
+</div>
+
+<div class="hero-card">
+  <div class="hero-main">
+    <div class="hero-eyebrow">Build &amp; secure pipeline</div>
+    <h1 class="hero-h1">Build and secure<br>every service</h1>
+    <p class="hero-sub">Dispatch an image build from any branch or tag, watch runs live, and
+      read the Trivy code &amp; image scans per service. The gated branch blocks a push on any CRITICAL finding.</p>
+    <div class="hero-actions">
+      {% if can_build %}
+      <a class="btn-primary" href="{% url 'build' repository.organization.name repository.name %}">▶ Run a build</a>
+      {% else %}
+      <span class="btn-primary" style="opacity:.45;pointer-events:none;cursor:not-allowed" title="{% if not dispatch_enabled %}Dispatch disabled in preview{% elif not oauth_user %}Sign in with GitHub to build{% else %}{{ oauth_user }} has no build access to this repo{% endif %}">▶ Run a build</span>
+      {% endif %}
+      <a class="btn-ghost" href="{% url 'repo_security' repository.organization.name repository.name %}?branch={{ branch }}">View security report →</a>
+    </div>
+  </div>
+  <div class="hero-gauge">
+    {% if stat_secured is not None %}
+    <div class="ring {{ stat_secured_band }}" style="--pct: {{ stat_secured }}">
+      <div class="ring-face">
+        <b>{{ stat_secured }}<small>%</small></b>
+        <span>secured</span>
+      </div>
+    </div>
+    <div class="ring-cap">{{ stat_clean }} of {{ stat_services }} services clean</div>
+    {% else %}
+    <div class="ring ring-empty"><div class="ring-face"><b>—</b><span>no scans</span></div></div>
+    {% endif %}
+  </div>
+</div>
+
+<div class="hcards">
+  <div class="hcard">
+    <div class="hcard-l">Last build</div>
+    {% if last_build %}
+      <div class="hcard-v"><span class="dot {{ last_build.verdict.key }}"></span>{{ last_build.service.name }}</div>
+      <div class="hcard-s">{{ branch }} · {{ last_build.verdict.label|lower }}{% if last_build.service.last_scan %} · {{ last_build.service.last_scan|timesince }} ago{% endif %}</div>
+    {% else %}<div class="hcard-v muted">—</div><div class="hcard-s">no runs yet</div>{% endif %}
+  </div>
+  <div class="hcard">
+    <div class="hcard-l">Builds blocked</div>
+    <div class="hcard-v {% if stat_blocked %}crit-text{% endif %}">{{ stat_blocked }}</div>
+    <div class="hcard-s">a CRITICAL finding gates the push</div>
+  </div>
+  <div class="hcard">
+    <div class="hcard-l">Services scanned</div>
+    <div class="hcard-v">{{ stat_services }}</div>
+    <div class="hcard-s">code + image, every build</div>
+  </div>
+  <div class="hcard">
+    <div class="hcard-l">Branch</div>
+    <div class="hcard-v mono-v">{{ branch }}</div>
+    <div class="hcard-s">{{ branches|length }} branch{{ branches|length|pluralize:"es" }} tracked</div>
+  </div>
+</div>
+
+<div class="ci-grid">
+  <div class="ci-left">
+    <div class="section-label">Tools</div>
+    {% if can_build %}
+    <a class="tool-cta" href="{% url 'build' repository.organization.name repository.name %}">
+      <span class="tool-cta-icon">▶</span>
+      <div class="tool-cta-body">
+        <div class="tool-cta-title">Code Build</div>
+        <div class="tool-cta-desc">Pick a branch or tag and a service, see exactly what gets built, and dispatch — no YAML. Runs the Trivy gate first.</div>
+      </div>
+      <span class="tool-cta-btn">Run a build →</span>
+    </a>
+    {% else %}
+    <div class="tool-cta" style="opacity:.5;cursor:not-allowed" title="{% if not dispatch_enabled %}Dispatch disabled in preview{% elif not oauth_user %}Sign in with GitHub to build{% else %}{{ oauth_user }} has no build access to this repo{% endif %}">
+      <span class="tool-cta-icon">▶</span>
+      <div class="tool-cta-body">
+        <div class="tool-cta-title">Code Build</div>
+        <div class="tool-cta-desc">Pick a branch or tag and a service, see exactly what gets built, and dispatch — no YAML. Runs the Trivy gate first.</div>
+      </div>
+      <span class="tool-cta-btn">Run a build →</span>
+    </div>
+    {% endif %}
+    <div class="tool-row">
+      <a class="tool-card" href="{% url 'repo_security' repository.organization.name repository.name %}?branch={{ branch }}">
+        <span class="tool-ic">🛡</span>
+        <div class="tool-card-title">Security</div>
+        <div class="tool-card-desc">Trivy code and image reports per service, with a weighted secured score and per-branch gates.</div>
+        <div class="tool-link">View the dashboard →</div>
+      </a>
+      <a class="tool-card" href="https://github.com/{{ repository.organization.name }}/{{ repository.name }}/actions" target="_blank" rel="noopener">
+        <span class="tool-ic">✓</span>
+        <div class="tool-card-title">Workflow runs <span class="ext">↗</span></div>
+        <div class="tool-card-desc">Every GitHub Actions run for this repository — Code Build, Setup, and the rest.</div>
+        <div class="tool-link">Open the Actions tab →</div>
+      </a>
+    </div>
+    <a class="tool-card wide" href="https://github.com/{{ repository.organization.name }}/{{ repository.name }}" target="_blank" rel="noopener">
+      <span class="tool-ic">▤</span>
+      <div class="tool-card-title">Repository <span class="ext">↗</span></div>
+      <div class="tool-card-desc">Source, build config, and the workflow definitions that power this CI.</div>
+    </a>
+  </div>
+
+  <div class="ci-right">
+    <div class="activity">
+      <div class="activity-head"><span>Recent activity</span><span class="live-tag">LIVE</span></div>
+      {% for r in recent %}
+      <a class="activity-row" href="{% url 'service' repository.organization.name repository.name r.service.name %}?branch={{ branch }}">
+        <span class="dot {{ r.verdict.key }}"></span>
+        <div class="activity-body">
+          <div class="activity-name">{{ r.service.name }}</div>
+          <div class="activity-sub">{{ branch }}{% if r.service.last_scan %} · {{ r.service.last_scan|timesince }} ago{% endif %}</div>
+        </div>
+        {% if r.score.pct is not None %}<span class="score {{ r.score.band }} tiny"><b>{{ r.score.pct }}%</b></span>{% endif %}
+      </a>
+      {% empty %}
+      <div class="activity-row muted">No scans yet.</div>
+      {% endfor %}
+      <a class="activity-foot" href="{% url 'repo_security' repository.organization.name repository.name %}?branch={{ branch }}">Open the dashboard →</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

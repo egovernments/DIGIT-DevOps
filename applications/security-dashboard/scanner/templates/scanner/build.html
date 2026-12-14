@@ -1,0 +1,393 @@
+{% extends "scanner/base.html" %}
+{% block title %}Code Build · {{ repository.name }}{% endblock %}
+{% block content %}
+<div class="ci-head">
+  <div class="ci-id">
+    <span class="ci-avatar cb">CB</span>
+    <div>
+      <div class="ci-kicker">Code Build</div>
+      <div class="ci-repo">{{ org }}/{{ repo }}</div>
+    </div>
+  </div>
+  <div class="ci-head-right">
+    {% if oauth_user %}<span class="pill-btn ghost">@{{ oauth_user }}</span>{% endif %}
+    <a class="pill-btn" href="{% url 'repo' org repo %}"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 4l-4 4 4 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg> Home</a>
+  </div>
+</div>
+
+{% if not dispatch_enabled %}
+<div class="notice">
+  <b>Preview mode.</b> Build dispatch is disabled until GitHub login (oauth2-proxy) is enabled and
+  your repository build access is verified. You can browse branches, tags, modules and recent runs below.
+</div>
+{% elif not oauth_user %}
+<div class="notice">
+  <b>Sign in required.</b> Sign in with GitHub to run a build. You can browse branches, tags, modules and recent runs below.
+</div>
+{% elif not can_build %}
+<div class="notice">
+  <b>No build access.</b> <span class="mono">{{ oauth_user }}</span> does not have write access to
+  <span class="mono">{{ org }}/{{ repo }}</span>, so build dispatch is disabled. Ask a repo admin for write
+  access. You can still browse branches, tags, modules and recent runs below.
+</div>
+{% endif %}
+
+<div class="ci-grid build">
+  <div class="card pad">
+    <div class="card-head"><span>Trigger a build</span><span class="muted mono">WORKFLOW_DISPATCH</span></div>
+
+    <div class="field">
+      <label><span class="step">1</span> Branch or tag</label>
+      <div class="combo" id="branchCombo">
+        <button type="button" class="combo-btn" id="branchBtn">
+          <span id="branchValue" class="muted">loading…</span><svg class="chev" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="combo-pop" id="branchPop" hidden>
+          <div class="combo-seg" id="refKind" role="tablist">
+            <button type="button" class="combo-seg-opt active" data-kind="branches">Branches <span class="seg-n" id="nBranches"></span></button>
+            <button type="button" class="combo-seg-opt" data-kind="tags">Tags <span class="seg-n" id="nTags"></span></button>
+          </div>
+          <input type="text" id="branchSearch" placeholder="Search branches…" autocomplete="off">
+          <div class="combo-list" id="branchList"></div>
+        </div>
+      </div>
+      <div class="field-hint">Modules and services are read live from this ref's build config.</div>
+    </div>
+
+    <div class="field">
+      <label>Scope</label>
+      <div class="toggle" id="scope">
+        <button type="button" class="toggle-opt active" data-scope="single"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.5" y="3.4" width="11" height="2" rx="1"/><rect x="2.5" y="7" width="11" height="2" rx="1"/><rect x="2.5" y="10.6" width="7" height="2" rx="1"/></svg> Single service</button>
+        <button type="button" class="toggle-opt" data-scope="all"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="2.5" y="2.5" width="4.6" height="4.6" rx="1.2"/><rect x="8.9" y="2.5" width="4.6" height="4.6" rx="1.2"/><rect x="2.5" y="8.9" width="4.6" height="4.6" rx="1.2"/><rect x="8.9" y="8.9" width="4.6" height="4.6" rx="1.2"/></svg> All services</button>
+      </div>
+    </div>
+
+    <div class="field" id="moduleField">
+      <label><span class="step">2</span> Module</label>
+      <div class="combo" id="moduleCombo">
+        <button type="button" class="combo-btn" id="moduleBtn">
+          <span id="moduleValue" class="muted">loading…</span><svg class="chev" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="combo-pop" id="modulePop" hidden>
+          <input type="text" id="moduleSearch" placeholder="Search modules…" autocomplete="off">
+          <div class="combo-list" id="moduleList"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="field" id="serviceField">
+      <label><span class="step">3</span> Service</label>
+      <div class="combo" id="serviceCombo">
+        <button type="button" class="combo-btn" id="serviceBtn" disabled>
+          <span id="serviceValue" class="muted">Select module first</span><svg class="chev" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <div class="combo-pop" id="servicePop" hidden>
+          <input type="text" id="serviceSearch" placeholder="Search services…" autocomplete="off">
+          <div class="combo-list" id="serviceList"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="preview" id="preview">Select a service to see what will be built.</div>
+
+    <div class="run-row">
+      <button class="run-btn" id="runBtn" {% if not can_build %}disabled{% endif %}><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 3.3l7.5 4.7L5 12.7z"/></svg> Run build</button>
+      <span class="muted" id="runHint">{% if can_build %}Pick a module and service{% elif not dispatch_enabled %}Dispatch disabled in preview{% elif not oauth_user %}Sign in with GitHub to build{% else %}No build access to this repo{% endif %}</span>
+    </div>
+  </div>
+
+  <div class="card pad">
+    <div class="card-head"><span>Recent runs</span><span class="runs-meta mono" id="runsMeta">CODE BUILD</span></div>
+    <div class="runs" id="runs"><div class="runs-skel"><span></span><span></span><span></span><span></span></div></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const org = "{{ org }}", repo = "{{ repo }}";
+  const urls = {
+    refs: "{% url 'build_refs' org repo %}",
+    runs: "{% url 'build_runs' org repo %}",
+    config: "{% url 'build_config' org repo %}",
+    dispatch: "{% url 'build_dispatch' org repo %}",
+  };
+  let defaultBranch = "{{ default_branch }}", branches = [], tags = [], config = {};
+  let ref = defaultBranch, scope = 'single', refKind = 'branches';
+  const $ = id => document.getElementById(id);
+  const branchPop = $('branchPop'), branchList = $('branchList'), branchSearch = $('branchSearch');
+
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+  // ---- remembered form state (per repo) ----
+  const SKEY = 'cb:' + "{{ org }}/{{ repo }}";
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(SKEY) || '{}') || {}; } catch(e){ saved = {}; }
+  let pendingRestore = true;
+  function saveState(){
+    try { localStorage.setItem(SKEY, JSON.stringify({
+      ref: ref, scope: scope, module: selModule, service: (selSvc ? selSvc.job : '') })); } catch(e){}
+  }
+  function applyScope(sc){
+    scope = sc === 'all' ? 'all' : 'single';
+    document.querySelectorAll('#scope .toggle-opt').forEach(x => x.classList.toggle('active', x.dataset.scope === scope));
+    const dim = scope === 'all';
+    $('moduleField').style.opacity = dim?.45:1; $('moduleField').style.pointerEvents = dim?'none':'';
+    $('serviceField').style.opacity = dim?.45:1; $('serviceField').style.pointerEvents = dim?'none':'';
+    updatePreview();
+  }
+  function restoreSelections(){
+    if (!pendingRestore) return;
+    pendingRestore = false;
+    if (scope === 'all') return;
+    if (saved.module && config[saved.module]){
+      selectModule(saved.module);
+      if (saved.service){
+        const idx = (config[saved.module]||[]).findIndex(s => s.job === saved.service);
+        if (idx >= 0) selectService(idx);
+      }
+    }
+  }
+
+  // default + develop/master/main pinned on top (only when they actually exist)
+  var PERMANENT = ['develop','master','main'];
+  var PIN_SVG = '<span class="pin" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 2h6a1 1 0 0 1 .7 1.7L14 5.4V10l3 2.3a1 1 0 0 1-.6 1.8H13v6l-1 2-1-2v-6H7.6a1 1 0 0 1-.6-1.8L10 10V5.4L8.3 3.7A1 1 0 0 1 9 2z"/></svg></span>';
+  function orderBranches(all){
+    var pins = [];
+    [defaultBranch].concat(PERMANENT).forEach(function(v){
+      if (v && all.indexOf(v) >= 0 && pins.indexOf(v) < 0) pins.push(v); });
+    var rest = all.filter(function(b){ return pins.indexOf(b) < 0; }).sort(function(a,b){ return a.localeCompare(b); });
+    return { pins: pins, ordered: pins.concat(rest) };
+  }
+  function setKind(k){
+    refKind = k;
+    document.querySelectorAll('#refKind .combo-seg-opt').forEach(x =>
+      x.classList.toggle('active', x.dataset.kind === k));
+    branchSearch.placeholder = k === 'tags' ? 'Search tags…' : 'Search branches…';
+    renderBranchList(branchSearch.value);
+  }
+  function renderBranchList(q){
+    const needle = (q||'').trim().toLowerCase();
+    if (refKind === 'tags'){
+      const rows = tags.filter(t => !needle || t.toLowerCase().includes(needle));
+      branchList.innerHTML = rows.length ? rows.map(t =>
+        `<div class="combo-opt${t===ref?' sel':''}" data-ref="${esc(t)}"><span class="nm">${esc(t)}</span></div>`
+      ).join('') : `<div class="combo-empty">No tags match “${esc(q)}”.</div>`;
+    } else {
+      const o = orderBranches(branches), pins = o.pins;
+      const rows = o.ordered.filter(b => !needle || b.toLowerCase().includes(needle));
+      if (!rows.length){
+        branchList.innerHTML = `<div class="combo-empty">No branches match “${esc(q)}”.</div>`;
+      } else {
+        let html = '', sepDone = false;
+        rows.forEach(function(b){
+          const isPin = pins.indexOf(b) >= 0;
+          if (!isPin && !sepDone && pins.length && !needle){ html += '<div class="combo-sep"></div>'; sepDone = true; }
+          const df = b===defaultBranch ? '<span class="df">default</span>' : '';
+          html += `<div class="combo-opt${isPin?' pinned':''}${b===ref?' sel':''}" data-ref="${esc(b)}">`+
+            `<span class="nm">${esc(b)}</span>${df}${isPin?PIN_SVG:''}</div>`;
+        });
+        branchList.innerHTML = html;
+      }
+    }
+    branchList.querySelectorAll('.combo-opt').forEach(el => el.onclick = () => selectRef(el.dataset.ref));
+  }
+  function openPop(o){
+    branchPop.hidden = !o;
+    if(o){
+      // open on the segment the current ref belongs to
+      setKind(tags.includes(ref) && !branches.includes(ref) ? 'tags' : 'branches');
+      branchSearch.value=''; renderBranchList(''); branchSearch.focus();
+    }
+  }
+  document.querySelectorAll('#refKind .combo-seg-opt').forEach(b =>
+    b.onclick = () => setKind(b.dataset.kind));
+  $('branchBtn').onclick = () => openPop(branchPop.hidden);
+  branchSearch.oninput = () => renderBranchList(branchSearch.value);
+  document.addEventListener('click', e => { if(!$('branchCombo').contains(e.target)) openPop(false); });
+
+  function setBranchLabel(){
+    $('branchValue').classList.remove('muted');
+    $('branchValue').innerHTML = esc(ref) + (ref===defaultBranch?' <span class="muted">(default)</span>':'');
+  }
+
+  async function loadConfig(){
+    try{ config = await (await fetch(urls.config + '?ref=' + encodeURIComponent(ref))).json(); }
+    catch(e){ config = {}; }
+    fillModules();
+    restoreSelections();
+  }
+  async function selectRef(r){ ref = r; setBranchLabel(); openPop(false); await loadConfig(); saveState(); }
+
+  const REG = "{{ registry_namespace }}";
+  let selModule = '', selSvc = null;   // config[module] = [{job,image,work_dir,dockerfile,db_image,db_work_dir}]
+
+  // ---- Module combo ----
+  function fillModules(){
+    selModule=''; selSvc=null;
+    const mods = Object.keys(config);
+    $('moduleValue').textContent = mods.length ? 'Select module…' : 'No modules in this ref';
+    $('moduleValue').classList.add('muted');
+    renderModuleList('');
+    $('serviceBtn').disabled = true;
+    $('serviceValue').textContent = 'Select module first'; $('serviceValue').classList.add('muted');
+    $('serviceList').innerHTML = '';
+    updatePreview();
+  }
+  function renderModuleList(q){
+    const needle=(q||'').trim().toLowerCase();
+    const mods = Object.keys(config).sort().filter(m => !needle || m.toLowerCase().includes(needle));
+    $('moduleList').innerHTML = mods.length ? mods.map(m =>
+      `<div class="combo-opt${m===selModule?' sel':''}" data-mod="${esc(m)}">`+
+      `<span class="nm">${esc(m)}</span><span class="cnt">${config[m].length}</span></div>`
+    ).join('') : `<div class="combo-empty">No modules match “${esc(q)}”.</div>`;
+    $('moduleList').querySelectorAll('.combo-opt').forEach(el => el.onclick = () => selectModule(el.dataset.mod));
+  }
+  function selectModule(m){
+    selModule=m; selSvc=null;
+    $('moduleValue').textContent=m; $('moduleValue').classList.remove('muted');
+    $('modulePop').hidden=true;
+    $('serviceBtn').disabled=false;
+    $('serviceValue').textContent='Select service…'; $('serviceValue').classList.add('muted');
+    renderServiceList('');
+    updatePreview();
+    saveState();
+  }
+
+  // ---- Service combo (job → image mapping) ----
+  function renderServiceList(q){
+    const needle=(q||'').trim().toLowerCase();
+    const all = config[selModule]||[];
+    const rows = all.map((s,i)=>({s,i})).filter(({s}) =>
+      !needle || s.job.toLowerCase().includes(needle) || (s.image||'').toLowerCase().includes(needle));
+    $('serviceList').innerHTML = rows.length ? rows.map(({s,i}) =>
+      `<div class="combo-opt${selSvc&&selSvc.job===s.job?' sel':''}" data-idx="${i}">`+
+      `<span class="nm">${esc(s.job)}</span>`+
+      (s.image && s.image!==s.job ? `<span class="svc-map"><span class="arrow">→</span>${esc(s.image)}</span>` : '')+
+      `</div>`
+    ).join('') : `<div class="combo-empty">No services match “${esc(q)}”.</div>`;
+    $('serviceList').querySelectorAll('.combo-opt').forEach(el =>
+      el.onclick = () => selectService(parseInt(el.dataset.idx,10)));
+  }
+  function selectService(i){
+    selSvc = (config[selModule]||[])[i] || null;
+    if (selSvc){
+      $('serviceValue').innerHTML = esc(selSvc.job) +
+        (selSvc.image && selSvc.image!==selSvc.job ? ` <span class="muted">→ ${esc(selSvc.image)}</span>` : '');
+      $('serviceValue').classList.remove('muted');
+    }
+    $('servicePop').hidden=true;
+    updatePreview();
+    saveState();
+  }
+
+  // ---- Scope toggle ----
+  document.querySelectorAll('#scope .toggle-opt').forEach(b => b.onclick = function(){
+    applyScope(this.dataset.scope); saveState();
+  });
+
+  // ---- Preview card ----
+  function row(k,v,cls){ return `<div class="pv-row"><span class="pv-k">${k}</span><span class="pv-v mono ${cls||''}">${esc(v)}</span></div>`; }
+  function updatePreview(){
+    const p=$('preview');
+    if (scope==='all'){ p.className='preview'; p.textContent = `Build ALL services on ${ref}. Trivy gate runs per service.`; return; }
+    if (!selModule || !selSvc){ p.className='preview'; p.textContent = 'Select a service to see what will be built.'; return; }
+    const s=selSvc, tag = `${esc(ref)}-&lt;short-sha&gt;`, img = `${REG}/${esc(s.image)}:${tag}`;
+    let rows = row('Work Directory', s.work_dir || '—');
+    if (s.dockerfile)   rows += row('Dockerfile', s.dockerfile);
+    if (s.db_work_dir)  rows += row('DB Work Directory', s.db_work_dir);
+    if (s.db_image)     rows += row('DB Image', `${REG}/${s.db_image}:${ref}-<short-sha>`, 'img');
+    const note = (s.image && s.image!==s.job)
+      ? `<div class="pv-note">Folder <b>${esc(s.job)}</b> builds image <b>${esc(s.image)}</b> — the engine dispatches on the image-name.</div>` : '';
+    p.className='preview pv';
+    p.innerHTML =
+      `<div class="pv-head"><span class="dot passed"></span><span class="pv-img mono">${img}</span>`+
+      `<button type="button" class="pv-copy" data-copy="${img}" title="Copy image reference">⧉</button></div>`+
+      `<div class="pv-rows">${rows}</div>${note}`;
+    const cp=p.querySelector('.pv-copy');
+    if (cp) cp.onclick = () => { if(navigator.clipboard) navigator.clipboard.writeText(cp.dataset.copy)
+      .then(()=>{ cp.textContent='✓'; setTimeout(()=>cp.textContent='⧉',1200); }).catch(()=>{}); };
+  }
+
+  // ---- combo open/close wiring (module + service) ----
+  function wireCombo(comboId, btnId, popId, searchId, render){
+    $(btnId).onclick = () => {
+      if ($(btnId).disabled) return;
+      const open = $(popId).hidden;
+      $('modulePop').hidden=true; $('servicePop').hidden=true;
+      $(popId).hidden = !open;
+      if (!$(popId).hidden){ $(searchId).value=''; render(''); $(searchId).focus(); }
+    };
+    $(searchId).oninput = () => render($(searchId).value);
+    document.addEventListener('click', e => { if(!$(comboId).contains(e.target)) $(popId).hidden=true; });
+  }
+  wireCombo('moduleCombo','moduleBtn','modulePop','moduleSearch', renderModuleList);
+  wireCombo('serviceCombo','serviceBtn','servicePop','serviceSearch', renderServiceList);
+  $('runBtn').onclick = function(){
+    {% if not can_build %}return;{% endif %}
+    const body = { ref, inputs: scope==='all' ? {scope:'all'}
+      : { module:selModule, service:(selSvc?selSvc.image:''), job:(selSvc?selSvc.job:'') } };
+    fetch(urls.dispatch, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})
+      .then(r=>r.json()).then(d=>{
+        $('runHint').textContent = d.detail || 'done';
+        if(d.reauth){  // stale GitHub session: one-click sign-out+in for a fresh token
+          $('runHint').textContent = 'Session expired — re-authenticating…';
+          setTimeout(()=>{ location.href = '/oauth2/sign_out?rd=' + encodeURIComponent(location.pathname); }, 900);
+        } else if(d.ref){  // dispatched: nudge until the new run registers; auto-refresh then takes over
+          [2500, 6000, 10000].forEach(t => setTimeout(()=>loadRuns(true), t));
+        }
+      });
+  };
+
+  // ---- async loads (page already rendered) ----
+  fetch(urls.refs).then(r=>r.json()).then(d=>{
+    defaultBranch = d.default || defaultBranch; branches = d.branches||[]; tags = d.tags||[];
+    $('nBranches').textContent = branches.length; $('nTags').textContent = tags.length;
+    if (saved.ref && (branches.includes(saved.ref) || tags.includes(saved.ref))) ref = saved.ref;
+    if (!branches.includes(ref) && !tags.includes(ref)) ref = defaultBranch;
+    if (saved.scope === 'all') applyScope('all');
+    setBranchLabel(); loadConfig();
+  }).catch(()=>{ $('branchValue').textContent = defaultBranch; loadConfig(); });
+
+  const dotCls = s => ({success:'passed',failure:'failed',cancelled:'cancel',skipped:'skip',
+                        in_progress:'run',queued:'run'}[s]||'none');
+  const ago = iso => {
+    if(!iso) return '';
+    const s = Math.max(1, Math.floor((Date.now()-new Date(iso))/1000));
+    const [v,u] = s<60?[s,'s']:s<3600?[Math.floor(s/60),'m']:s<86400?[Math.floor(s/3600),'h']:
+                  s<2592000?[Math.floor(s/86400),'d']:[Math.floor(s/2592000),'mo'];
+    return v+u+' ago';
+  };
+  const fmtDur = sec => { if(!sec) return ''; const m=Math.floor(sec/60), s=sec%60; return m?`${m}m ${s}s`:`${s}s`; };
+  const runTitle = n => { n=n||''; const i=n.indexOf('·'); return (i>=0?n.slice(i+1):n).trim() || 'Build'; };
+
+  function loadRuns(fresh){
+    return fetch(urls.runs + (fresh?'?fresh=1':''), {cache:'no-store'}).then(r=>r.json()).then(d=>{
+      const runs = d.runs||[];
+      const ok = runs.filter(r=>r.status==='success').length;
+      $('runsMeta').textContent = runs.length ? `${runs.length} runs · ${ok} passed` : 'CODE BUILD';
+      $('runs').innerHTML = runs.length ? runs.map(run => {
+        const meta = [run.sha, ago(run.created_at), fmtDur(run.duration)].filter(Boolean).join(' · ');
+        return `<a class="run-card" href="${esc(run.url)}" target="_blank" rel="noopener">`+
+          `<span class="dot ${dotCls(run.status)}"></span>`+
+          `<div class="run-body"><div class="run-name">${esc(runTitle(run.name))}</div>`+
+          `<div class="run-sub">${esc(meta)}</div></div>`+
+          `<span class="run-status ${esc(run.status)}">${esc((run.status||'—').replace('_',' ').toUpperCase())}</span>`+
+          `<svg class="run-go" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>`;
+      }).join('') : '<div class="runs-empty">No Code Build runs yet on this repository.</div>';
+      ensureAutoRefresh(runs);
+      return runs;
+    }).catch(()=>{ $('runs').innerHTML = '<div class="runs-empty">GitHub not reachable.</div>'; return []; });
+  }
+  // live status: keep refreshing while any run is active, stop once all settle
+  const REFRESH_MS = 15000;
+  let autoTimer = null;
+  const hasActive = runs => !!(runs && runs.some(r => r.status === 'in_progress' || r.status === 'queued'));
+  function ensureAutoRefresh(runs){
+    if (autoTimer || !hasActive(runs)) return;
+    autoTimer = setTimeout(function tick(){
+      loadRuns(true).then(rr => { autoTimer = hasActive(rr) ? setTimeout(tick, REFRESH_MS) : null; });
+    }, REFRESH_MS);
+  }
+  loadRuns();
+})();
+</script>
+{% endblock %}

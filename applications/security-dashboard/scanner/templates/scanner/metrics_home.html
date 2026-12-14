@@ -1,0 +1,69 @@
+{% extends "scanner/base.html" %}
+{% block title %}Metrics &amp; Trends · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb"><a href="{% url 'overview' %}">Home</a><span>/</span>metrics</div>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Metrics &amp; Trends</h1>
+    <p class="page-desc">Security posture across every scanned repository on <code>{{ branch }}</code> · 6-month build history</p>
+  </div>
+  {% include "scanner/_branchswitch.html" %}
+</div>
+
+{% if not cards %}
+<div class="card pad" style="text-align:center;color:var(--fg-faint);padding:56px">
+  No build history yet. Metrics appear once the scanner has published builds on <code>master</code> or <code>develop</code>.
+</div>
+{% else %}
+
+<div class="mh-roll">
+  <div class="stat"><div class="n">{{ roll.repos }}</div><div class="l">Repositories</div></div>
+  <div class="stat">
+    <div class="n">{% if roll.secured is not None %}<span class="score {{ roll.band }}" style="font-size:inherit"><b style="font-size:26px">{{ roll.secured }}%</b></span>{% else %}—{% endif %}</div>
+    <div class="l">Avg secured</div>
+  </div>
+  <div class="stat"><div class="n">{{ roll.services }}</div><div class="l">Services</div></div>
+  <div class="stat"><div class="n">{{ roll.findings }}</div><div class="l">Open findings</div></div>
+  <div class="stat {% if roll.crit_high %}high{% endif %}"><div class="n">{{ roll.crit_high }}</div><div class="l">Critical + High</div></div>
+</div>
+
+<div class="mh-cards">
+  {% for c in cards %}
+  <a class="mh-card" href="{% url 'repo_metrics' c.repo.organization.name c.repo.name %}">
+    <div class="mh-card-top">
+      <div style="min-width:0">
+        <div class="mh-card-name" title="{{ c.repo.name }}">{{ c.repo.name }}</div>
+        <div class="mh-card-org">{{ c.repo.organization.name }} · {{ c.services }} service{{ c.services|pluralize }}</div>
+      </div>
+      <div class="mh-card-pct {{ c.band }}">
+        <b>{{ c.secured }}%</b>
+        {% if c.builds > 1 %}
+          {% if c.delta > 0 %}<span class="mh-delta up">▲ {{ c.delta }}</span>
+          {% elif c.delta < 0 %}<span class="mh-delta down">▼ {{ c.delta|slice:"1:" }}</span>
+          {% else %}<span class="mh-delta flat">no change</span>{% endif %}
+        {% endif %}
+      </div>
+    </div>
+
+    {% if c.spark %}
+    <svg class="mh-spark {{ c.band }}" viewBox="0 0 {{ c.spark.w }} {{ c.spark.h }}" preserveAspectRatio="none" aria-hidden="true">
+      <polygon class="spark-area" points="{{ c.spark.area }}"/>
+      <polyline class="spark-line" points="{{ c.spark.poly }}"/>
+      <circle class="spark-dot" cx="{{ c.spark.x }}" cy="{{ c.spark.y }}" r="3"/>
+    </svg>
+    {% else %}
+    <div class="mh-spark" style="display:grid;place-items:center;color:var(--fg-faint);font-size:12px">single build</div>
+    {% endif %}
+
+    <div class="mh-card-foot">
+      <div class="mh-stat"><span class="v {% if c.crit_high %}warn{% else %}ok{% endif %}">{{ c.crit_high }}</span><span class="k">Crit + High</span></div>
+      <div class="mh-stat"><span class="v">{{ c.total }}</span><span class="k">Open</span></div>
+      <div class="mh-stat"><span class="v">{{ c.builds }}</span><span class="k">Builds</span></div>
+      <span class="mh-card-go">View trends →</span>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

@@ -647,7 +647,9 @@ jobs:
           set -euo pipefail
           CFG=.scan-policy/gate-config.yaml
           KEY="$REPO/$SERVICE"
-          get(){ yq eval "(.overrides.\"$KEY\".$1 // .overrides.\"$REPO\".$1 // .default.$1)" "$CFG" 2>/dev/null; }
+          # First non-null of [service override, repo override, default] -- a list+select
+          # (not //) so an explicit `enforce: false` is honoured (// treats false as empty).
+          get(){ yq eval "[.overrides.\"$KEY\".$1, .overrides.\"$REPO\".$1, .default.$1] | map(select(. != null)) | .[0]" "$CFG" 2>/dev/null; }
           MIN=""; CW=""; IW=""; ENFORCE=""
           if [ -f "$CFG" ]; then
             MIN=$(get min_score); CW=$(get code_weight); IW=$(get image_weight); ENFORCE=$(get enforce)

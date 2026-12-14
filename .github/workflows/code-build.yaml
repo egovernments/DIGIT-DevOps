@@ -2,8 +2,8 @@
 # Delegates the build (+ Trivy code/image gate, cosign) to the central engine
 # (reusable-build.yaml) in this same repo. Dispatch builds by hand; a push to a
 # scanned branch that changes security-dashboard/ auto-builds (and auto-delivers
-# when DELIVERY_MODE=automatic). No gh-pages dashboard: findings stream to the
-# security dashboard + the private Azure Blob report store (publish_dashboard:false).
+# when DELIVERY_MODE=automatic). Findings stream to the security dashboard ingest
+# API + the private Azure Blob report store, and land in the job summary.
 name: Build — Code
 run-name: Build — Code · ${{ inputs.service }} (${{ inputs.build_branch }})
 
@@ -109,10 +109,9 @@ jobs:
       runs_on: ${{ vars.BUILD_RUNNER || 'ubuntu-latest' }}
       enable_trivy: true
       scan_branches: ${{ vars.TRIVY_SCAN_BRANCHES }}
-      # Standalone DevSecOps tool: no gh-pages dashboard. The Trivy CRITICAL gate
-      # still blocks the push; findings stream to the security dashboard ingest API
-      # and the private Azure Blob report store, and land in the job summary.
-      publish_dashboard: false
+      # The Trivy CRITICAL gate blocks the push; findings stream to the security
+      # dashboard ingest API and the private Azure Blob report store, and land in
+      # the job summary.
     secrets:
       DOCKER_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
       DOCKER_ACCESS_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}

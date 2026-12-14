@@ -17,8 +17,9 @@ COPY ${WORK_DIR}/ .
 RUN python manage.py collectstatic --noinput
 
 EXPOSE 8000
-ENV GUNICORN_WORKERS=3 GUNICORN_TIMEOUT=60 PORT=8000 RUN_MIGRATIONS=1 SYNC_ESTATE_ON_START=0
+ENV DJANGO_SETTINGS_MODULE=config.settings \
+    GUNICORN_WORKERS=3 GUNICORN_TIMEOUT=60 PORT=8000 RUN_MIGRATIONS=1 SYNC_ESTATE_ON_START=0
 RUN addgroup --system app && adduser --system --ingroup app app
 USER app
 
-CMD ["sh", "-c", "if [ \"$RUN_MIGRATIONS\" = \"1\" ]; then python manage.py migrate --noinput; fi && if [ \"$SYNC_ESTATE_ON_START\" = \"1\" ]; then python manage.py sync_estate || true; fi && exec gunicorn config.wsgi:application --bind 0.0.0.0:${PORT} --workers ${GUNICORN_WORKERS} --timeout ${GUNICORN_TIMEOUT} --access-logfile - --error-logfile -"]
+ENTRYPOINT ["python", "/app/docker-entrypoint.py"]

@@ -309,11 +309,12 @@ jobs:
           fi
           echo "Code scan passed for $SERVICE ($CRIT critical). Report: $REPORT"
 
-      # Fixable-only security score for the SOURCE scan. Only findings with a fix
-      # available (Trivy FixedVersion) penalize the score; un-fixable CVEs are
-      # counted separately and surfaced, but never drag the gate. Writes code-score.env
-      # (reused by the publish step) and exposes `pct` for the combined gate.
-      - name: Score code scan (fixable-only)
+      # Security score for the SOURCE scan. All findings penalize the score; the
+      # fixable (Trivy FixedVersion present) vs un-fixable split is still computed and
+      # surfaced so teams know which can be cleared by a version bump now vs which need
+      # a base-image change. Writes code-score.env (reused by the publish step) and
+      # exposes `pct` for the combined gate.
+      - name: Score code scan
         id: code_score
         if: ${{ !cancelled() && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
         run: |
@@ -328,15 +329,16 @@ jobs:
                 ($nf|map(select(.=="CRITICAL"))|length),($nf|map(select(.=="HIGH"))|length),
                 ($nf|map(select(.=="MEDIUM"))|length),($nf|map(select(.=="LOW"))|length),
                 ($nf|map(select(.=="UNKNOWN"))|length) ] | @tsv' code-scan.json)
-          PCT=$(awk -v c="$FC" -v h="$FH" -v m="$FM" -v l="$FL" -v u="$FU" -v s="$FS" 'BEGIN{
-            pen=c*10+h*3+m*1+l*0.5+u*0.5+s*5; v=100*(1-pen/(pen+14));
+          PCT=$(awk -v c="$FC" -v h="$FH" -v m="$FM" -v l="$FL" -v u="$FU" -v s="$FS" \
+                    -v nc="$UC" -v nh="$UH" -v nm="$UM" -v nl="$UL" -v nu="$UU" 'BEGIN{
+            pen=(c+nc)*10+(h+nh)*3+(m+nm)*1+(l+nl)*0.5+(u+nu)*0.5+s*5; v=100*(1-pen/(pen+14));
             if(v<0)v=0; if(v>100)v=100; printf "%.2f", v}')
           SCORE10=$(awk -v p="$PCT" 'BEGIN{v=int(p/10+0.5); if(v>10)v=10; print v}')
           { echo "FX_C=$FC FX_H=$FH FX_M=$FM FX_L=$FL FX_U=$FU FX_S=$FS"
             echo "NF_C=$UC NF_H=$UH NF_M=$UM NF_L=$UL NF_U=$UU"
             echo "PCT=$PCT"; echo "SCORE10=$SCORE10"; } > code-score.env
           echo "pct=$PCT" >> "$GITHUB_OUTPUT"
-          echo "- Code score (fixable-only): **${PCT}%** · fixable HIGH ${FH}, un-fixable HIGH ${UH}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Code score: **${PCT}%** · HIGH ${FH} fixable + ${UH} no-fix-yet" >> "$GITHUB_STEP_SUMMARY"
 
       # Upload the raw Trivy code report to DefectDojo (aggregation layer). Runs even when
       # the gate blocked (!cancelled()), non-blocking, and no-ops when no token is supplied.
@@ -595,8 +597,9 @@ jobs:
           fi
           echo "Image scan passed for $SERVICE ($CRIT critical). Report: $REPORT"
 
-      # Fixable-only image score (app + db). Mirror of the code score step.
-      - name: Score image scan (fixable-only)
+      # Image score (app + db). Mirror of the code score step: all findings count,
+      # fixable vs no-fix-yet split surfaced.
+      - name: Score image scan
         id: image_score
         if: ${{ !cancelled() && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
         env:
@@ -614,15 +617,16 @@ jobs:
                 ($nf|map(select(.=="CRITICAL"))|length),($nf|map(select(.=="HIGH"))|length),
                 ($nf|map(select(.=="MEDIUM"))|length),($nf|map(select(.=="LOW"))|length),
                 ($nf|map(select(.=="UNKNOWN"))|length) ] | @tsv' image-scan.json)
-          PCT=$(awk -v c="$FC" -v h="$FH" -v m="$FM" -v l="$FL" -v u="$FU" -v s="$FS" -v a="$ASSETS" 'BEGIN{
-            pen=(c*10+h*3+m*1+l*0.5+u*0.5+s*5)/(a>0?a:1); v=100*(1-pen/(pen+14));
+          PCT=$(awk -v c="$FC" -v h="$FH" -v m="$FM" -v l="$FL" -v u="$FU" -v s="$FS" -v a="$ASSETS" \
+                    -v nc="$UC" -v nh="$UH" -v nm="$UM" -v nl="$UL" -v nu="$UU" 'BEGIN{
+            pen=((c+nc)*10+(h+nh)*3+(m+nm)*1+(l+nl)*0.5+(u+nu)*0.5+s*5)/(a>0?a:1); v=100*(1-pen/(pen+14));
             if(v<0)v=0; if(v>100)v=100; printf "%.2f", v}')
           SCORE10=$(awk -v p="$PCT" 'BEGIN{v=int(p/10+0.5); if(v>10)v=10; print v}')
           { echo "FX_C=$FC FX_H=$FH FX_M=$FM FX_L=$FL FX_U=$FU FX_S=$FS"
             echo "NF_C=$UC NF_H=$UH NF_M=$UM NF_L=$UL NF_U=$UU"
             echo "PCT=$PCT"; echo "SCORE10=$SCORE10"; } > image-score.env
           echo "pct=$PCT" >> "$GITHUB_OUTPUT"
-          echo "- Image score (fixable-only): **${PCT}%** · fixable HIGH ${FH}, un-fixable HIGH ${UH}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Image score: **${PCT}%** · HIGH ${FH} fixable + ${UH} no-fix-yet" >> "$GITHUB_STEP_SUMMARY"
 
       # Security gate 2 — the COMBINED fixable-only score gate. Blocks the push when
       # code+image score < the threshold from the central .trivy/gate-config.yaml

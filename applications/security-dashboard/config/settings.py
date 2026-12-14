@@ -141,7 +141,7 @@ POSTURE_DEFAULT_CLUSTER = _env("POSTURE_DEFAULT_CLUSTER", "unified-dev")
 GATE_BLOCK_SEVERITIES = _csv("GATE_BLOCK_SEVERITIES", "CRITICAL") or ["CRITICAL"]
 # A live service not scanned within this many days is flagged 'stale'.
 STALE_AFTER_DAYS = int(_env("STALE_AFTER_DAYS", "7"))
-# Combined (code+image) fixable-only score below which the build gate blocks.
+# Combined (code+image) score below which the build gate blocks (all findings count).
 # Display default; the authoritative per-repo/service policy is the engine's
 # .trivy/gate-config.yaml. Keep in step with that file's `default.min_score`.
 GATE_MIN_SCORE = int(_env("GATE_MIN_SCORE", "80"))

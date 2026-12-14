@@ -1,0 +1,43 @@
+{% extends "scanner/base.html" %}
+{% block title %}{{ repository.name }} · run #{{ run_id }} · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb">
+  <a href="{% url 'overview' %}">Home</a><span>/</span>
+  <a href="{% url 'org' repository.organization.name %}">{{ repository.organization.name }}</a><span>/</span>
+  <a href="{% url 'repo' repository.organization.name repository.name %}">{{ repository.name }}</a><span>/</span>
+  run #{{ run_id }}
+</div>
+<div class="page-head">
+  <div>
+    <h1 class="page-title">{{ repository.name }} · run #{{ run_id }}</h1>
+    <p class="page-desc">
+      {% if at %}{{ at|date:"d M Y H:i" }} · {% endif %}
+      {{ rows|length }} service{{ rows|length|pluralize }} built in this run{% if branch %} on <code>{{ branch }}</code>{% endif %}
+      {% if gh_url %}· <a href="{{ gh_url }}" target="_blank" rel="noopener">GitHub run ↗</a>{% endif %}
+    </p>
+  </div>
+</div>
+
+<div class="card">
+  <table class="grid">
+    <thead>
+      <tr><th>Service</th><th>Score</th><th>Critical</th><th>High</th><th>Medium</th><th>Low</th><th>Total</th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="pkg"><a href="{% url 'service_run' repository.organization.name repository.name r.service run_id %}">{{ r.service }}</a></td>
+        <td>{% include "scanner/_score.html" with score=r.score %}</td>
+        <td><span class="sev-tag CRITICAL">{{ r.critical }}</span></td>
+        <td><span class="sev-tag HIGH">{{ r.high }}</span></td>
+        <td class="muted">{{ r.medium }}</td>
+        <td class="dim">{{ r.low }}</td>
+        <td>{{ r.total }}</td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="7">No services recorded for this run.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

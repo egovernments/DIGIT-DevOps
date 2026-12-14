@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import api, build, views
+from . import api, build, runs, views
 
 urlpatterns = [
     path("", views.overview, name="overview"),
@@ -26,5 +26,8 @@ urlpatterns = [
     path("repo/<str:org>/<str:repo>/build/runs/", build.build_runs_api, name="build_runs"),
     path("repo/<str:org>/<str:repo>/build/config/", build.build_config_api, name="build_config"),
     path("repo/<str:org>/<str:repo>/build/dispatch/", build.build_dispatch, name="build_dispatch"),
+    path("repo/<str:org>/<str:repo>/runs/<str:run_id>/", runs.repo_run, name="repo_run"),
+    path("service/<str:org>/<str:repo>/<str:service>/runs/", runs.service_runs, name="service_runs"),
+    path("service/<str:org>/<str:repo>/<str:service>/runs/<str:run_id>/", runs.service_run, name="service_run"),
     path("service/<str:org>/<str:repo>/<str:service>/", views.service_view, name="service"),
 ]

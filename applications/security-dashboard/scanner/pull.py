@@ -19,7 +19,8 @@ is picked up on the next poll. Idempotent: the current Scan keys on
 build_id), so re-reading the same object is a no-op. Blob names are date-first,
 so lexical order is chronological and the newest build ends up as the current
 scan. Only tracked branches (settings.BRANCHES) are stored; up to RETENTION_DAYS
-(~6 months) of build history is retained per (service, branch).
+(~1 year, matching the blob store's 365-day lifecycle) of build history is
+retained per (service, branch).
 """
 import json
 import xml.etree.ElementTree as ET
@@ -37,7 +38,7 @@ from .ingest import parse_report
 from .models import Finding, Organization, Repository, Scan, ScanSnapshot, Service
 from .stats import counts_for
 
-RETENTION_DAYS = int(getattr(settings, "RETENTION_DAYS", 183))  # ~6 months
+RETENTION_DAYS = int(getattr(settings, "RETENTION_DAYS", 365))  # ~1 year
 TIMEOUT = 30
 
 
@@ -131,7 +132,7 @@ def get_blob_json(name):
 # --- retention + ingest --------------------------------------------------------
 
 def prune_snapshots(service, branch, days=RETENTION_DAYS):
-    """Drop snapshots older than `days` for (service, branch) — 6-month window."""
+    """Drop snapshots older than `days` for (service, branch) — 1-year window."""
     cutoff = timezone.now() - timedelta(days=days)
     ScanSnapshot.objects.filter(
         service=service, branch=branch, created_at__lt=cutoff).delete()

@@ -75,11 +75,6 @@ on:
         required: false
         type: boolean
         default: true
-      defectdojo_url:
-        description: "DefectDojo base URL for Trivy result upload (reimport-scan). Upload is skipped when the defectdojo_token secret is not supplied."
-        required: false
-        type: string
-        default: "https://security.digit.org/defectdojo"
       dashboard_ingest_url:
         description: "Security-dashboard ingest endpoint. Each code/image scan POSTs its findings + 0-10 score + gate here. Skipped when the dashboard_ingest_token secret is not supplied."
         required: false
@@ -112,9 +107,6 @@ on:
         required: true
       DOCKER_ACCESS_TOKEN:
         required: true
-      defectdojo_token:
-        description: "DefectDojo API token used to upload Trivy results (reimport-scan). Optional — upload is skipped when absent, so callers without it are unaffected."
-        required: false
       dashboard_ingest_token:
         description: "Bearer token for the security-dashboard ingest API. Optional — ingest is skipped when absent, so callers without it are unaffected."
         required: false
@@ -340,29 +332,6 @@ jobs:
             echo "PCT=$PCT"; echo "SCORE10=$SCORE10"; } > code-score.env
           echo "pct=$PCT" >> "$GITHUB_OUTPUT"
           echo "- Code score: **${PCT}%** · HIGH ${FH} fixable + ${UH} no-fix-yet" >> "$GITHUB_STEP_SUMMARY"
-
-      # Upload the raw Trivy code report to DefectDojo (aggregation layer). Runs even when
-      # the gate blocked (!cancelled()), non-blocking, and no-ops when no token is supplied.
-      - name: Upload code scan to DefectDojo
-        if: ${{ !cancelled() && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
-        continue-on-error: true
-        env:
-          DD_TOKEN: ${{ secrets.defectdojo_token }}
-          DD_URL: ${{ inputs.defectdojo_url }}
-        run: |
-          [ -z "$DD_TOKEN" ] && { echo "No defectdojo_token; skipping DefectDojo upload."; exit 0; }
-          [ -f code-scan.json ] || { echo "code-scan.json missing; skipping."; exit 0; }
-          curl -sS -m 90 -o /dev/null -w "DefectDojo code upload: HTTP %{http_code}\n" \
-            -X POST "$DD_URL/api/v2/reimport-scan/" \
-            -H "Authorization: Token $DD_TOKEN" \
-            -F "scan_type=Trivy Scan" -F "file=@code-scan.json;type=application/json" \
-            -F "product_type_name=DIGIT" \
-            -F "product_name=${{ github.event.repository.name }}" \
-            -F "engagement_name=${{ needs.resolve-config.outputs.image_name }}" \
-            -F "test_title=Trivy code" -F "auto_create_context=true" \
-            -F "active=true" -F "verified=false" -F "close_old_findings=true" \
-            -F "branch_tag=${{ inputs.build_branch || github.ref_name }}" \
-            -F "commit_hash=${{ github.sha }}" || true
 
       # Publish the code scan (findings + 0-10 score + gate) to the security dashboard.
       # Non-blocking, runs even when the gate blocked (!cancelled()). Two sinks, both
@@ -681,28 +650,6 @@ jobs:
             echo "Security score gate passed: ${COMBINED}% >= ${MIN}%."
           fi
 
-      # Upload the combined (app + db) Trivy image report to DefectDojo. Runs even when the
-      # gate blocked (!cancelled()), non-blocking, and no-ops when no token is supplied.
-      - name: Upload image scan to DefectDojo
-        if: ${{ !cancelled() && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
-        continue-on-error: true
-        env:
-          DD_TOKEN: ${{ secrets.defectdojo_token }}
-          DD_URL: ${{ inputs.defectdojo_url }}
-        run: |
-          [ -z "$DD_TOKEN" ] && { echo "No defectdojo_token; skipping DefectDojo upload."; exit 0; }
-          [ -f image-scan.json ] || { echo "image-scan.json missing; skipping."; exit 0; }
-          curl -sS -m 90 -o /dev/null -w "DefectDojo image upload: HTTP %{http_code}\n" \
-            -X POST "$DD_URL/api/v2/reimport-scan/" \
-            -H "Authorization: Token $DD_TOKEN" \
-            -F "scan_type=Trivy Scan" -F "file=@image-scan.json;type=application/json" \
-            -F "product_type_name=DIGIT" \
-            -F "product_name=${{ github.event.repository.name }}" \
-            -F "engagement_name=${{ needs.resolve-config.outputs.image_name }}" \
-            -F "test_title=Trivy image" -F "auto_create_context=true" \
-            -F "active=true" -F "verified=false" -F "close_old_findings=true" \
-            -F "branch_tag=${{ inputs.build_branch || github.ref_name }}" \
-            -F "commit_hash=${{ github.sha }}" || true
 
       # Publish the combined (app + db) image scan to the security dashboard. Two
       # optional, independent sinks (same as the code scan): live POST to the ingest

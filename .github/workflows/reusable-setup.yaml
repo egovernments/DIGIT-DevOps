@@ -1,17 +1,16 @@
 # Setup for a consumer repo, in two modes:
-#   mode: full  — scaffold the selected layers, seed the dropdowns, commit to the
-#                 default branch, and (dashboard on) publish the landing page +
-#                 /actions UI to gh-pages. (provision / upgrade)
+#   mode: full  — scaffold the selected layers, seed the dropdowns, and commit to
+#                 the default branch. (provision / upgrade)
 #   mode: sync  — ONLY refresh the Code Build dropdowns (service list from
 #                 build-config.yml, branch lists from live branches) and commit if
-#                 changed. No scaffold, no Pages. (what the old Build — Sync did)
+#                 changed. No scaffold. (what the old Build — Sync did)
 # full mode composes from layers (hybrid profiles):
 #   profile: build-only — the build CI only (default; preserves the old layout).
 #   profile: delivery   — build + Helm/Kargo/Argo (added incrementally).
-#   dashboard: true|false — the Trivy dashboard + Pages. Off = a private/Pages-less
-#                 repo; the gate still runs, findings go to the build job summary.
+# Trivy findings reach the security dashboard via the build engine's ingest
+# (security.digit.org + Azure blob), not GitHub Pages.
 # Auth is a GitHub App token minted in-run from APP_CLIENT_ID + APP_PRIVATE_KEY. The App
-# needs Contents + Workflows + Pages write, must be installed on this repo, and
+# needs Contents + Workflows write, must be installed on this repo, and
 # must be on the default-branch ruleset bypass list so it can push directly.
 # Docs: docs/workflows/setup.md
 name: Reusable Setup
@@ -29,26 +28,11 @@ on:
         required: false
         type: string
         default: "build-only"
-      dashboard:
-        description: "full mode: scaffold + publish the Trivy dashboard to GitHub Pages. Set false for a private repo without Pages — the Trivy gate still runs and findings go to the build job summary."
-        required: false
-        type: boolean
-        default: true
       sync_branch:
         description: "sync mode: read build-config.yml from this branch to pull its new services into the dropdown; empty = the default branch"
         required: false
         type: string
         default: ""
-      enable_pages:
-        description: "Attempt to enable GitHub Pages on gh-pages (best effort; full mode only)"
-        required: false
-        type: boolean
-        default: true
-      auth_mode:
-        description: "Code Build /actions sign-in: 'pat' (paste a token, default) or 'oauth' (Sign in with GitHub via the broker Worker)"
-        required: false
-        type: string
-        default: "pat"
       runs_on:
         description: "Runner label for the scaffold job (e.g. a self-hosted label); needs git, gh, yq, curl"
         required: false
@@ -56,10 +40,10 @@ on:
         default: "ubuntu-latest"
     secrets:
       APP_CLIENT_ID:
-        description: "GitHub App Client ID (Iv..; App has Contents+Workflows+Pages write, installed here, on the default-branch ruleset bypass list)"
+        description: "GitHub App Client ID (Iv..; App has Contents+Workflows write, installed here, on the default-branch ruleset bypass list)"
         required: true
       APP_PRIVATE_KEY:
-        description: "GitHub App private key (PEM)"
+        description: "GitHub App private key (PEM); App needs Contents + Workflows write"
         required: true
 
 jobs:
@@ -112,18 +96,12 @@ jobs:
           CONFIG: build/build-config.yml
           WF: .github/workflows/code-build.yaml
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          AUTH_MODE: ${{ inputs.auth_mode }}
           PROFILE: ${{ inputs.profile }}
-          DASHBOARD: ${{ inputs.dashboard }}
         run: |
           set -euo pipefail
           # Compose the scaffold from layers. The build layer is always copied; the
-          # dashboard layer (.trivy + pages) only when dashboard is on; the delivery
-          # layers (Helm/Kargo/Argo) only for profile=delivery.
+          # delivery layers (Helm/Kargo/Argo) only for profile=delivery.
           cp -R _devops/templates/consumer/build/. ./
-          if [ "$DASHBOARD" = "true" ]; then
-            cp -R _devops/templates/consumer/build-dashboard/. ./
-          fi
           if [ "$PROFILE" = "delivery" ]; then
             if find _devops/templates/consumer/delivery -mindepth 1 -maxdepth 1 -not -name README.md 2>/dev/null | grep -q .; then
               cp -R _devops/templates/consumer/delivery/. ./
@@ -134,18 +112,6 @@ jobs:
           rm -rf _devops
           # Drop legacy sync workflows (dropdown sync now runs as Setup's sync mode).
           rm -f .github/workflows/sync-dropdown.yaml .github/workflows/sync-branches.yaml .github/workflows/sync-code-build.yaml
-          # Build-only / no dashboard: the engine still gates on CRITICAL but skips
-          # the Pages publish; findings go to the build job summary instead.
-          if [ "$DASHBOARD" != "true" ]; then
-            yq -i '.jobs.build.with.publish_dashboard = false' "$WF"
-          fi
-          # The pages/ tree (landing page + /actions UI) is GitHub Pages content:
-          # published to gh-pages (served by Pages), not committed to the source
-          # tree. Stash it for the gh-pages step; absent when dashboard is off.
-          if [ -d pages ]; then
-            rm -rf "$RUNNER_TEMP/pages"
-            mv pages "$RUNNER_TEMP/pages"
-          fi
           # Seed the Code Build service dropdown from build-config (sync keeps it current).
           if [ -f "$CONFIG" ]; then
             SVC=$(yq eval '.config[].build[]."image-name"' "$CONFIG" | grep -vE -- '-db$' | grep -vxF placeholder | sort -u)
@@ -171,11 +137,6 @@ jobs:
           if [ -f "$SETUP_WF" ]; then
             BR="$BR" yq -i '.["on"].workflow_dispatch.inputs.sync_branch.options = (strenv(BR) | split("\n"))' "$SETUP_WF"
             DEFAULT="$DEFAULT" yq -i '.["on"].workflow_dispatch.inputs.sync_branch.default = strenv(DEFAULT)' "$SETUP_WF"
-            # Remember the chosen sign-in method as this repo's default (PAT/OAuth).
-            m=$(printf '%s' "${AUTH_MODE:-PAT}" | tr '[:upper:]' '[:lower:]')
-            case "$m" in oauth) DISP="OAuth";; *) DISP="PAT";; esac
-            DISP="$DISP" yq -i '.["on"].workflow_dispatch.inputs.auth_mode.default = strenv(DISP)' "$SETUP_WF"
-            echo "Remembered Code Build sign-in default: $DISP"
           fi
 
       # ---- sync mode: refresh only the dropdowns (the old Build — Sync job) ----
@@ -291,62 +252,10 @@ jobs:
           echo "Pushed scaffold to ${GITHUB_REF_NAME}."
           echo "SCAFFOLD=committed" >> "$GITHUB_ENV"
 
-      - name: Publish landing page + /actions UI to gh-pages
-        if: ${{ inputs.mode != 'sync' && inputs.dashboard }}
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          AUTH_MODE: ${{ inputs.auth_mode }}
-        run: |
-          set -euo pipefail
-          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          tmp="$(mktemp -d)"
-          # Reuse the existing gh-pages tree (keeps /security/trivy and any other
-          # published content); create it as an orphan branch on first run.
-          if git clone --quiet --depth 1 --branch gh-pages "$REMOTE" "$tmp" 2>/dev/null; then
-            echo "gh-pages exists; refreshing the landing page and /actions UI."
-          else
-            rm -rf "$tmp"; mkdir -p "$tmp"; cd "$tmp"
-            git init -q
-            git checkout -q --orphan gh-pages
-            : > .nojekyll
-            echo "Initialized gh-pages."
-          fi
-          cd "$tmp"
-          touch .nojekyll
-          # Landing page -> root index.html; dispatcher -> /actions. Drop the
-          # legacy /pipelines path. /security/trivy and everything else untouched.
-          rm -rf actions pipelines
-          cp -R "$RUNNER_TEMP/pages/." ./
-          # Set the Code Build sign-in method chosen at Setup (default pat).
-          # auth_mode may arrive as PAT/OAuth (the choice labels) — canonicalise to lower.
-          MODE=$(printf '%s' "${AUTH_MODE:-pat}" | tr '[:upper:]' '[:lower:]'); [ "$MODE" = "oauth" ] || MODE="pat"
-          if [ -f actions/index.html ]; then
-            sed -i "s|<meta name=\"cb-auth-mode\" content=\"[^\"]*\">|<meta name=\"cb-auth-mode\" content=\"$MODE\">|" actions/index.html
-            echo "Code Build sign-in method: $MODE"
-          fi
-          git add -A
-          if ! git -c user.email="github-actions[bot]@users.noreply.github.com" \
-                  -c user.name="github-actions[bot]" commit -qm "chore: publish CI landing page + /actions UI to gh-pages"; then
-            echo "gh-pages already up to date."; exit 0
-          fi
-          git push -q "$REMOTE" HEAD:gh-pages
-          echo "Published landing page + /actions to gh-pages."
-
-      - name: Enable Pages (best effort)
-        if: ${{ inputs.mode != 'sync' && inputs.dashboard && inputs.enable_pages }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          gh api -X POST "repos/${GITHUB_REPOSITORY}/pages" -f "source[branch]=gh-pages" -f "source[path]=/" \
-            || gh api -X PUT "repos/${GITHUB_REPOSITORY}/pages" -f "source[branch]=gh-pages" -f "source[path]=/" \
-            || echo "::warning::Enable Pages manually (Settings > Pages > branch gh-pages) — token may lack Pages:write."
-
       - name: Summary
         env:
           MODE: ${{ inputs.mode }}
           PROFILE: ${{ inputs.profile }}
-          DASHBOARD: ${{ inputs.dashboard }}
         run: |
           if [ "$MODE" = "sync" ]; then
             {
@@ -357,12 +266,7 @@ jobs:
             {
               echo "### Code Build setup — full ($PROFILE)"
               echo "- Scaffold → ${SCAFFOLD:-committed} on the default branch (direct push via the App)"
-              if [ "$DASHBOARD" = "true" ]; then
-                echo "- Landing page → gh-pages \`/\`; Code Build dispatcher → \`/actions/\`"
-                echo "- Trivy dashboard → gh-pages \`/security/trivy\`"
-              else
-                echo "- Dashboard off (build-only): the Trivy gate still blocks CRITICALs; findings go to the build job summary. No Pages published."
-              fi
+              echo "- Trivy gate blocks CRITICALs; findings go to the build job summary and the security dashboard ingest (security.digit.org + blob)."
               echo "- Ensure repo has \`DOCKER_USERNAME\` (var) + \`DOCKER_ACCESS_TOKEN\` (secret)."
               if [ "$PROFILE" = "delivery" ]; then
                 echo "- Delivery layers (Helm/Kargo/Argo) are added incrementally — re-run Setup once they land."

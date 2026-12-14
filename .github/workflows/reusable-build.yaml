@@ -2,9 +2,9 @@
 # Pipeline (default branch): resolve-config -> code-scan -> build image (app + db,
 #   local) -> image-scan the built image(s) -> push (multi-arch) + cosign sign.
 #   A CRITICAL at the code stage OR the image stage blocks the push, so the image
-#   that is scanned is exactly the one that gets pushed. Reports publish to the
-#   caller's gh-pages /security/trivy via .trivy/dashboard, with the app and db
-#   image findings combined under one service.
+#   that is scanned is exactly the one that gets pushed. Findings go to the build
+#   job summary and the security dashboard ingest (security.digit.org API + Azure
+#   blob), with the app and db image findings combined under one service.
 # On non-default branches the scans are skipped and the image is built + pushed.
 # Accepted-risk CVE exceptions live in .trivy/reusable-build.trivyignore.yaml
 #   (governance: .trivy/README.md). The engine fetches that file at its own pinned
@@ -75,17 +75,6 @@ on:
         required: false
         type: boolean
         default: true
-      publish_home:
-        description: "Also regenerate the Trivy dashboard landing index in this run. Set false for parallel all-services legs (a final `home` run rebuilds it once, avoiding shared-index races)"
-        required: false
-        type: boolean
-        default: true
-      publish_dashboard:
-        description: "Publish Trivy results to the gh-pages dashboard via .trivy/dashboard/publish.sh. Set false for consumers without GitHub Pages (e.g. a private repo on the free plan): the CRITICAL gate still blocks the push and the findings are written to the job summary instead."
-        required: false
-        type: boolean
-        default: true
-
       defectdojo_url:
         description: "DefectDojo base URL for Trivy result upload (reimport-scan). Upload is skipped when the defectdojo_token secret is not supplied."
         required: false
@@ -106,12 +95,6 @@ on:
         required: true
       DOCKER_ACCESS_TOKEN:
         required: true
-      build_app_client_id:
-        description: "GitHub App client id (Iv23…) used to push the gh-pages dashboard when repo rulesets block github-actions[bot]; optional — falls back to GITHUB_TOKEN"
-        required: false
-      build_app_private_key:
-        description: "GitHub App private key (PEM) paired with build_app_client_id"
-        required: false
       defectdojo_token:
         description: "DefectDojo API token used to upload Trivy results (reimport-scan). Optional — upload is skipped when absent, so callers without it are unaffected."
         required: false
@@ -231,7 +214,7 @@ jobs:
     if: ${{ inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
     runs-on: ${{ inputs.runs_on }}
     permissions:
-      contents: write
+      contents: read
     steps:
       - name: Checkout caller repo
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -268,45 +251,16 @@ jobs:
           hide-progress: true
           trivyignores: .scan-policy/reusable-build.trivyignore.yaml
 
-      # Mint a GitHub App token for the gh-pages push when the caller supplies
-      # App creds — needed where repo rulesets block github-actions[bot] from
-      # pushing the dashboard branch. No creds → steps skip, push falls back to
-      # GITHUB_TOKEN. The ${PK:+yes} check never echoes the key itself.
-      - name: Detect Pages app creds
-        id: pages_creds
-        env:
-          PK: ${{ secrets.build_app_private_key }}
-        run: echo "have=${PK:+yes}" >> "$GITHUB_OUTPUT"
-      - name: Mint Pages push token
-        id: pages_token
-        if: steps.pages_creds.outputs.have == 'yes'
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          client-id: ${{ secrets.build_app_client_id }}
-          private-key: ${{ secrets.build_app_private_key }}
-
-      - name: Evaluate gate & publish dashboard
-        env:
-          GH_TOKEN: ${{ steps.pages_token.outputs.token || secrets.GITHUB_TOKEN }}
-          BRANCH: ${{ inputs.build_branch || github.ref_name }}
-          PUBLISH_HOME: ${{ inputs.publish_home && '1' || '0' }}
-          PUBLISH_DASHBOARD: ${{ inputs.publish_dashboard && '1' || '0' }}
+      - name: Evaluate code gate
         run: |
           SERVICE="${{ needs.resolve-config.outputs.image_name }}"
           CRIT=$(jq '[.Results[]? | (.Vulnerabilities[]?, .Secrets[]?) | select(.Severity=="CRITICAL")] | length' code-scan.json)
-          GATE=pass; [ "$CRIT" -gt 0 ] && GATE=fail
-          if [ "$PUBLISH_DASHBOARD" = "1" ]; then
-            URL=$(bash .trivy/dashboard/publish.sh code "$SERVICE" "${{ github.run_id }}" code-scan.json "$GATE")
-          else
-            URL="(dashboard off — findings in this job summary)"
-          fi
           {
             echo "### Trivy code scan · $SERVICE"
             echo ""
             echo "- Critical findings: **$CRIT**"
-            echo "- Report: [$URL]($URL)"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$PUBLISH_DASHBOARD" != "1" ] && [ "$CRIT" -gt 0 ]; then
+          if [ "$CRIT" -gt 0 ]; then
             {
               echo ""
               echo "<details><summary>Critical findings</summary>"
@@ -316,12 +270,10 @@ jobs:
               echo '```'
               echo "</details>"
             } >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ "$CRIT" -gt 0 ]; then
-            echo "::error title=Code scan blocked::$CRIT critical finding(s) in the source of $SERVICE. Build aborted. Report: $URL"
+            echo "::error title=Code scan blocked::$CRIT critical finding(s) in the source of $SERVICE. Build aborted."
             exit 1
           fi
-          echo "Code scan passed for $SERVICE ($CRIT critical). Report: $URL"
+          echo "Code scan passed for $SERVICE ($CRIT critical)."
 
       # Upload the raw Trivy code report to DefectDojo (aggregation layer). Runs even when
       # the gate blocked (!cancelled()), non-blocking, and no-ops when no token is supplied.
@@ -348,7 +300,7 @@ jobs:
 
       # Publish the code scan (findings + 0-10 score + gate) to the security dashboard.
       # Non-blocking, runs even when the gate blocked (!cancelled()). Two sinks, both
-      # optional and independent of the gh-pages dashboard (publish_dashboard):
+      # optional:
       #   1. live POST to the dashboard ingest API (near-real-time; needs the token),
       #   2. durable copy to the private security-reports blob store (source of record
       #      the dashboard backfills from when it was down; needs the write SAS).
@@ -418,7 +370,7 @@ jobs:
       && (needs.code-scan.result == 'success' || needs.code-scan.result == 'skipped') }}
     runs-on: ${{ inputs.runs_on }}
     permissions:
-      contents: write          # publish the Trivy image dashboard to gh-pages
+      contents: read
       id-token: write          # cosign keyless signing (OIDC -> Fulcio)
     outputs:
       docker_image: ${{ steps.refs.outputs.app }}
@@ -518,34 +470,10 @@ jobs:
           hide-progress: true
           trivyignores: .scan-policy/reusable-build.trivyignore.yaml
 
-      # Mint a GitHub App token for the gh-pages push when the caller supplies
-      # App creds (repo rulesets may block github-actions[bot]); no creds → skip
-      # and fall back to GITHUB_TOKEN. ${PK:+yes} never echoes the key.
-      # !cancelled() so these still run when an earlier build step failed — the
-      # "Flag build failure" step below needs this token to publish on that path,
-      # otherwise it falls back to GITHUB_TOKEN and the ruleset rejects the push.
-      - name: Detect Pages app creds
-        id: pages_creds
-        if: ${{ !cancelled() && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
-        env:
-          PK: ${{ secrets.build_app_private_key }}
-        run: echo "have=${PK:+yes}" >> "$GITHUB_OUTPUT"
-      - name: Mint Pages push token
-        id: pages_token
-        if: ${{ !cancelled() && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' && steps.pages_creds.outputs.have == 'yes' }}
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          client-id: ${{ secrets.build_app_client_id }}
-          private-key: ${{ secrets.build_app_private_key }}
-
-      - name: Evaluate image gate & publish dashboard
+      - name: Evaluate image gate
         id: image_gate
         if: ${{ inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
         env:
-          GH_TOKEN: ${{ steps.pages_token.outputs.token || secrets.GITHUB_TOKEN }}
-          BRANCH: ${{ inputs.build_branch || github.ref_name }}
-          PUBLISH_HOME: ${{ inputs.publish_home && '1' || '0' }}
-          PUBLISH_DASHBOARD: ${{ inputs.publish_dashboard && '1' || '0' }}
           HAS_DB: ${{ needs.resolve-config.outputs.db_work_dir != '' }}
         run: |
           set -euo pipefail
@@ -561,19 +489,12 @@ jobs:
             cp image-app.json image-scan.json
           fi
           CRIT=$(jq '[.Results[]? | (.Vulnerabilities[]?, .Secrets[]?) | select(.Severity=="CRITICAL")] | length' image-scan.json)
-          GATE=pass; [ "$CRIT" -gt 0 ] && GATE=fail
-          if [ "$PUBLISH_DASHBOARD" = "1" ]; then
-            URL=$(bash .trivy/dashboard/publish.sh image "$SERVICE" "${{ github.run_id }}" image-scan.json "$GATE")
-          else
-            URL="(dashboard off — findings in this job summary)"
-          fi
           {
             echo "### Trivy image scan · $SERVICE"
             echo ""
             echo "- Critical findings (app + db): **$CRIT**"
-            echo "- Report: [$URL]($URL)"
           } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$PUBLISH_DASHBOARD" != "1" ] && [ "$CRIT" -gt 0 ]; then
+          if [ "$CRIT" -gt 0 ]; then
             {
               echo ""
               echo "<details><summary>Critical findings</summary>"
@@ -583,12 +504,10 @@ jobs:
               echo '```'
               echo "</details>"
             } >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [ "$CRIT" -gt 0 ]; then
-            echo "::error title=Image scan blocked::$CRIT critical finding(s) in the image(s) for $SERVICE. Nothing pushed. Report: $URL"
+            echo "::error title=Image scan blocked::$CRIT critical finding(s) in the image(s) for $SERVICE. Nothing pushed."
             exit 1
           fi
-          echo "Image scan passed for $SERVICE ($CRIT critical). Report: $URL"
+          echo "Image scan passed for $SERVICE ($CRIT critical)."
 
       # Upload the combined (app + db) Trivy image report to DefectDojo. Runs even when the
       # gate blocked (!cancelled()), non-blocking, and no-ops when no token is supplied.
@@ -616,7 +535,7 @@ jobs:
       # Publish the combined (app + db) image scan to the security dashboard. Two
       # optional, independent sinks (same as the code scan): live POST to the ingest
       # API, and a durable copy to the private security-reports blob store. Runs even
-      # when the gate blocked (!cancelled()). Independent of gh-pages (publish_dashboard).
+      # when the gate blocked (!cancelled()).
       - name: Publish image scan to security dashboard
         if: ${{ !cancelled() && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
         continue-on-error: true
@@ -768,19 +687,3 @@ jobs:
               echo "- Build-only (push disabled)."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-
-      # If the job failed for a non-scan reason (Docker build or push error), mark
-      # the dashboard build "build-failed" so the card reads a true build error, not
-      # "image pending". Skipped when the image gate itself blocked (that is already
-      # recorded as "image blocked" by the gate step above).
-      - name: Flag build failure on dashboard
-        if: ${{ failure() && inputs.enable_trivy && inputs.publish_dashboard && needs.resolve-config.outputs.do_scan == 'true' && steps.image_gate.outcome != 'failure' }}
-        env:
-          GH_TOKEN: ${{ steps.pages_token.outputs.token || secrets.GITHUB_TOKEN }}
-          BRANCH: ${{ inputs.build_branch || github.ref_name }}
-          PUBLISH_HOME: ${{ inputs.publish_home && '1' || '0' }}
-        run: |
-          set -euo pipefail
-          SERVICE="${{ needs.resolve-config.outputs.image_name }}"
-          bash .trivy/dashboard/publish.sh buildfail "$SERVICE" "${{ github.run_id }}" >&2 \
-            || echo "::warning::could not flag build failure on the dashboard"

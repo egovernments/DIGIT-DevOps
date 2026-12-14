@@ -20,6 +20,7 @@ from ..scoring import service_verdict
 from ..ingestion import parse_report
 from ..models import Repository, ScanSnapshot, Service
 from ..scoring import score_obj
+from .pages import _orgs
 
 SEV_KEYS = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
 
@@ -79,6 +80,7 @@ def service_runs(request, org, repo, service):
     for r in rows:
         r["gh_url"] = _github_run_url(org, repo, r["run_id"])
     ctx = {
+        "orgs": _orgs(), "active_org": org,
         "service": svc, "repository": svc.repository, "org": org,
         "rows": rows, "active_branch": branch,
         "branches": svc.repository.branches(),
@@ -120,6 +122,7 @@ def service_run(request, org, repo, service, run_id):
     shown = sorted(shown, key=lambda f: (rank.get(f.get("severity"), 5), (f.get("pkg") or "").lower()))
 
     ctx = {
+        "orgs": _orgs(), "active_org": org,
         "service": svc, "repository": svc.repository, "org": org,
         "run_id": run_id, "gh_url": _github_run_url(org, repo, run_id),
         "snap": snap, "when": when, "archived": archived,
@@ -148,6 +151,7 @@ def repo_run(request, org, repo, run_id):
         })
     branch = rows[0]["branch"] if rows else ""
     ctx = {
+        "orgs": _orgs(), "active_org": org,
         "repository": repository, "org": org, "run_id": run_id,
         "gh_url": _github_run_url(org, repo, run_id),
         "rows": rows, "branch": branch,

@@ -141,8 +141,9 @@ POSTURE_DEFAULT_CLUSTER = _env("POSTURE_DEFAULT_CLUSTER", "unified-dev")
 GATE_BLOCK_SEVERITIES = _csv("GATE_BLOCK_SEVERITIES", "CRITICAL") or ["CRITICAL"]
 # A live service not scanned within this many days is flagged 'stale'.
 STALE_AFTER_DAYS = int(_env("STALE_AFTER_DAYS", "7"))
-# Build-history retained per (service, branch) for metrics trends (~6 months).
-RETENTION_DAYS = int(_env("RETENTION_DAYS", "183"))
+# Build-history retained per (service, branch) for metrics trends (~1 year,
+# matching the security-reports blob store's 365-day lifecycle).
+RETENTION_DAYS = int(_env("RETENTION_DAYS", "365"))
 # Private security-reports blob store (durable source of record the poller reads).
 # Preferred auth = storage account key (REPORT_BLOB_ACCOUNT + REPORT_BLOB_KEY):
 # the poller lists/reads via the azure-storage-blob SDK. REPORT_BLOB_READ_SAS is

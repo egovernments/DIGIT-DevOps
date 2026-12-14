@@ -1,0 +1,46 @@
+{% extends "scanner/base.html" %}
+{% block title %}{{ service.name }} run history · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb">
+  <a href="{% url 'overview' %}">Home</a><span>/</span>
+  <a href="{% url 'org' repository.organization.name %}">{{ repository.organization.name }}</a><span>/</span>
+  <a href="{% url 'repo' repository.organization.name repository.name %}">{{ repository.name }}</a><span>/</span>
+  <a href="{% url 'repo_security' repository.organization.name repository.name %}">security</a><span>/</span>
+  <a href="{% url 'service' repository.organization.name repository.name service.name %}">{{ service.name }}</a><span>/</span>
+  runs
+</div>
+<div class="page-head">
+  <div>
+    <h1 class="page-title">{{ service.name }} · run history</h1>
+    <p class="page-desc">
+      Every build archived for this service{% if active_branch %} on <code>{{ active_branch }}</code>{% endif %} ·
+      newest first · each run's full report is kept for 1 year
+    </p>
+  </div>
+</div>
+
+<div class="card">
+  <table class="grid">
+    <thead>
+      <tr><th>When</th><th>Run</th><th>Branch</th><th>Score</th><th>Critical</th><th>High</th><th>Medium</th><th>Low</th><th>Total</th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="muted nowrap"><a href="{% url 'service_run' repository.organization.name repository.name service.name r.run_id %}">{{ r.at|date:"d M Y H:i" }}</a></td>
+        <td class="pkg">{% if r.gh_url %}<a class="vuln-id" href="{{ r.gh_url }}" target="_blank" rel="noopener">#{{ r.run_id }}</a>{% else %}<span class="vuln-id">#{{ r.run_id }}</span>{% endif %}</td>
+        <td class="dim">{{ r.branch }}</td>
+        <td>{% include "scanner/_score.html" with score=r.score %}</td>
+        <td><span class="sev-tag CRITICAL">{{ r.critical }}</span></td>
+        <td><span class="sev-tag HIGH">{{ r.high }}</span></td>
+        <td class="muted">{{ r.medium }}</td>
+        <td class="dim">{{ r.low }}</td>
+        <td>{{ r.total }}</td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="9">No runs archived for this service yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

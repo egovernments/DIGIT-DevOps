@@ -589,6 +589,38 @@ def repo_metrics_view(request, org, repo):
     return render(request, "scanner/metrics.html", ctx)
 
 
+def exec_digest(request):
+    """Printable one-page executive summary: estate posture, top-exposed repos,
+    SLA breaches and cluster posture, all on a single branch snapshot."""
+    em = estate_metrics(request.GET.get("branch"))
+    branch = em["branch"]
+    sla = estate_sla(branch)
+    top_repos = em["cards"][:8]
+    for c in top_repos:
+        c["score"] = {"pct": c["secured"], "band": c["band"]}
+
+    postures = list(ClusterPosture.objects.all())
+    compl = [p.compliance_score for p in postures if p.compliance_score is not None]
+    avg_compliance = round(sum(compl) / len(compl), 1) if compl else None
+    posture = {
+        "clusters": len(postures),
+        "avg_compliance": avg_compliance, "band": _score_band(avg_compliance),
+        "critical": sum((p.cve_critical_unique or 0) for p in postures),
+        "controls_failing": sum((p.controls_failing or 0) for p in postures),
+        "policies_failing": PolicyFinding.objects.count(),
+    }
+    ctx = {
+        "orgs": _orgs(), "active_org": "", "active_nav": "digest",
+        "roll": em["roll"], "branch": branch, "branches": em["branches"],
+        "top_repos": top_repos,
+        "sla": sla["roll"], "sla_rows": sla["rows"][:8],
+        "sla_thresholds": sla["thresholds"],
+        "posture": posture,
+        "generated": timezone.now(),
+    }
+    return render(request, "scanner/exec_digest.html", ctx)
+
+
 def service_view(request, org, repo, service):
     svc = get_object_or_404(
         Service, repository__organization__name=org,

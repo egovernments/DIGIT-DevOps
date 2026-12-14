@@ -146,7 +146,7 @@ variable "jenkins_node_count" {
 }
 
 variable "security_vm_size" {
-  description = "VM size for the dedicated security pool (DefectDojo + ThreatMapper dashboards): 4 vCPU / 16 GiB"
+  description = "VM size for the dedicated security pool (Deepfence ThreatMapper + security-dashboard): 4 vCPU / 16 GiB"
   default     = "Standard_D4as_v5"
 }
 

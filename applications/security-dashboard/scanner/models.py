@@ -65,6 +65,7 @@ class Scan(models.Model):
     run_id = models.CharField(max_length=120, blank=True, default="")
     gate_passed = models.BooleanField(null=True, blank=True)  # True=pass, False=blocked, None=unknown
     score = models.IntegerField(null=True, blank=True)  # 0-10 engine score for this scan
+    score_pct = models.FloatField(null=True, blank=True)  # engine's precise percent (matches the gate)
     scanned_at = models.DateTimeField(auto_now=True)
 
     class Meta:

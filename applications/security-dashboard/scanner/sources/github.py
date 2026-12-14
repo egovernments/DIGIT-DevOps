@@ -219,7 +219,8 @@ def _extract_modules(doc):
 
 
 def recent_runs(repo, token=None, limit=12, fresh=False):
-    """Recent Code Build runs (name, status, branch, sha, time, url). Fail-soft.
+    """Recent Code Build runs. Returns {"runs": [...], "error": str|None} so the
+    caller can tell a GitHub access error apart from an empty repo. Fail-soft.
 
     Filtered to BUILD_RUN_FILTER (default 'Build') so gh-pages/deploy runs don't
     crowd out build runs; falls back to all runs if nothing matches.
@@ -259,30 +260,36 @@ def recent_runs(repo, token=None, limit=12, fresh=False):
             return 0
 
     def fn():
+        # Distinguish a GitHub read error from a genuinely empty repo so the UI can
+        # say "access denied" instead of a misleading "no runs yet".
         try:
             data = _get(f"/repos/{repo}/actions/runs",
                         {"per_page": 100}, token=token)
-            allruns = data.get("workflow_runs", [])
-            picked = [r for r in allruns if _is_build(r) and not _empty_leg(r)]
-            # Fall back to non-Pages runs rather than Pages noise.
-            source = (picked or [r for r in allruns
-                                 if "pages build and deployment" not in _name(r).lower()])[:limit]
-            runs = []
-            for r in source:
-                runs.append({
-                    "name": _name(r),
-                    "status": r.get("conclusion") or r.get("status", ""),
-                    "branch": r.get("head_branch", ""),
-                    "sha": (r.get("head_sha") or "")[:7],
-                    "created_at": r.get("created_at", ""),
-                    "duration": _dur(r),
-                    "event": r.get("event", ""),
-                    "run_number": r.get("run_number"),
-                    "url": r.get("html_url", ""),
-                })
-            return runs
+        except requests.HTTPError as e:
+            code = getattr(getattr(e, "response", None), "status_code", 0)
+            return {"runs": [], "error": f"GitHub returned {code} reading Actions runs — "
+                    "the dashboard's GitHub App likely lacks Actions:Read on this repo."}
         except Exception:
-            return []
+            return {"runs": [], "error": "GitHub Actions is not reachable right now."}
+        allruns = data.get("workflow_runs", [])
+        picked = [r for r in allruns if _is_build(r) and not _empty_leg(r)]
+        # Fall back to non-Pages runs rather than Pages noise.
+        source = (picked or [r for r in allruns
+                             if "pages build and deployment" not in _name(r).lower()])[:limit]
+        runs = []
+        for r in source:
+            runs.append({
+                "name": _name(r),
+                "status": r.get("conclusion") or r.get("status", ""),
+                "branch": r.get("head_branch", ""),
+                "sha": (r.get("head_sha") or "")[:7],
+                "created_at": r.get("created_at", ""),
+                "duration": _dur(r),
+                "event": r.get("event", ""),
+                "run_number": r.get("run_number"),
+                "url": r.get("html_url", ""),
+            })
+        return {"runs": runs, "error": None}
     key = f"gh:runs:{repo}:{_tk(token)}"
     if fresh:
         cache.delete(key)  # force a live fetch (e.g. right after a dispatch)

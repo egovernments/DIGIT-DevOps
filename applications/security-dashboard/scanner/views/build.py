@@ -136,7 +136,7 @@ def build_runs_api(request, org, repo):
     """Recent Actions runs (async-loaded), read with the GitHub App token.
     ?fresh=1 bypasses the cache (used right after a dispatch to show the new run)."""
     fresh = bool(request.GET.get("fresh"))
-    return Response({"runs": github.recent_runs(_full(org, repo), fresh=fresh)})
+    return Response(github.recent_runs(_full(org, repo), fresh=fresh))
 
 
 @api_view(["GET"])

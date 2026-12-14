@@ -137,6 +137,8 @@ jobs:
       image_name: ${{ inputs.service }}
       work_dir: ${{ steps.cfg.outputs.app_work_dir }}
       dockerfile: ${{ steps.cfg.outputs.app_dockerfile }}
+      build_args: ${{ steps.cfg.outputs.app_build_args }}
+      platforms: ${{ steps.cfg.outputs.app_platforms }}
       db_work_dir: ${{ steps.cfg.outputs.db_work_dir }}
       db_dockerfile: ${{ steps.cfg.outputs.db_dockerfile }}
       tag: ${{ steps.tag.outputs.tag }}
@@ -166,6 +168,13 @@ jobs:
           APP_DOCKERFILE=$(yq eval "([.config[].build[] | select(.\"image-name\" == \"$SERVICE\") | .dockerfile] | .[0]) // \"\"" "$CONFIG")
           [ -n "$APP_WORK_DIR" ] || APP_WORK_DIR="${FALLBACK_WORK_DIR#/}"
           [ -n "$APP_DOCKERFILE" ] || APP_DOCKERFILE="$DEFAULT_DOCKERFILE"
+          # Optional per-service extras from the config, generic for any service:
+          #   build-args: a map (e.g. BUILD_VARIANT) -> one KEY=VALUE per line, passed
+          #               to docker build alongside WORK_DIR; empty when absent.
+          #   platforms:  a buildx platform override (e.g. linux/amd64) for services
+          #               that must not build multi-arch; empty -> caller's default.
+          APP_BUILD_ARGS=$(yq eval "[.config[].build[] | select(.\"image-name\" == \"$SERVICE\") | .\"build-args\"] | .[0] // {} | to_entries | .[] | .key + \"=\" + (.value | tostring)" "$CONFIG")
+          APP_PLATFORMS=$(yq eval "([.config[].build[] | select(.\"image-name\" == \"$SERVICE\") | .platforms] | .[0]) // \"\"" "$CONFIG")
 
           DB_WORK_DIR=$(yq eval "([.config[].build[] | select(.\"image-name\" == \"${SERVICE}-db\") | .\"work-dir\"] | .[0]) // \"\"" "$CONFIG")
           DB_DOCKERFILE=$(yq eval "([.config[].build[] | select(.\"image-name\" == \"${SERVICE}-db\") | .dockerfile] | .[0]) // \"\"" "$CONFIG")
@@ -174,8 +183,12 @@ jobs:
           {
             echo "app_work_dir=$APP_WORK_DIR"
             echo "app_dockerfile=$APP_DOCKERFILE"
+            echo "app_platforms=$APP_PLATFORMS"
             echo "db_work_dir=$DB_WORK_DIR"
             echo "db_dockerfile=$DB_DOCKERFILE"
+            echo "app_build_args<<__BUILD_ARGS_EOF__"
+            echo "$APP_BUILD_ARGS"
+            echo "__BUILD_ARGS_EOF__"
           } >> "$GITHUB_OUTPUT"
 
       - name: Compute image tag
@@ -452,7 +465,9 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: local-scan/${{ inputs.service }}:${{ needs.resolve-config.outputs.tag }}
-          build-args: WORK_DIR=${{ needs.resolve-config.outputs.work_dir }}
+          build-args: |
+            WORK_DIR=${{ needs.resolve-config.outputs.work_dir }}
+            ${{ needs.resolve-config.outputs.build_args }}
           cache-from: type=gha,scope=${{ inputs.service }}
           cache-to: type=gha,mode=max,scope=${{ inputs.service }}
 
@@ -662,10 +677,12 @@ jobs:
         with:
           context: .
           file: ${{ needs.resolve-config.outputs.dockerfile }}
-          platforms: ${{ inputs.platforms }}
+          platforms: ${{ needs.resolve-config.outputs.platforms || inputs.platforms }}
           push: true
           tags: ${{ inputs.registry_namespace }}/${{ inputs.service }}:${{ needs.resolve-config.outputs.tag }}
-          build-args: WORK_DIR=${{ needs.resolve-config.outputs.work_dir }}
+          build-args: |
+            WORK_DIR=${{ needs.resolve-config.outputs.work_dir }}
+            ${{ needs.resolve-config.outputs.build_args }}
           cache-from: type=gha,scope=${{ inputs.service }}
           cache-to: type=gha,mode=max,scope=${{ inputs.service }}
 

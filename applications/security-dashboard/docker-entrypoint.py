@@ -1,7 +1,7 @@
-"""Distroless entrypoint: migrate (optional), seed (optional), then gunicorn.
+"""Container entrypoint: migrate (optional), seed (optional), then gunicorn.
 
-The runtime image has no shell, so the start-up sequence the old `sh -c` CMD ran
-is driven here in-process instead.
+Drives the start-up sequence in-process so the Dockerfile keeps a single
+ENTRYPOINT instead of a long inline shell CMD.
 """
 import os
 import sys

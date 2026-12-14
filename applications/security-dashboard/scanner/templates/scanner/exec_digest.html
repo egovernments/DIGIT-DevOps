@@ -1,0 +1,96 @@
+{% extends "scanner/base.html" %}
+{% block title %}Executive digest · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb no-print">Home<span>/</span>executive digest</div>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Executive security digest</h1>
+    <p class="page-desc">
+      Estate posture on <code>{{ branch }}</code> ·
+      generated {{ generated|date:"d M Y H:i" }} UTC
+    </p>
+  </div>
+  <div class="digest-actions no-print">
+    <form method="get" class="inline-form">
+      <select name="branch" onchange="this.form.submit()">
+        {% for b in branches %}<option value="{{ b }}" {% if b == branch %}selected{% endif %}>{{ b }}</option>{% endfor %}
+      </select>
+    </form>
+    <button type="button" class="fbtn" onclick="window.print()">Print / PDF</button>
+  </div>
+</div>
+
+<div class="hcards">
+  <div class="hcard"><div class="hcard-l">Avg secured</div><div class="hcard-v {{ roll.band }}">{% if roll.secured is not None %}{{ roll.secured }}%{% else %}—{% endif %}</div><div class="hcard-s">weighted code + image</div></div>
+  <div class="hcard"><div class="hcard-l">Repos with history</div><div class="hcard-v">{{ roll.repos }}</div><div class="hcard-s">{{ roll.services }} services</div></div>
+  <div class="hcard"><div class="hcard-l">Critical + high</div><div class="hcard-v">{{ roll.crit_high }}</div><div class="hcard-s">open across estate</div></div>
+  <div class="hcard"><div class="hcard-l">SLA breaches</div><div class="hcard-v">{{ sla.breaches }}</div><div class="hcard-s">{{ sla.breach_crit }} critical · {{ sla.breach_high }} high</div></div>
+</div>
+
+<div class="section-label">Most exposed repositories</div>
+<div class="card">
+  <table class="grid">
+    <thead><tr><th>Repository</th><th>Secured</th><th>Critical</th><th>High</th><th>Total</th><th>Services</th></tr></thead>
+    <tbody>
+      {% for c in top_repos %}
+      <tr>
+        <td class="pkg"><a href="{% url 'repo_security' c.repo.organization.name c.repo.name %}">{{ c.repo.organization.name }}/{{ c.repo.name }}</a></td>
+        <td>{% include "scanner/_score.html" with score=c.score %}</td>
+        <td><span class="sev-tag CRITICAL">{{ c.crit }}</span></td>
+        <td><span class="sev-tag HIGH">{{ c.high }}</span></td>
+        <td>{{ c.total }}</td>
+        <td class="dim">{{ c.services }}</td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="6">No repositories with build history yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="section-label">SLA breaches &amp; oldest exposure <span class="muted">· critical {{ sla_thresholds.critical }}d · high {{ sla_thresholds.high }}d</span></div>
+<div class="card">
+  <table class="grid">
+    <thead><tr><th>Service</th><th>Repository</th><th>Critical open</th><th>High open</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for r in sla_rows %}
+      <tr>
+        <td class="pkg"><a href="{% url 'service' r.organization.name r.repository.name r.service.name %}">{{ r.service.name }}</a></td>
+        <td class="dim">{{ r.repository.name }}</td>
+        <td class="nowrap {% if r.critical.breached %}breach{% endif %}">{% if r.critical %}{{ r.critical.count }} · {{ r.critical.age }}d{% else %}—{% endif %}</td>
+        <td class="nowrap {% if r.high.breached %}breach{% endif %}">{% if r.high %}{{ r.high.count }} · {{ r.high.age }}d{% else %}—{% endif %}</td>
+        <td>{% if r.critical.breached %}<span class="sla-pill bad">Critical breached</span>{% elif r.high.breached %}<span class="sla-pill warn">High breached</span>{% else %}<span class="sla-pill ok">Within SLA</span>{% endif %}</td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="5">No open critical or high exposure on <code>{{ branch }}</code>. 🎉</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<div class="section-label">Cluster security posture</div>
+<div class="hcards">
+  <div class="hcard"><div class="hcard-l">Avg compliance</div><div class="hcard-v {{ posture.band }}">{% if posture.avg_compliance is not None %}{{ posture.avg_compliance }}%{% else %}—{% endif %}</div><div class="hcard-s">across {{ posture.clusters }} cluster{{ posture.clusters|pluralize }}</div></div>
+  <div class="hcard"><div class="hcard-l">Critical CVEs</div><div class="hcard-v">{{ posture.critical }}</div><div class="hcard-s">unique, running in clusters</div></div>
+  <div class="hcard"><div class="hcard-l">Controls failing</div><div class="hcard-v">{{ posture.controls_failing }}</div><div class="hcard-s">Kubescape CIS</div></div>
+  <div class="hcard"><div class="hcard-l">Policy violations</div><div class="hcard-v">{{ posture.policies_failing }}</div><div class="hcard-s">Kyverno, cluster-wide</div></div>
+</div>
+
+<style>
+.digest-actions{display:flex;gap:.6rem;align-items:center}
+.inline-form select{padding:.4rem .6rem;border-radius:8px;border:1px solid var(--border,#2a2f3a);background:var(--surface,#161a22);color:inherit;font:inherit}
+td.breach{color:#ef4444;font-weight:600}
+.sla-pill{display:inline-block;padding:.15rem .55rem;border-radius:999px;font-size:.74rem;font-weight:600;white-space:nowrap}
+.sla-pill.bad{background:rgba(239,68,68,.15);color:#ef4444}
+.sla-pill.warn{background:rgba(245,158,11,.15);color:#f59e0b}
+.sla-pill.ok{background:rgba(34,197,94,.13);color:#22c55e}
+@media print{
+  .sidebar,.theme-toggle,.no-print{display:none!important}
+  .layout,.main{display:block!important;margin:0!important;padding:0!important}
+  .card,.hcard{break-inside:avoid}
+  .section-label{break-after:avoid}
+  body{background:#fff;color:#111}
+}
+</style>
+{% endblock %}

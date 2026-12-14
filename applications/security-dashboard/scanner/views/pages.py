@@ -19,6 +19,7 @@ from ..models import (ClusterPosture, ConfigControl, Finding, ImageVuln,
 from ..scoring import score_obj, security_percent, band
 from ..scoring import counts_by, counts_for, fixable_by
 from ..scoring import service_series, sparkline, trend_delta
+from ..scoring import estate_sla
 
 SEV_KEYS = ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
 
@@ -263,6 +264,16 @@ def findings_view(request):
         "only_fixable": only_fixable, "q": request.GET.get("q", ""),
     }
     return render(request, "scanner/findings.html", ctx)
+
+
+@cached_page()
+def sla_view(request):
+    """Remediation SLA board: services carrying open critical/high findings past
+    their SLA window, worst first. Age is exposure age -- see scoring.sla."""
+    data = estate_sla(request.GET.get("branch"))
+    ctx = {"orgs": _orgs(), "active_org": "", "active_nav": "sla"}
+    ctx.update(data)
+    return render(request, "scanner/sla.html", ctx)
 
 
 def onboarding_view(request):
@@ -576,6 +587,38 @@ def repo_metrics_view(request, org, repo):
         "default_branch": payload["default"],
     }
     return render(request, "scanner/metrics.html", ctx)
+
+
+def exec_digest(request):
+    """Printable one-page executive summary: estate posture, top-exposed repos,
+    SLA breaches and cluster posture, all on a single branch snapshot."""
+    em = estate_metrics(request.GET.get("branch"))
+    branch = em["branch"]
+    sla = estate_sla(branch)
+    top_repos = em["cards"][:8]
+    for c in top_repos:
+        c["score"] = {"pct": c["secured"], "band": c["band"]}
+
+    postures = list(ClusterPosture.objects.all())
+    compl = [p.compliance_score for p in postures if p.compliance_score is not None]
+    avg_compliance = round(sum(compl) / len(compl), 1) if compl else None
+    posture = {
+        "clusters": len(postures),
+        "avg_compliance": avg_compliance, "band": _score_band(avg_compliance),
+        "critical": sum((p.cve_critical_unique or 0) for p in postures),
+        "controls_failing": sum((p.controls_failing or 0) for p in postures),
+        "policies_failing": PolicyFinding.objects.count(),
+    }
+    ctx = {
+        "orgs": _orgs(), "active_org": "", "active_nav": "digest",
+        "roll": em["roll"], "branch": branch, "branches": em["branches"],
+        "top_repos": top_repos,
+        "sla": sla["roll"], "sla_rows": sla["rows"][:8],
+        "sla_thresholds": sla["thresholds"],
+        "posture": posture,
+        "generated": timezone.now(),
+    }
+    return render(request, "scanner/exec_digest.html", ctx)
 
 
 def service_view(request, org, repo, service):

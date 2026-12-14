@@ -1,0 +1,96 @@
+{% extends "scanner/base.html" %}
+{% block title %}{{ service.name }} · compare runs · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb">
+  <a href="{% url 'overview' %}">Home</a><span>/</span>
+  <a href="{% url 'org' repository.organization.name %}">{{ repository.organization.name }}</a><span>/</span>
+  <a href="{% url 'repo' repository.organization.name repository.name %}">{{ repository.name }}</a><span>/</span>
+  <a href="{% url 'service' repository.organization.name repository.name service.name %}">{{ service.name }}</a><span>/</span>
+  <a href="{% url 'service_runs' repository.organization.name repository.name service.name %}">runs</a><span>/</span>
+  compare
+</div>
+<div class="page-head">
+  <div>
+    <h1 class="page-title">{{ service.name }} · compare runs</h1>
+    <p class="page-desc">What changed between two builds — findings that are new, fixed, or still present.</p>
+  </div>
+</div>
+
+<style>
+  .diff-form{display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:14px}
+  .diff-form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted,#8b93a7)}
+  .diff-form select{padding:7px 10px;border-radius:8px;border:1px solid var(--border,#2a2f3a);background:var(--surface,#12151c);color:inherit;min-width:230px}
+  .diff-form button{padding:8px 16px;border-radius:8px;border:0;background:var(--accent,#4f7cff);color:#fff;cursor:pointer;font-weight:600}
+  .diff-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:6px}
+  @media (max-width:640px){.diff-tiles{grid-template-columns:1fr}}
+  .dtile{border:1px solid var(--border,#2a2f3a);border-radius:12px;padding:14px 16px;background:var(--surface,#12151c)}
+  .dtile .n{font-size:30px;font-weight:700;line-height:1}
+  .dtile .l{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#8b93a7);margin-top:4px}
+  .dtile .b{font-size:12px;color:var(--muted,#8b93a7);margin-top:8px}
+  .dtile.new{border-left:4px solid #e5484d} .dtile.new .n{color:#e5484d}
+  .dtile.fixed{border-left:4px solid #30a46c} .dtile.fixed .n{color:#30a46c}
+  .dtile.persist{border-left:4px solid #f5a623} .dtile.persist .n{color:#f5a623}
+  .grid td.loc{max-width:260px}
+  .grid td.loc .loc-t{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--muted,#8b93a7);font-family:ui-monospace,Menlo,monospace}
+  .sect-h{margin:22px 0 8px;font-size:15px;font-weight:650}
+  @media (max-width:640px){.grid td.loc{max-width:150px}}
+</style>
+
+<form class="diff-form" method="get">
+  <label>Baseline (older)
+    <select name="a">
+      <option value="">— none (first run) —</option>
+      {% for r in runs %}<option value="{{ r.run_id }}" {% if r.run_id == a_id %}selected{% endif %}>#{{ r.run_id }} · {{ r.at|date:"d M H:i" }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Compare (newer)
+    <select name="b">
+      {% for r in runs %}<option value="{{ r.run_id }}" {% if r.run_id == b_id %}selected{% endif %}>#{{ r.run_id }} · {{ r.at|date:"d M H:i" }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Compare</button>
+</form>
+
+<p class="page-desc">
+  {% if has_baseline %}#{{ a_id }}{% if a_when %} ({{ a_when|date:"d M H:i" }}){% endif %} → {% endif %}#{{ b_id }}{% if b_when %} ({{ b_when|date:"d M H:i" }}){% endif %}
+  · <a href="{% url 'service_run' repository.organization.name repository.name service.name b_id %}">open run #{{ b_id }}</a>
+</p>
+
+{% if not b_archived %}
+<div class="card" style="padding:14px 16px"><p class="muted" style="margin:0">The compared run's full report is not archived (outside the 1-year retention window), so there are no findings to diff.</p></div>
+{% elif not has_baseline %}
+<div class="card" style="padding:14px 16px"><p class="muted" style="margin:0">No earlier run to compare against — every finding below is counted as new.</p></div>
+{% elif not both_archived %}
+<div class="card" style="padding:14px 16px"><p class="muted" style="margin:0">The baseline run's report is not archived, so "fixed" and "still present" can't be computed reliably.</p></div>
+{% endif %}
+
+<div class="diff-tiles">
+  <div class="dtile new"><div class="n">{{ n_new.TOTAL }}</div><div class="l">New</div><div class="b">{{ n_new.CRITICAL }} crit · {{ n_new.HIGH }} high</div></div>
+  <div class="dtile fixed"><div class="n">{{ n_fixed.TOTAL }}</div><div class="l">Fixed</div><div class="b">{{ n_fixed.CRITICAL }} crit · {{ n_fixed.HIGH }} high</div></div>
+  <div class="dtile persist"><div class="n">{{ n_persist.TOTAL }}</div><div class="l">Still present</div><div class="b">{{ n_persist.CRITICAL }} crit · {{ n_persist.HIGH }} high</div></div>
+</div>
+
+{% for group in groups %}
+<div class="sect-h">{{ group.label }} <span class="muted">· {{ group.rows|length }}</span></div>
+<div class="card">
+  <table class="grid">
+    <thead><tr><th>Severity</th><th>Vulnerability</th><th>Package</th><th>Where</th><th>Installed</th><th>Fixed in</th><th>Scan</th></tr></thead>
+    <tbody>
+      {% for f in group.rows %}
+      <tr>
+        <td><span class="sev-tag {{ f.severity }}">{{ f.severity }}</span></td>
+        <td>{% if f.url %}<a class="vuln-id" href="{{ f.url }}" target="_blank" rel="noopener">{{ f.vuln_id }}</a>{% else %}<span class="vuln-id">{{ f.vuln_id }}</span>{% endif %}</td>
+        <td class="pkg">{{ f.pkg }}</td>
+        <td class="loc">{% if f.target %}<span class="loc-t" title="{{ f.target }}">{{ f.target }}</span>{% else %}<span class="loc-t none">—</span>{% endif %}</td>
+        <td class="muted">{{ f.installed|default:"—" }}</td>
+        <td class="dim">{{ f.fixed|default:"—" }}</td>
+        <td><span class="kindtag">{{ f.kind }}</span></td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="7">None.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endfor %}
+{% endblock %}

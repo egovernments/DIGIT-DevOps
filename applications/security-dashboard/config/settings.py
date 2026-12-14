@@ -132,6 +132,13 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Ingest API bearer token (optional). When set, POST /api/v1/ingest requires it.
 INGEST_TOKEN = _env("INGEST_TOKEN")
 
+# New-critical alerting (optional). When ALERT_WEBHOOK_URL is set, each ingest
+# that introduces a critical finding not present in the service's previous scan
+# POSTs a summary (Slack/Teams-compatible `text` + structured fields) to it.
+# No-op when unset. Fired after the DB commit, best-effort (failures are logged).
+ALERT_WEBHOOK_URL = _env("ALERT_WEBHOOK_URL")
+ALERT_TIMEOUT = int(_env("ALERT_TIMEOUT", "8"))
+
 # Branch gates shown in the selector; the default is pre-selected (top-right).
 BRANCHES = _csv("BRANCHES", "master,develop") or ["master", "develop"]
 DEFAULT_BRANCH = _env("DEFAULT_BRANCH", "master")
@@ -148,6 +155,12 @@ GATE_MIN_SCORE = int(_env("GATE_MIN_SCORE", "80"))
 # Build-history retained per (service, branch) for metrics trends (~1 year,
 # matching the security-reports blob store's 365-day lifecycle).
 RETENTION_DAYS = int(_env("RETENTION_DAYS", "365"))
+# Remediation SLA per severity (days): how long a service may carry open findings
+# of a severity before the SLA/aging view flags it as breached. 0 = no SLA.
+SLA_CRITICAL_DAYS = int(_env("SLA_CRITICAL_DAYS", "7"))
+SLA_HIGH_DAYS = int(_env("SLA_HIGH_DAYS", "30"))
+SLA_MEDIUM_DAYS = int(_env("SLA_MEDIUM_DAYS", "90"))
+SLA_LOW_DAYS = int(_env("SLA_LOW_DAYS", "180"))
 # Private security-reports blob store (durable source of record the poller reads).
 # Preferred auth = storage account key (REPORT_BLOB_ACCOUNT + REPORT_BLOB_KEY):
 # the poller lists/reads via the azure-storage-blob SDK. REPORT_BLOB_READ_SAS is

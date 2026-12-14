@@ -11,7 +11,9 @@ urlpatterns = [
     path("build/", views.build_home, name="build_home"),
     path("build/access/", build.build_access_api, name="build_access"),
     path("metrics/", views.metrics_home, name="metrics_home"),
+    path("digest/", views.exec_digest, name="exec_digest"),
     path("findings/", views.findings_view, name="findings"),
+    path("sla/", views.sla_view, name="sla"),
     path("policies/", views.policies_view, name="policies"),
     path("security/", views.security_home, name="security_home"),
     path("security/<str:cluster>/", views.cluster_view, name="cluster_view"),
@@ -30,6 +32,7 @@ urlpatterns = [
     path("repo/<str:org>/<str:repo>/build/dispatch/", build.build_dispatch, name="build_dispatch"),
     path("repo/<str:org>/<str:repo>/runs/<str:run_id>/", runs.repo_run, name="repo_run"),
     path("service/<str:org>/<str:repo>/<str:service>/runs/", runs.service_runs, name="service_runs"),
+    path("service/<str:org>/<str:repo>/<str:service>/diff/", runs.service_diff, name="service_diff"),
     path("service/<str:org>/<str:repo>/<str:service>/runs/<str:run_id>/", runs.service_run, name="service_run"),
     path("service/<str:org>/<str:repo>/<str:service>/", views.service_view, name="service"),
 ]

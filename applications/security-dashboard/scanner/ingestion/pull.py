@@ -163,6 +163,10 @@ def apply_ingest(d, at=None):
         score = int(d["score"]) if d.get("score") is not None else None
     except (TypeError, ValueError):
         score = None
+    try:
+        score_pct = float(d["score_pct"]) if d.get("score_pct") is not None else None
+    except (TypeError, ValueError):
+        score_pct = None
     now = timezone.now()
     ts = at or now
 
@@ -182,6 +186,7 @@ def apply_ingest(d, at=None):
     scan.run_id = d.get("run_id", "") or scan.run_id
     scan.gate_passed = gate_passed
     scan.score = score
+    scan.score_pct = score_pct
     scan.save()
     scan.findings.all().delete()
     Finding.objects.bulk_create([Finding(scan=scan, **f) for f in findings])

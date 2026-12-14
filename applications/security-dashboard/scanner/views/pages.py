@@ -575,8 +575,38 @@ def service_view(request, org, repo, service):
     findings = sorted(qs, key=lambda f: (rank.get(f.severity, 5), f.pkg.lower()))
     series = service_series(svc, branch)
     svc_score = score_obj(sc.get("code"), sc.get("image"))
+
+    # Per-kind breakdown so the page shows code vs image side by side, and the
+    # headline/gate use the engine's precise percent (matches what blocks the build).
+    scans = {s.kind: s for s in svc.scans.filter(branch=branch)}
+    weights = {"code": float(getattr(settings, "CODE_WEIGHT", 0.4)),
+               "image": float(getattr(settings, "IMAGE_WEIGHT", 0.6))}
+    kind_scores, wsum, combined = [], 0.0, 0.0
+    for k in ("code", "image"):
+        s = scans.get(k)
+        if s is None:
+            continue
+        kpct = s.score_pct
+        if kpct is None and s.score is not None:
+            kpct = s.score * 10
+        kbase = base.filter(scan__kind=k)
+        kind_scores.append({
+            "kind": k,
+            "pct": round(kpct, 1) if kpct is not None else None,
+            "band": band(kpct),
+            "count": kbase.count(),
+            "fixable": kbase.exclude(fixed="").count(),
+            "unfixable": kbase.filter(fixed="").count(),
+            "passed": s.gate_passed,
+        })
+        if kpct is not None:
+            combined += kpct * weights[k]
+            wsum += weights[k]
+    combined_pct = round(combined / wsum, 1) if wsum else svc_score.get("pct")
+    precise = {"pct": combined_pct, "band": band(combined_pct)} if combined_pct is not None else svc_score
+
     threshold = int(getattr(settings, "GATE_MIN_SCORE", 80))
-    pct = svc_score.get("pct")
+    pct = combined_pct
     gate = {
         "threshold": threshold,
         "score": pct,
@@ -589,7 +619,9 @@ def service_view(request, org, repo, service):
         "fixable": base.exclude(fixed="").count(),
         "unfixable": base.filter(fixed="").count(),
         "gate": gate,
-        "score": svc_score,
+        "kind_scores": kind_scores,
+        "kind_map": {d["kind"]: d for d in kind_scores},
+        "score": precise,
         "verdict": service_verdict(g.get("code"), g.get("image")),
         "spark": sparkline(series), "trend": trend_delta(series), "builds": len(series),
         "stale": _is_stale(svc.last_scan),

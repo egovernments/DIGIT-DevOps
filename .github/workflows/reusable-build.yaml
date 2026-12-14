@@ -200,10 +200,11 @@ jobs:
       - name: Compute image tag
         id: tag
         env:
-          BUILD_BRANCH: ${{ inputs.build_branch }}
+          BUILD_BRANCH: ${{ inputs.build_branch || github.ref_name }}
         run: |
-          REF="${BUILD_BRANCH:-${GITHUB_REF##*/}}"
-          echo "tag=${REF##*/}-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          # Full ref with '/'→'-' (feature/x -> feature-x), not just the last path segment.
+          REF="${BUILD_BRANCH//\//-}"
+          echo "tag=${REF}-$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       # Scan policy: Trivy scans + gates only the branches in scan_branches
       # (the TRIVY_SCAN_BRANCHES repo var). When that list is empty, fall back to

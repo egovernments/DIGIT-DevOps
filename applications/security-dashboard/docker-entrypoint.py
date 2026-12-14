@@ -1,0 +1,33 @@
+"""Distroless entrypoint: migrate (optional), seed (optional), then gunicorn.
+
+The runtime image has no shell, so the start-up sequence the old `sh -c` CMD ran
+is driven here in-process instead.
+"""
+import os
+import sys
+
+import django
+
+django.setup()
+
+from django.core.management import call_command  # noqa: E402
+
+if os.environ.get("RUN_MIGRATIONS", "1") == "1":
+    call_command("migrate", "--noinput")
+
+if os.environ.get("SYNC_ESTATE_ON_START", "0") == "1":
+    try:
+        call_command("sync_estate")
+    except Exception as exc:  # non-fatal: boot even if estate sync fails
+        sys.stderr.write(f"sync_estate skipped: {exc}\n")
+
+from gunicorn.app.wsgiapp import run  # noqa: E402
+
+sys.argv = [
+    "gunicorn", "config.wsgi:application",
+    "--bind", f"0.0.0.0:{os.environ.get('PORT', '8000')}",
+    "--workers", os.environ.get("GUNICORN_WORKERS", "3"),
+    "--timeout", os.environ.get("GUNICORN_TIMEOUT", "60"),
+    "--access-logfile", "-", "--error-logfile", "-",
+]
+run()

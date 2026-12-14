@@ -1,0 +1,52 @@
+{% extends "scanner/base.html" %}
+{% block title %}{{ repository.name }} security · Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb">
+  <a href="{% url 'overview' %}">Home</a><span>/</span>
+  <a href="{% url 'org' repository.organization.name %}">{{ repository.organization.name }}</a><span>/</span>
+  <a href="{% url 'repo' repository.organization.name repository.name %}">{{ repository.name }}</a><span>/</span>
+  security
+</div>
+<div class="page-head">
+  <div>
+    <h1 class="page-title">{{ repository.name }} · security</h1>
+    <p class="page-desc">
+      {{ rows|length }} service{{ rows|length|pluralize }} on <code>{{ branch }}</code>
+      {% if repository.pipeline %} · {{ repository.pipeline }}{% endif %}
+    </p>
+  </div>
+  {% include "scanner/_branchswitch.html" %}
+</div>
+
+<div class="stat-row stat-row-4">
+  <div class="stat crit"><div class="n">{{ repo_total.CRITICAL }}</div><div class="l">Critical</div></div>
+  <div class="stat high"><div class="n">{{ repo_total.HIGH }}</div><div class="l">High</div></div>
+  <div class="stat"><div class="n">{{ repo_total.MEDIUM }}</div><div class="l">Medium</div></div>
+  <div class="stat"><div class="n">{{ repo_total.TOTAL }}</div><div class="l">Total findings</div></div>
+</div>
+
+<div class="card">
+  <table class="grid">
+    <thead>
+      <tr><th>Service</th><th>Security</th><th>Status</th><th>Severity (C/H/M/L)</th><th class="right">Fixable</th><th class="right">Total</th></tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="name-cell">
+          <a href="{% url 'service' repository.organization.name repository.name row.service.name %}?branch={{ branch }}">{{ row.service.name }}</a>
+          {% if row.stale %}<span class="badge stale sm">stale</span>{% endif %}
+        </td>
+        <td>{% include "scanner/_score.html" with score=row.score %}</td>
+        <td><span class="verdict {{ row.verdict.key }}">{{ row.verdict.label }}</span></td>
+        <td>{% if row.total %}{% include "scanner/_chips.html" with counts=row.counts %}{% else %}<span class="muted">clean</span>{% endif %}</td>
+        <td class="right">{% if row.fixable %}<span class="fixable" title="{{ row.fixable }} finding{{ row.fixable|pluralize }} have a fixed version">{{ row.fixable }} fixable</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+        <td class="right total-pill">{{ row.total }}</td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="6">No services scanned on this branch yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

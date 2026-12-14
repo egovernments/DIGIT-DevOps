@@ -1,0 +1,89 @@
+{% extends "scanner/base.html" %}
+{% block title %}{{ cluster }} · Configuration · Security Posture{% endblock %}
+{% block content %}
+{% include "scanner/_clustertabs.html" %}
+
+{% if not has_ks %}
+<div class="card pad" style="text-align:center;color:var(--fg-faint);padding:56px">
+  No Kubescape configuration data for <code>{{ cluster }}</code>. Run
+  <code>python manage.py poll_kubescape {{ cluster }} --kubeconfig ~/.kube/{{ cluster }}</code>.
+</div>
+{% else %}
+
+<div class="stat-row mh-roll">
+  <div class="stat"><div class="n"><span class="score {{ band }}" style="font-size:inherit"><b style="font-size:26px">{{ posture.compliance_score|floatformat:0 }}%</b></span></div><div class="l">CIS compliance</div></div>
+  <div class="stat"><div class="n" style="color:var(--high)">{{ failing }}</div><div class="l">Failing controls</div></div>
+  <div class="stat"><div class="n">{{ total_controls }}</div><div class="l">Controls evaluated</div></div>
+  <div class="stat"><div class="n">{{ posture.workloads_scanned }}</div><div class="l">Workloads scanned</div></div>
+</div>
+
+<section class="m-panel">
+  <div class="m-panel-head">
+    <div><div class="m-panel-title">Security checks most workloads fail</div><div class="m-panel-sub">each bar = how many workloads break that check (worst first)</div></div>
+    <div class="m-legend">
+      <span class="m-leg"><i class="dotmark c-crit"></i>Critical</span>
+      <span class="m-leg"><i class="dotmark c-high"></i>High</span>
+      <span class="m-leg"><i class="dotmark c-med"></i>Medium</span>
+    </div>
+  </div>
+  <div class="hbars">
+    {% for b in bars %}
+    <div class="hbar-row static">
+      <span class="hbar-label" title="{{ b.label }}">{{ b.label }}</span>
+      <span class="hbar-track"><span class="hbar-fill {% if b.category == 'critical' %}c-crit{% elif b.category == 'high' %}c-high{% else %}c-med{% endif %}" style="width:{{ b.pct }}%"></span></span>
+      <span class="hbar-n">{{ b.n }}</span>
+    </div>
+    {% empty %}<div class="hbar-empty">No failing controls — every check passed.</div>{% endfor %}
+  </div>
+</section>
+
+<form class="find-bar" method="get">
+  <div class="find-group"><label>Show</label>
+    <select name="show">
+      <option value="failing" {% if show == 'failing' %}selected{% endif %}>Failing only</option>
+      <option value="all" {% if show == 'all' %}selected{% endif %}>All controls</option>
+    </select></div>
+  <div class="find-group"><label>Severity</label>
+    <select name="severity"><option value="">All</option>
+      <option value="critical" {% if active_sev == 'critical' %}selected{% endif %}>Critical</option>
+      <option value="high" {% if active_sev == 'high' %}selected{% endif %}>High</option>
+      <option value="medium" {% if active_sev == 'medium' %}selected{% endif %}>Medium</option>
+      <option value="low" {% if active_sev == 'low' %}selected{% endif %}>Low</option>
+    </select></div>
+  <div class="find-group"><label>CIS section</label>
+    <select name="section"><option value="">All</option>
+      {% for s in sections %}<option value="{{ s }}" {% if active_section == s %}selected{% endif %}>Section {{ s }}</option>{% endfor %}
+    </select></div>
+  <div class="find-search">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+    <input type="text" name="q" value="{{ q }}" placeholder="control id or name…" autocomplete="off">
+  </div>
+  <button type="submit" class="run-btn find-apply">Apply</button>
+</form>
+
+<div class="pick-note">Showing {{ rows|length }} control{{ rows|length|pluralize }}.</div>
+
+<div class="card">
+  <table class="grid">
+    <thead><tr><th>Severity</th><th>Control</th><th>Sec</th><th class="num">Score</th><th class="num">Pass</th><th class="num">Fail</th><th class="num">Skip</th><th class="num">NS</th><th>Remediation</th></tr></thead>
+    <tbody>
+      {% for c in rows %}
+      <tr>
+        <td><span class="sev-tag {{ c.severity|upper }}">{{ c.severity|upper }}</span></td>
+        <td class="name-cell"><span class="kindtag">{{ c.control_id }}</span>{{ c.name }}</td>
+        <td class="dim">{{ c.section }}</td>
+        <td class="num"><span class="score-mini {% if c.score >= 90 %}ok{% elif c.score >= 50 %}warn{% else %}bad{% endif %}">{{ c.score|floatformat:0 }}</span></td>
+        <td class="num dim">{{ c.passed }}</td>
+        <td class="num" style="color:var(--high);font-weight:600">{{ c.failed }}</td>
+        <td class="num dim">{{ c.skipped }}</td>
+        <td class="num dim">{{ c.namespaces }}</td>
+        <td class="dim remed">{{ c.remediation|default:"—"|truncatechars:160 }}</td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="9">No controls match these filters.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

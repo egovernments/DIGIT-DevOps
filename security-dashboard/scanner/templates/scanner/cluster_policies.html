@@ -1,0 +1,102 @@
+{% extends "scanner/base.html" %}
+{% block title %}{{ cluster }} · Policies · Security Posture{% endblock %}
+{% block content %}
+{% include "scanner/_clustertabs.html" %}
+
+{% if not total and not scan %}
+<div class="card pad" style="text-align:center;color:var(--fg-faint);padding:56px">
+  No Kyverno data for <code>{{ cluster }}</code>. Run
+  <code>python manage.py poll_policies --cluster {{ cluster }} --kubeconfig ~/.kube/{{ cluster }}</code>.
+</div>
+{% else %}
+
+<div class="stat-row mh-roll">
+  <div class="stat"><div class="n" style="color:var(--high)">{{ total }}</div><div class="l">Violations</div><div class="stat-sub">{{ pass_count }} checks passing</div></div>
+  <div class="stat"><div class="n">{% if pass_rate is not None %}<span class="score {% if pass_rate >= 90 %}excellent{% elif pass_rate >= 70 %}good{% else %}fair{% endif %}" style="font-size:inherit"><b style="font-size:26px">{{ pass_rate }}%</b></span>{% else %}—{% endif %}</div><div class="l">Kyverno pass rate</div></div>
+  <div class="stat"><div class="n">{{ ns_affected }}</div><div class="l">Namespaces</div></div>
+  <div class="stat"><div class="n">{{ workloads }}</div><div class="l">Workloads</div></div>
+  <div class="stat"><div class="n">{{ policies_failing }}</div><div class="l">Policies failing</div></div>
+</div>
+
+<div class="pol-charts">
+  <section class="m-panel">
+    <div class="m-panel-head">
+      <div><div class="m-panel-title">Top failing policies</div><div class="m-panel-sub">violations per Kyverno policy</div></div>
+      <div class="m-legend">
+        <span class="m-leg"><i class="dotmark c-pss"></i>Pod Security</span>
+        <span class="m-leg"><i class="dotmark c-hyg"></i>Workload Hygiene</span>
+        <span class="m-leg"><i class="dotmark c-cust"></i>Custom</span>
+      </div>
+    </div>
+    <div class="hbars">
+      {% for b in bars_policy %}
+      <a class="hbar-row" href="?policy={{ b.label|urlencode }}">
+        <span class="hbar-label" title="{{ b.label }}">{{ b.label }}</span>
+        <span class="hbar-track"><span class="hbar-fill {% if 'Pod Security' in b.category %}c-pss{% elif 'Hygiene' in b.category %}c-hyg{% else %}c-cust{% endif %}" style="width:{{ b.pct }}%"></span></span>
+        <span class="hbar-n">{{ b.n }}</span>
+      </a>
+      {% empty %}<div class="hbar-empty">No policy violations.</div>{% endfor %}
+    </div>
+  </section>
+
+  <section class="m-panel">
+    <div class="m-panel-head"><div><div class="m-panel-title">Namespaces affected</div><div class="m-panel-sub">violations per namespace</div></div></div>
+    <div class="hbars">
+      {% for b in bars_ns %}
+      <a class="hbar-row" href="?namespace={{ b.label|urlencode }}">
+        <span class="hbar-label mono" title="{{ b.label }}">{{ b.label }}</span>
+        <span class="hbar-track"><span class="hbar-fill c-ns" style="width:{{ b.pct }}%"></span></span>
+        <span class="hbar-n">{{ b.n }}</span>
+      </a>
+      {% empty %}<div class="hbar-empty">No violations.</div>{% endfor %}
+    </div>
+  </section>
+</div>
+
+<form class="find-bar" method="get">
+  <div class="find-group"><label>Namespace</label>
+    <select name="namespace"><option value="">All</option>
+      {% for n in namespaces %}<option value="{{ n }}" {% if active_ns == n %}selected{% endif %}>{{ n }}</option>{% endfor %}
+    </select></div>
+  <div class="find-group"><label>Policy</label>
+    <select name="policy"><option value="">All</option>
+      {% for p in policy_list %}<option value="{{ p }}" {% if active_pol == p %}selected{% endif %}>{{ p }}</option>{% endfor %}
+    </select></div>
+  <div class="find-group"><label>Category</label>
+    <select name="category"><option value="">All</option>
+      {% for c in category_list %}<option value="{{ c }}" {% if active_cat == c %}selected{% endif %}>{{ c }}</option>{% endfor %}
+    </select></div>
+  <div class="find-group"><label>Kind</label>
+    <select name="kind"><option value="">All</option>
+      {% for k in kinds %}<option value="{{ k }}" {% if active_kind == k %}selected{% endif %}>{{ k }}</option>{% endfor %}
+    </select></div>
+  <div class="find-search">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+    <input type="text" name="q" value="{{ q }}" placeholder="workload or message…" autocomplete="off">
+  </div>
+  <button type="submit" class="run-btn find-apply">Apply</button>
+</form>
+
+<div class="pick-note">Showing {{ shown }} of {{ matched }} violation{{ matched|pluralize }}{% if matched > cap %} (top {{ cap }}){% endif %}.</div>
+
+<div class="card">
+  <table class="grid">
+    <thead><tr><th>Severity</th><th>Policy</th><th>Category</th><th>Namespace</th><th>Workload</th><th>Message</th></tr></thead>
+    <tbody>
+      {% for f in rows %}
+      <tr>
+        <td><span class="sev-tag {{ f.severity }}">{{ f.severity }}</span></td>
+        <td class="pkg">{{ f.policy }}</td>
+        <td class="dim">{{ f.category }}</td>
+        <td class="mono dim">{{ f.namespace }}</td>
+        <td class="name-cell"><span class="kindtag">{{ f.resource_kind }}</span>{{ f.resource_name }}</td>
+        <td class="dim">{{ f.message }}</td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="6">No violations match these filters.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endif %}
+{% endblock %}

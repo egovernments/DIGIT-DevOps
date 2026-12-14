@@ -1,0 +1,439 @@
+{% extends "scanner/base.html" %}
+{% block title %}{{ repository.name }} metrics · Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb">
+  <a href="{% url 'overview' %}">Home</a><span>/</span>
+  <a href="{% url 'metrics_home' %}">Metrics</a><span>/</span>
+  {{ repository.organization.name }}/{{ repository.name }}
+</div>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">{{ repository.name }} · metrics</h1>
+    <p class="page-desc">Security posture over the last 6 months · updated every 30&nbsp;min</p>
+  </div>
+  <div class="branchbar" title="Branch" id="mBranchBar" hidden>
+    <span class="branchbar-ic" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.4"/><circle cx="6" cy="18" r="2.4"/><circle cx="18" cy="8" r="2.4"/><path d="M6 8.4v7.2M18 10.4c0 3-3 3.6-5.4 4.2C10.2 15.4 8 16 6 16"/></svg>
+    </span>
+    <span class="branchbar-lbl">Branch</span>
+    <div class="branch-seg" id="mBranchSeg"></div>
+  </div>
+</div>
+
+{% if not has_data %}
+<div class="card pad" style="text-align:center;color:var(--fg-faint);padding:56px">
+  No build history yet for <b style="color:var(--fg)">{{ repository.name }}</b>.
+  Metrics appear once the scanner has published builds on <code>master</code> or <code>develop</code>.
+</div>
+{% else %}
+
+<div class="m-toolbar">
+  <div class="m-filter" id="mRange" role="group" aria-label="Time range">
+    <button class="mf" data-range="7">1w</button>
+    <button class="mf" data-range="30">1m</button>
+    <button class="mf active" data-range="90">3m</button>
+    <button class="mf" data-range="183">6m</button>
+  </div>
+  <div class="m-svc">
+    <label class="m-svc-lbl" for="mService">Service</label>
+    <div class="branch-select">
+      <select id="mService"></select>
+    </div>
+  </div>
+</div>
+
+<div class="stat-row" id="mKpis"></div>
+
+<div class="m-chart-grid">
+  <section class="m-panel">
+    <div class="m-panel-head">
+      <div>
+        <div class="m-panel-title">Security posture</div>
+        <div class="m-panel-sub" id="mSecSub">percent secured, weighted code 0.4 / image 0.6</div>
+      </div>
+      <div class="m-legend"><span class="m-leg"><i class="dotmark" id="mSecDot"></i><span id="mSecScope">All services</span></span></div>
+    </div>
+    <div class="m-plot" id="mSecPlot">
+      <svg class="m-svg" id="mSecSvg" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <div class="m-tip" id="mSecTip" hidden></div>
+    </div>
+  </section>
+
+  <section class="m-panel">
+    <div class="m-panel-head">
+      <div>
+        <div class="m-panel-title">Open findings by severity</div>
+        <div class="m-panel-sub">stacked totals across tracked services</div>
+      </div>
+      <div class="m-legend">
+        <span class="m-leg"><i class="dotmark sev-c"></i>Critical</span>
+        <span class="m-leg"><i class="dotmark sev-h"></i>High</span>
+        <span class="m-leg"><i class="dotmark sev-m"></i>Medium</span>
+        <span class="m-leg"><i class="dotmark sev-l"></i>Low</span>
+      </div>
+    </div>
+    <div class="m-plot" id="mSevPlot">
+      <svg class="m-svg" id="mSevSvg" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <div class="m-tip" id="mSevTip" hidden></div>
+    </div>
+  </section>
+</div>
+
+<div class="m-panel" style="margin-top:16px">
+  <div class="m-panel-head">
+    <div>
+      <div class="m-panel-title">By service</div>
+      <div class="m-panel-sub" id="mSmSub">secured trend per service · click to focus</div>
+    </div>
+  </div>
+  <div class="m-sm-grid" id="mSmall"></div>
+</div>
+
+<script id="mData" type="application/json">{{ metrics_json|safe }}</script>
+<script>
+(function(){
+  "use strict";
+  var PAYLOAD = JSON.parse(document.getElementById('mData').textContent);
+  var BRANCHES = PAYLOAD.branches, DATA = PAYLOAD.data;
+  var SEV = [
+    {k:'c', cls:'sev-c', col:'#ff5c63', name:'Critical'},
+    {k:'h', cls:'sev-h', col:'#ff8a3d', name:'High'},
+    {k:'m', cls:'sev-m', col:'#ffc53d', name:'Medium'},
+    {k:'l', cls:'sev-l', col:'#57b06f', name:'Low'}
+  ];
+  var BANDS = [
+    {min:90, col:'#57b06f', name:'excellent'},
+    {min:70, col:'#93c94a', name:'good'},
+    {min:40, col:'#ffc53d', name:'fair'},
+    {min:0,  col:'#ff5c63', name:'poor'}
+  ];
+  function bandOf(p){ for(var i=0;i<BANDS.length;i++){ if(p>=BANDS[i].min) return BANDS[i]; } return BANDS[3]; }
+
+  var state = { branch: PAYLOAD.default, range: '90', svc: '' };
+
+  // ---- build repo rollup (carry-forward avg across services) ----
+  function rollup(points){
+    var sorted = points.slice().sort(function(a,b){ return a.ts-b.ts; });
+    var st = {}, out = [], i = 0;
+    while(i < sorted.length){
+      var ts = sorted[i].ts, day = sorted[i].day;
+      while(i < sorted.length && sorted[i].ts === ts){
+        var p = sorted[i];
+        st[p.svc] = {secured:p.secured, c:p.c, h:p.h, m:p.m, l:p.l, total:p.total};
+        i++;
+      }
+      var vals = [], c=0,h=0,m=0,l=0,tot=0,sec=0,n=0;
+      for(var k in st){ if(!st.hasOwnProperty(k)) continue;
+        var v=st[k]; c+=v.c; h+=v.h; m+=v.m; l+=v.l; tot+=v.total; sec+=v.secured; n++; }
+      out.push({ts:ts, day:day, secured: n?Math.round(sec/n):0,
+                c:c, h:h, m:m, l:l, total:tot, nsvc:n});
+    }
+    return out;
+  }
+
+  function currentPoints(){
+    var d = DATA[state.branch]; if(!d) return [];
+    var pts = state.svc ? d.points.filter(function(p){ return p.svc===state.svc; }) : d.points;
+    return pts;
+  }
+
+  function applyRange(series){
+    if(series.length<2) return series;
+    var maxTs = series[series.length-1].ts;
+    var cut = maxTs - parseInt(state.range,10)*86400000;
+    var win = series.filter(function(s){ return s.ts>=cut; });
+    return win.length>=2 ? win : series;
+  }
+
+  // ---- geometry ----
+  var W=1000, H=300, PL=46, PR=16, PT=18, PB=30;
+  function sx(i,n){ return n<=1 ? PL : PL + i*(W-PL-PR)/(n-1); }
+  function syPct(v){ return PT + (1-v/100)*(H-PT-PB); }
+  function syVal(v,max){ return PT + (1-(max?v/max:0))*(H-PT-PB); }
+  function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+
+  function gridY(ticks, labelFn){
+    var g='';
+    for(var i=0;i<ticks.length;i++){
+      var y=ticks[i].y;
+      g+='<line class="m-grid" x1="'+PL+'" y1="'+y.toFixed(1)+'" x2="'+(W-PR)+'" y2="'+y.toFixed(1)+'"/>';
+      g+='<text class="m-ytick" x="'+(PL-9)+'" y="'+(y+3.5).toFixed(1)+'">'+esc(ticks[i].lbl)+'</text>';
+    }
+    return g;
+  }
+  function xlabels(series){
+    var n=series.length, step=Math.max(1,Math.ceil(n/7)), g='';
+    for(var i=0;i<n;i+=step){
+      g+='<text class="m-xtick" x="'+sx(i,n).toFixed(1)+'" y="'+(H-9)+'">'+esc(series[i].day)+'</text>';
+    }
+    return g;
+  }
+
+  // ---- posture line chart ----
+  function drawSecured(series){
+    var svg=document.getElementById('mSecSvg');
+    if(series.length<1){ svg.innerHTML=''; return; }
+    var last=series[series.length-1], bd=bandOf(last.secured);
+    document.getElementById('mSecDot').style.background=bd.col;
+    var ticks=[0,25,50,75,100].map(function(v){ return {y:syPct(v), lbl:v+'%'}; });
+    var pts=series.map(function(s,i){ return [sx(i,series.length), syPct(s.secured)]; });
+    var line=pts.map(function(p,i){ return (i?'L':'M')+p[0].toFixed(1)+' '+p[1].toFixed(1); }).join(' ');
+    var area=line+' L'+pts[pts.length-1][0].toFixed(1)+' '+(H-PB)+' L'+pts[0][0].toFixed(1)+' '+(H-PB)+' Z';
+    var dots='';
+    for(var i=0;i<pts.length;i++){
+      dots+='<circle class="m-dot" cx="'+pts[i][0].toFixed(1)+'" cy="'+pts[i][1].toFixed(1)+'" r="'+(i===pts.length-1?4.5:3)+'" fill="'+bd.col+'"/>';
+    }
+    svg.innerHTML =
+      '<defs><linearGradient id="secFill" x1="0" x2="0" y1="0" y2="1">'+
+      '<stop offset="0" stop-color="'+bd.col+'" stop-opacity="0.26"/>'+
+      '<stop offset="1" stop-color="'+bd.col+'" stop-opacity="0"/></linearGradient></defs>'+
+      gridY(ticks)+xlabels(series)+
+      '<path d="'+area+'" fill="url(#secFill)"/>'+
+      '<path d="'+line+'" fill="none" stroke="'+bd.col+'" stroke-width="2.4" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>'+
+      dots+
+      '<line id="mSecCross" class="m-cross" x1="0" y1="'+PT+'" x2="0" y2="'+(H-PB)+'" hidden/>';
+    hookHover('mSecPlot','mSecSvg','mSecTip','mSecCross',series,function(s){
+      var b=bandOf(s.secured);
+      return '<div class="m-tip-h">'+esc(s.day)+'</div>'+
+        '<div class="m-tip-r"><span class="m-tip-k"><i class="dotmark" style="background:'+b.col+'"></i>Secured</span>'+
+        '<b style="color:'+b.col+'">'+s.secured+'%</b></div>'+
+        '<div class="m-tip-r"><span class="m-tip-k">Open findings</span><b>'+s.total+'</b></div>'+
+        (s.nsvc?'<div class="m-tip-r"><span class="m-tip-k">Services</span><b>'+s.nsvc+'</b></div>':'');
+    });
+  }
+
+  // ---- severity stacked area ----
+  function drawSeverity(series){
+    var svg=document.getElementById('mSevSvg');
+    if(series.length<1){ svg.innerHTML=''; return; }
+    var max=0;
+    series.forEach(function(s){ if(s.total>max) max=s.total; });
+    max=niceMax(max);
+    var ticks=[0,.25,.5,.75,1].map(function(f){ return {y:syVal(max*f,max), lbl:fmtK(Math.round(max*f))}; });
+    var n=series.length;
+    // cumulative stack bottom->top: critical, high, medium, low
+    var baseline=series.map(function(){ return 0; });
+    var layers='';
+    SEV.forEach(function(sv){
+      var top=series.map(function(s,i){ return baseline[i]+s[sv.k]; });
+      var upper=top.map(function(v,i){ return [sx(i,n), syVal(v,max)]; });
+      var lower=baseline.map(function(v,i){ return [sx(i,n), syVal(v,max)]; });
+      var d='M'+upper.map(function(p){ return p[0].toFixed(1)+' '+p[1].toFixed(1); }).join(' L');
+      for(var i=lower.length-1;i>=0;i--){ d+=' L'+lower[i][0].toFixed(1)+' '+lower[i][1].toFixed(1); }
+      d+=' Z';
+      layers+='<path d="'+d+'" fill="'+sv.col+'" fill-opacity="0.82" stroke="var(--bg-elev)" stroke-width="1.2"/>';
+      baseline=top;
+    });
+    var cap=baseline.map(function(v,i){ return [sx(i,n),syVal(v,max)]; });
+    var capLine='M'+cap.map(function(p){ return p[0].toFixed(1)+' '+p[1].toFixed(1); }).join(' L');
+    svg.innerHTML=gridY(ticks)+xlabels(series)+layers+
+      '<path d="'+capLine+'" fill="none" stroke="var(--fg-faint)" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".5"/>'+
+      '<line id="mSevCross" class="m-cross" x1="0" y1="'+PT+'" x2="0" y2="'+(H-PB)+'" hidden/>';
+    hookHover('mSevPlot','mSevSvg','mSevTip','mSevCross',series,function(s){
+      var rows='';
+      SEV.forEach(function(sv){ rows+='<div class="m-tip-r"><span class="m-tip-k"><i class="dotmark '+sv.cls+'"></i>'+sv.name+'</span><b>'+s[sv.k]+'</b></div>'; });
+      return '<div class="m-tip-h">'+esc(s.day)+'</div>'+rows+
+        '<div class="m-tip-r m-tip-tot"><span class="m-tip-k">Total</span><b>'+s.total+'</b></div>';
+    });
+  }
+
+  function niceMax(v){ if(v<=5) return 5; var p=Math.pow(10,Math.floor(Math.log(v)/Math.LN10)); var f=v/p; var nf=f<=1?1:f<=2?2:f<=5?5:10; return nf*p; }
+  function fmtK(v){ return v>=1000?(v/1000).toFixed(v>=10000?0:1)+'k':''+v; }
+
+  // ---- shared hover ----
+  function hookHover(plotId,svgId,tipId,crossId,series,fmt){
+    var plot=document.getElementById(plotId), svg=document.getElementById(svgId),
+        tip=document.getElementById(tipId), cross=document.getElementById(crossId), n=series.length;
+    function move(ev){
+      var r=svg.getBoundingClientRect();
+      var cx=(ev.touches?ev.touches[0].clientX:ev.clientX)-r.left;
+      var rel=(cx/r.width)*W;
+      var i=Math.round((rel-PL)/((W-PL-PR)/(Math.max(1,n-1))));
+      i=Math.max(0,Math.min(n-1,i));
+      var px=sx(i,n);
+      cross.setAttribute('x1',px); cross.setAttribute('x2',px); cross.hidden=false;
+      tip.innerHTML=fmt(series[i]); tip.hidden=false;
+      var left=(px/W)*r.width;
+      var tw=tip.offsetWidth;
+      left=Math.max(6,Math.min(r.width-tw-6,left-tw/2));
+      tip.style.left=left+'px';
+    }
+    function leave(){ cross.hidden=true; tip.hidden=true; }
+    plot.onmousemove=move; plot.onmouseleave=leave;
+    plot.ontouchstart=move; plot.ontouchmove=move; plot.ontouchend=leave;
+  }
+
+  // ---- KPIs ----
+  function kpis(series){
+    var box=document.getElementById('mKpis');
+    if(series.length<1){ box.innerHTML=''; return; }
+    var last=series[series.length-1], first=series[0];
+    var bd=bandOf(last.secured);
+    var dSec=last.secured-first.secured, dTot=last.total-first.total;
+    var critHigh=last.c+last.h;
+    function delta(v, goodWhenUp){
+      if(v===0) return '<span class="m-flat">no change</span>';
+      var good=goodWhenUp?v>0:v<0;
+      var arrow=v>0?'▲':'▼';
+      return '<span class="m-delta '+(good?'up':'down')+'">'+arrow+' '+Math.abs(v)+'</span>';
+    }
+    box.innerHTML=
+      tile('Secured now', '<span style="color:'+bd.col+'">'+last.secured+'%</span>', delta(dSec,true)+' vs window start')+
+      tile('Open findings', fmtK(last.total), delta(dTot,false)+' vs window start')+
+      tile('Critical + High', '<span style="color:'+(critHigh?'#ff8a3d':'#5bd27f')+'">'+critHigh+'</span>', last.c+' critical · '+last.h+' high')+
+      tile('Services tracked', last.nsvc||1, (state.svc?'single service':'on '+state.branch));
+  }
+  function tile(label,val,sub){
+    return '<div class="stat"><div class="n">'+val+'</div><div class="l">'+label+'</div>'+
+      '<div class="stat-sub">'+sub+'</div></div>';
+  }
+
+  // ---- small multiples ----
+  function smallMultiples(){
+    var d=DATA[state.branch], wrap=document.getElementById('mSmall');
+    if(!d){ wrap.innerHTML=''; return; }
+    var bySvc={};
+    d.points.forEach(function(p){ (bySvc[p.svc]=bySvc[p.svc]||[]).push(p); });
+    var cards=Object.keys(bySvc).map(function(name){
+      var pts=bySvc[name].slice().sort(function(a,b){ return a.ts-b.ts; });
+      var last=pts[pts.length-1];
+      return {name:name, pts:pts, secured:last.secured, total:last.total,
+              delta: pts.length>1 ? last.secured-pts[0].secured : 0};
+    });
+    cards.sort(function(a,b){ return a.secured-b.secured || b.total-a.total; });
+    wrap.innerHTML=cards.map(function(c){
+      var bd=bandOf(c.secured), active=state.svc===c.name;
+      var spark=sparkPath(c.pts, bd.col);
+      var dl = c.delta===0 ? '' : '<span class="m-sm-delta '+(c.delta>0?'up':'down')+'">'+(c.delta>0?'+':'')+c.delta+'</span>';
+      return '<button class="m-sm'+(active?' active':'')+'" data-svc="'+esc(c.name)+'">'+
+        '<div class="m-sm-top"><span class="m-sm-name" title="'+esc(c.name)+'">'+esc(c.name)+'</span>'+
+        '<span class="m-sm-pct" style="color:'+bd.col+'">'+c.secured+'%'+dl+'</span></div>'+
+        spark+
+        '<div class="m-sm-foot">'+c.total+' open · '+c.pts.length+' build'+(c.pts.length===1?'':'s')+'</div>'+
+        '</button>';
+    }).join('');
+    Array.prototype.forEach.call(wrap.querySelectorAll('.m-sm'),function(b){
+      b.onclick=function(){
+        var name=b.getAttribute('data-svc');
+        state.svc = (state.svc===name) ? '' : name;
+        document.getElementById('mService').value=state.svc;
+        render();
+      };
+    });
+  }
+  function sparkPath(pts, col){
+    var w=240,h=46,p=4,n=pts.length;
+    if(n<2){ return '<svg class="m-sm-spark" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none"><text x="'+(w/2)+'" y="'+(h/2+4)+'" class="m-sm-one">single build</text></svg>'; }
+    var xs=pts.map(function(_,i){ return p+i*(w-2*p)/(n-1); });
+    var ys=pts.map(function(pt){ return h-p-(pt.secured/100)*(h-2*p); });
+    var line=xs.map(function(x,i){ return (i?'L':'M')+x.toFixed(1)+' '+ys[i].toFixed(1); }).join(' ');
+    var area=line+' L'+xs[n-1].toFixed(1)+' '+(h-p)+' L'+xs[0].toFixed(1)+' '+(h-p)+' Z';
+    return '<svg class="m-sm-spark" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none">'+
+      '<path d="'+area+'" fill="'+col+'" fill-opacity="0.12"/>'+
+      '<path d="'+line+'" fill="none" stroke="'+col+'" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round"/>'+
+      '<circle cx="'+xs[n-1].toFixed(1)+'" cy="'+ys[n-1].toFixed(1)+'" r="3" fill="'+col+'"/></svg>';
+  }
+
+  // ---- render ----
+  function render(){
+    var series=applyRange(rollup(currentPoints()));
+    document.getElementById('mSecScope').textContent = state.svc || 'All services';
+    document.getElementById('mSecSub').textContent = state.svc
+      ? 'percent secured for '+state.svc
+      : 'repo average, carried forward across services';
+    kpis(series); drawSecured(series); drawSeverity(series); smallMultiples();
+  }
+
+  // ---- controls ----
+  function buildBranch(){
+    if(BRANCHES.length<=1){ return; }
+    var bar=document.getElementById('mBranchBar'); bar.hidden=false;
+    var seg=document.getElementById('mBranchSeg');
+    seg.innerHTML=BRANCHES.map(function(b){
+      return '<a class="seg'+(b===state.branch?' active':'')+'" data-b="'+b+'">'+b+'</a>';
+    }).join('');
+    Array.prototype.forEach.call(seg.querySelectorAll('.seg'),function(a){
+      a.onclick=function(){ state.branch=a.getAttribute('data-b'); state.svc='';
+        seg.querySelectorAll('.seg').forEach(function(x){ x.classList.toggle('active',x===a); });
+        buildServices(); render(); };
+    });
+  }
+  function buildServices(){
+    var d=DATA[state.branch], sel=document.getElementById('mService');
+    var opts='<option value="">All services</option>';
+    (d?d.services:[]).forEach(function(s){ opts+='<option value="'+esc(s)+'">'+esc(s)+'</option>'; });
+    sel.innerHTML=opts; sel.value=state.svc;
+    sel.onchange=function(){ state.svc=sel.value; render(); };
+  }
+  document.querySelectorAll('#mRange .mf').forEach(function(b){
+    b.onclick=function(){ state.range=b.getAttribute('data-range');
+      document.querySelectorAll('#mRange .mf').forEach(function(x){ x.classList.toggle('active',x===b); });
+      render(); };
+  });
+
+  buildBranch(); buildServices(); render();
+  window.addEventListener('resize', function(){ /* viewBox scales; tips reposition on next hover */ });
+})();
+</script>
+{% endif %}
+
+<style>
+.m-toolbar{ display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:20px; }
+.m-filter{ display:inline-flex; gap:3px; background:var(--bg-elev-2); border:1px solid var(--line); border-radius:9px; padding:3px; }
+.m-filter .mf{ border:none; background:transparent; color:var(--fg-dim); font:inherit; font-size:12.5px; padding:6px 14px; border-radius:7px; cursor:pointer; }
+.m-filter .mf:hover{ color:var(--fg); }
+.m-filter .mf.active{ background:var(--accent-dim); color:var(--accent-ink); }
+.m-svc{ display:inline-flex; align-items:center; gap:10px; }
+.m-svc-lbl{ font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--fg-faint); }
+.m-svc .branch-select{ padding:0; }
+.m-svc select{ min-width:190px; max-width:260px; }
+
+.stat .stat-sub{ font-size:11.5px; color:var(--fg-faint); margin-top:7px; }
+.m-delta{ font-weight:650; font-variant-numeric:tabular-nums; }
+.m-delta.up{ color:#5bd27f; } .m-delta.down{ color:#ff7a80; }
+.m-flat{ color:var(--fg-faint); }
+
+.m-chart-grid{ display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+.m-panel{ background:var(--bg-elev); border:1px solid var(--line-soft); border-radius:14px; padding:18px 18px 10px; }
+.m-panel-head{ display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:6px; }
+.m-panel-title{ font-size:14.5px; font-weight:650; }
+.m-panel-sub{ font-size:12px; color:var(--fg-faint); margin-top:3px; }
+.m-legend{ display:flex; gap:13px; flex-wrap:wrap; justify-content:flex-end; }
+.m-leg{ display:inline-flex; align-items:center; gap:6px; font-size:11.5px; color:var(--fg-dim); }
+.dotmark{ width:9px; height:9px; border-radius:3px; display:inline-block; flex:none; }
+.dotmark.sev-c{ background:#ff5c63; } .dotmark.sev-h{ background:#ff8a3d; }
+.dotmark.sev-m{ background:#ffc53d; } .dotmark.sev-l{ background:#57b06f; }
+
+.m-plot{ position:relative; margin-top:6px; }
+.m-svg{ width:100%; height:230px; display:block; overflow:visible; touch-action:none; }
+.m-grid{ stroke:var(--line-soft); stroke-width:1; }
+.m-ytick{ fill:var(--fg-faint); font-size:11px; text-anchor:end; font-variant-numeric:tabular-nums; }
+.m-xtick{ fill:var(--fg-faint); font-size:11px; text-anchor:middle; }
+.m-dot{ stroke:var(--bg-elev); stroke-width:1.5; }
+.m-cross{ stroke:var(--fg-faint); stroke-width:1; stroke-dasharray:3 3; opacity:.6; pointer-events:none; }
+.m-tip{ position:absolute; top:6px; pointer-events:none; background:var(--bg-elev-2); border:1px solid var(--line);
+  border-radius:10px; padding:9px 11px; min-width:150px; box-shadow:0 12px 30px rgba(0,0,0,.5); z-index:5; }
+.m-tip-h{ font-size:12px; font-weight:650; color:var(--fg); margin-bottom:7px; font-variant-numeric:tabular-nums; }
+.m-tip-r{ display:flex; justify-content:space-between; align-items:center; gap:18px; font-size:12px; padding:2px 0; color:var(--fg-dim); }
+.m-tip-k{ display:inline-flex; align-items:center; gap:6px; }
+.m-tip-r b{ color:var(--fg); font-variant-numeric:tabular-nums; }
+.m-tip-tot{ border-top:1px solid var(--line-soft); margin-top:5px; padding-top:6px; }
+
+.m-sm-grid{ display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:12px; padding:6px 0 12px; }
+.m-sm{ text-align:left; background:var(--bg-elev-2); border:1px solid var(--line-soft); border-radius:12px;
+  padding:13px 14px 10px; cursor:pointer; font:inherit; color:inherit; transition:border-color .15s, transform .08s; }
+.m-sm:hover{ border-color:#3b4f73; } .m-sm:active{ transform:translateY(1px); }
+.m-sm.active{ border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+.m-sm-top{ display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:4px; }
+.m-sm-name{ font-family:var(--mono); font-size:12.5px; font-weight:560; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.m-sm-pct{ font-weight:680; font-size:14px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.m-sm-delta{ font-size:11px; font-weight:600; margin-left:5px; }
+.m-sm-delta.up{ color:#5bd27f; } .m-sm-delta.down{ color:#ff7a80; }
+.m-sm-spark{ width:100%; height:46px; display:block; margin:2px 0 4px; }
+.m-sm-one{ fill:var(--fg-faint); font-size:12px; text-anchor:middle; }
+.m-sm-foot{ font-size:11px; color:var(--fg-faint); font-family:var(--mono); }
+
+@media (max-width:1000px){ .m-chart-grid{ grid-template-columns:1fr; } }
+</style>
+{% endblock %}

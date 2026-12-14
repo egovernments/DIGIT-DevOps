@@ -1,0 +1,64 @@
+{% extends "scanner/base.html" %}
+{% block title %}Build · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb"><a href="{% url 'overview' %}">Home</a><span>/</span>build</div>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Build</h1>
+    <p class="page-desc">Pick a repository to open its Code Build dispatcher &mdash; choose a branch or tag and a service, then run the Trivy-gated image build.</p>
+  </div>
+  <form class="estate-search" method="get" role="search">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+    <input type="text" name="q" value="{{ q }}" placeholder="Search repositories…" autocomplete="off">
+  </form>
+</div>
+
+{% if rows %}
+<div class="pick-note">{{ live }} live · {{ rows|length }} repositor{{ rows|length|pluralize:"y,ies" }} available to build</div>
+<div class="pick-grid">
+  {% for c in rows %}
+  <a class="pick-card" data-full="{{ c.repo.organization.name }}/{{ c.repo.name }}" href="{% url 'build' c.repo.organization.name c.repo.name %}">
+    <div class="pick-top">
+      <span class="pick-avatar {% if c.repo.status != 'live' %}off{% endif %}">{{ c.repo.name|slice:":2"|upper }}</span>
+      <div class="pick-id">
+        <div class="pick-name" title="{{ c.repo.name }}">{{ c.repo.name }}</div>
+        <div class="pick-org">{{ c.repo.organization.name }}{% if c.services %} · {{ c.services }} service{{ c.services|pluralize }}{% endif %}</div>
+      </div>
+      <span class="pick-go" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </span>
+    </div>
+    <div class="pick-foot">
+      <span class="badge {{ c.repo.status }}">{{ c.repo.get_status_display }}</span>
+      {% if c.repo.pipeline %}<span class="pick-pipe">{{ c.repo.pipeline }}</span>{% endif %}
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="card pad" style="text-align:center;color:var(--fg-faint);padding:56px">
+  {% if q %}No repositories match &ldquo;{{ q }}&rdquo;.{% else %}No repositories registered yet.{% endif %}
+</div>
+{% endif %}
+
+<style>.pick-card.locked{opacity:.45;cursor:not-allowed}</style>
+<script>
+(function(){
+  // Grey out repos the signed-in user has no build access to (async, non-blocking).
+  fetch("{% url 'build_access' %}", {headers:{'Accept':'application/json'}})
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(d){
+      if(!d || !d.enabled) return;            // preview / not signed in: leave as-is
+      document.querySelectorAll('.pick-card[data-full]').forEach(function(card){
+        if(d.access[card.dataset.full] === false){
+          card.classList.add('locked');
+          card.setAttribute('aria-disabled','true');
+          card.setAttribute('title','No build access — you lack write access to this repo');
+          card.addEventListener('click', function(e){ e.preventDefault(); });
+        }
+      });
+    }).catch(function(){});
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,56 @@
+{% extends "scanner/base.html" %}
+{% block title %}Security Posture · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb"><a href="{% url 'overview' %}">Home</a><span>/</span>security posture</div>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Security Posture</h1>
+    <p class="page-desc">Runtime posture across clusters — Kubescape CIS configuration &amp; image CVEs, and Kyverno admission policies. Select a cluster for detail.</p>
+  </div>
+</div>
+
+<div class="stat-row mh-roll">
+  <div class="stat"><div class="n">{{ n_clusters }}</div><div class="l">Clusters</div></div>
+  <div class="stat"><div class="n">{% if avg_compliance is not None %}<span class="score {{ avg_band }}" style="font-size:inherit"><b style="font-size:26px">{{ avg_compliance }}%</b></span>{% else %}—{% endif %}</div><div class="l">Avg CIS compliance</div></div>
+  <div class="stat"><div class="n" style="color:var(--high)">{{ total_failing }}</div><div class="l">Failing controls</div></div>
+  <div class="stat"><div class="n" style="color:var(--crit)">{{ total_critical }}</div><div class="l">Critical image CVEs</div></div>
+</div>
+
+<div class="cl-grid">
+  {% for c in cards %}
+  <a class="cl-card {% if c.reachable is False and not c.not_onboarded %}unreach{% endif %}" href="{% url 'cluster_view' c.cluster %}">
+    <div class="cl-head">
+      <span class="cluster-pill"><span class="cluster-dot"></span>{{ c.cluster }}</span>
+      {% if c.not_onboarded %}<span class="cl-badge warn">not onboarded</span>
+      {% elif c.reachable is False %}<span class="cl-badge bad">unreachable</span>
+      {% elif c.posture %}<span class="cl-time">scanned {{ c.scanned|timesince }} ago</span>
+      {% else %}<span class="cl-badge warn">no scan yet</span>{% endif %}
+    </div>
+
+    {% if c.compliance is not None %}
+    <div class="cl-score">
+      <div class="cl-ring {{ c.band }}" style="--p:{{ c.compliance }}">
+        <span class="cl-ring-n">{{ c.compliance|floatformat:0 }}<small>%</small></span>
+      </div>
+      <div class="cl-score-meta">
+        <div class="cl-score-label">CIS compliance</div>
+        <div class="cl-score-sub">{{ c.posture.framework_id }} · workload</div>
+      </div>
+    </div>
+    {% else %}
+    <div class="cl-score"><div class="cl-ring none"><span class="cl-ring-n">—</span></div>
+      <div class="cl-score-meta"><div class="cl-score-label">No Kubescape data</div>
+        <div class="cl-score-sub">run poll_kubescape</div></div></div>
+    {% endif %}
+
+    <div class="cl-mini">
+      <div class="cl-mini-i"><span class="v" style="color:var(--high)">{% if c.controls_failing is not None %}{{ c.controls_failing }}{% else %}—{% endif %}</span><span class="k">config fails</span></div>
+      <div class="cl-mini-i"><span class="v" style="color:var(--crit)">{% if c.cve_critical is not None %}{{ c.cve_critical }}{% else %}—{% endif %}</span><span class="k">crit CVEs</span></div>
+      <div class="cl-mini-i"><span class="v">{{ c.policies_failing }}</span><span class="k">policy viol.</span></div>
+      <div class="cl-mini-i"><span class="v">{% if c.images is not None %}{{ c.images }}{% else %}—{% endif %}</span><span class="k">images</span></div>
+    </div>
+  </a>
+  {% endfor %}
+</div>
+{% endblock %}

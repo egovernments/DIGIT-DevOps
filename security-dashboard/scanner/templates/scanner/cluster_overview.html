@@ -1,0 +1,91 @@
+{% extends "scanner/base.html" %}
+{% block title %}{{ cluster }} · Security Posture{% endblock %}
+{% block content %}
+{% include "scanner/_clustertabs.html" %}
+
+{% if not has_ks and not pscan %}
+<div class="card pad" style="text-align:center;color:var(--fg-faint);padding:56px">
+  No posture data for <code>{{ cluster }}</code> yet. Run
+  <code>python manage.py poll_kubescape {{ cluster }} --kubeconfig ~/.kube/{{ cluster }}</code>
+  and <code>python manage.py poll_policies --kubeconfig ~/.kube/{{ cluster }}</code>.
+</div>
+{% else %}
+
+{% if posture %}
+<div class="ov-grid">
+  <section class="card pad compl-card">
+    <div class="compl-ring {{ band }}" style="--p:{{ posture.compliance_score }}">
+      <div class="compl-ring-in">
+        <span class="compl-n">{{ posture.compliance_score|floatformat:0 }}<small>%</small></span>
+      </div>
+    </div>
+    <div class="compl-body">
+      <h3>How securely our workloads are configured</h3>
+      <p class="compl-desc">Scored against the <strong>CIS Kubernetes Benchmark</strong> ({{ posture.framework_id }}) — an industry security standard. <strong>Higher is better</strong>; 100% means every workload passes every check. {{ posture.workloads_scanned }} workloads checked.</p>
+      <div class="segbar">
+        {% for s in segs %}{% if s.n %}<span class="seg seg-{{ s.cls }}" style="width:{{ s.pct }}%" title="{{ s.label }}: {{ s.n }}"></span>{% endif %}{% endfor %}
+      </div>
+      <div class="seg-key">
+        {% for s in segs %}<span class="seg-k"><i class="dotmark c-{{ s.cls }}"></i>{{ s.label }} <b>{{ s.n }}</b></span>{% endfor %}
+        <span class="seg-cap">the {{ posture.controls_failing }} failing configuration checks, by severity (not image CVEs)</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="card pad kpi-stack">
+    <a class="kpi-row" href="{% url 'cluster_config' cluster %}">
+      <span class="kpi-v" style="color:var(--high)">{{ posture.controls_failing }}</span>
+      <span class="kpi-l">Failing configuration controls</span>
+      <span class="kpi-arr">→</span>
+    </a>
+    <a class="kpi-row" href="{% url 'cluster_images' cluster %}">
+      <span class="kpi-v" style="color:var(--crit)">{{ cve_lead }}</span>
+      <span class="kpi-l">Critical image CVEs <small>({{ posture.cve_images }} images)</small></span>
+      <span class="kpi-arr">→</span>
+    </a>
+    <a class="kpi-row" href="{% url 'cluster_policies' cluster %}">
+      <span class="kpi-v">{{ policies_failing }}</span>
+      <span class="kpi-l">Kyverno policy violations</span>
+      <span class="kpi-arr">→</span>
+    </a>
+  </section>
+</div>
+
+{% endif %}
+
+<div class="pol-charts">
+  <section class="m-panel">
+    <div class="m-panel-head">
+      <div><div class="m-panel-title">Security checks most workloads fail</div><div class="m-panel-sub">each bar = how many workloads break that check</div></div>
+      <div class="m-legend">
+        <span class="m-leg"><i class="dotmark c-crit"></i>Critical</span>
+        <span class="m-leg"><i class="dotmark c-high"></i>High</span>
+        <span class="m-leg"><i class="dotmark c-med"></i>Medium</span>
+      </div>
+    </div>
+    <div class="hbars">
+      {% for b in top_fail_bars %}
+      <a class="hbar-row" href="{% url 'cluster_config' cluster %}">
+        <span class="hbar-label" title="{{ b.label }}">{{ b.label }}</span>
+        <span class="hbar-track"><span class="hbar-fill {% if b.category == 'critical' %}c-crit{% elif b.category == 'high' %}c-high{% else %}c-med{% endif %}" style="width:{{ b.pct }}%"></span></span>
+        <span class="hbar-n">{{ b.n }}</span>
+      </a>
+      {% empty %}<div class="hbar-empty">No Kubescape configuration data.</div>{% endfor %}
+    </div>
+  </section>
+
+  <section class="m-panel">
+    <div class="m-panel-head"><div><div class="m-panel-title">Where policy violations cluster</div><div class="m-panel-sub">Kyverno admission-policy violations per namespace</div></div></div>
+    <div class="hbars">
+      {% for b in worst_ns_bars %}
+      <a class="hbar-row" href="{% url 'cluster_policies' cluster %}?namespace={{ b.label|urlencode }}">
+        <span class="hbar-label mono" title="{{ b.label }}">{{ b.label }}</span>
+        <span class="hbar-track"><span class="hbar-fill c-ns" style="width:{{ b.pct }}%"></span></span>
+        <span class="hbar-n">{{ b.n }}</span>
+      </a>
+      {% empty %}<div class="hbar-empty">No Kyverno violations.</div>{% endfor %}
+    </div>
+  </section>
+</div>
+{% endif %}
+{% endblock %}

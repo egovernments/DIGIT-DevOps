@@ -1,7 +1,7 @@
 """Severity aggregation helpers shared by the views."""
 from django.db.models import Count
 
-from .models import Finding, SEVERITY_ORDER
+from ..models import Finding, SEVERITY_ORDER
 
 SEV_LABELS = ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
 

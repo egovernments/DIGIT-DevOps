@@ -7,8 +7,8 @@ area from these points, so filtering by service or time range needs no round tri
 """
 from django.conf import settings
 
-from .models import Repository, ScanSnapshot
-from .scoring import band, security_percent
+from ..models import Repository, ScanSnapshot
+from .score import band, security_percent
 from .trends import sparkline
 
 

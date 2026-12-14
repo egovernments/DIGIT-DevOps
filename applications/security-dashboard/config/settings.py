@@ -72,7 +72,7 @@ TEMPLATES = [{
         "django.template.context_processors.request",
         "django.contrib.auth.context_processors.auth",
         "django.contrib.messages.context_processors.messages",
-        "scanner.context.branch_context",
+        "scanner.core.context.branch_context",
     ]},
 }]
 

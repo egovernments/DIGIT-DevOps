@@ -238,6 +238,9 @@ jobs:
     runs-on: ${{ inputs.runs_on }}
     permissions:
       contents: read
+    outputs:
+      # Fixable-only code score (0-100) for the combined score gate in the build job.
+      code_pct: ${{ steps.code_score.outputs.pct }}
     steps:
       - name: Checkout caller repo
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -306,6 +309,35 @@ jobs:
           fi
           echo "Code scan passed for $SERVICE ($CRIT critical). Report: $REPORT"
 
+      # Fixable-only security score for the SOURCE scan. Only findings with a fix
+      # available (Trivy FixedVersion) penalize the score; un-fixable CVEs are
+      # counted separately and surfaced, but never drag the gate. Writes code-score.env
+      # (reused by the publish step) and exposes `pct` for the combined gate.
+      - name: Score code scan (fixable-only)
+        id: code_score
+        if: ${{ !cancelled() && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
+        run: |
+          set -euo pipefail
+          [ -f code-scan.json ] || { echo "pct=100" >> "$GITHUB_OUTPUT"; exit 0; }
+          read FC FH FM FL FU FS UC UH UM UL UU < <(jq -r '
+            def sv(f): [.Results[]?.Vulnerabilities[]? | select(f) | .Severity];
+            (sv((.FixedVersion // "")!="")) as $fx | (sv((.FixedVersion // "")=="")) as $nf
+            | [ ($fx|map(select(.=="CRITICAL"))|length),($fx|map(select(.=="HIGH"))|length),
+                ($fx|map(select(.=="MEDIUM"))|length),($fx|map(select(.=="LOW"))|length),
+                ($fx|map(select(.=="UNKNOWN"))|length),([.Results[]?.Secrets[]?]|length),
+                ($nf|map(select(.=="CRITICAL"))|length),($nf|map(select(.=="HIGH"))|length),
+                ($nf|map(select(.=="MEDIUM"))|length),($nf|map(select(.=="LOW"))|length),
+                ($nf|map(select(.=="UNKNOWN"))|length) ] | @tsv' code-scan.json)
+          PCT=$(awk -v c="$FC" -v h="$FH" -v m="$FM" -v l="$FL" -v u="$FU" -v s="$FS" 'BEGIN{
+            pen=c*10+h*3+m*1+l*0.5+u*0.5+s*5; v=100*(1-pen/(pen+14));
+            if(v<0)v=0; if(v>100)v=100; printf "%.2f", v}')
+          SCORE10=$(awk -v p="$PCT" 'BEGIN{v=int(p/10+0.5); if(v>10)v=10; print v}')
+          { echo "FX_C=$FC FX_H=$FH FX_M=$FM FX_L=$FL FX_U=$FU FX_S=$FS"
+            echo "NF_C=$UC NF_H=$UH NF_M=$UM NF_L=$UL NF_U=$UU"
+            echo "PCT=$PCT"; echo "SCORE10=$SCORE10"; } > code-score.env
+          echo "pct=$PCT" >> "$GITHUB_OUTPUT"
+          echo "- Code score (fixable-only): **${PCT}%** · fixable HIGH ${FH}, un-fixable HIGH ${UH}" >> "$GITHUB_STEP_SUMMARY"
+
       # Upload the raw Trivy code report to DefectDojo (aggregation layer). Runs even when
       # the gate blocked (!cancelled()), non-blocking, and no-ops when no token is supplied.
       - name: Upload code scan to DefectDojo
@@ -354,21 +386,19 @@ jobs:
           [ -f code-scan.json ] || { echo "code-scan.json missing; skipping."; exit 0; }
           CRIT=$(jq '[.Results[]? | (.Vulnerabilities[]?, .Secrets[]?) | select(.Severity=="CRITICAL")] | length' code-scan.json)
           GATE=pass; [ "$CRIT" -gt 0 ] && GATE=fail
-          read C H M L U S < <(jq -r '[.Results[]?.Vulnerabilities[]?.Severity] as $v
-            | [ ($v|map(select(.=="CRITICAL"))|length), ($v|map(select(.=="HIGH"))|length),
-                ($v|map(select(.=="MEDIUM"))|length),  ($v|map(select(.=="LOW"))|length),
-                ($v|map(select(.=="UNKNOWN"))|length), ([.Results[]?.Secrets[]?]|length) ] | @tsv' code-scan.json)
-          SCORE=$(awk -v c="$C" -v h="$H" -v m="$M" -v l="$L" -v u="$U" -v s="$S" -v a=1 'BEGIN{
-            if(c+h+m+l+u+s==0){print 10; exit}
-            pen=(c*10+h*3+m*1+l*0.5+u*0.5+s*5)/(a>0?a:1); v=10/(1+pen/14.0);
-            v=int(v+0.5); if(v<1)v=1; if(v>10)v=10; print v}')
+          # Fixable-only score + severity split from the Score step (code-score.env).
+          FX_C=0 FX_H=0 FX_M=0 FX_L=0 FX_U=0 FX_S=0 NF_C=0 NF_H=0 NF_M=0 NF_L=0 NF_U=0 PCT=100 SCORE10=10
+          [ -f code-score.env ] && . ./code-score.env
           jq -n --arg org "$ORG" --arg repo "$REPO" --arg svc "$SERVICE" \
                 --arg branch "$BRANCH" --arg gate "$GATE" --arg run_id "$RUN_ID" \
-                --arg pipeline "$PIPELINE" --argjson score "$SCORE" \
+                --arg pipeline "$PIPELINE" --argjson score "$SCORE10" --argjson score_pct "$PCT" \
+                --argjson fixable "{\"critical\":$FX_C,\"high\":$FX_H,\"medium\":$FX_M,\"low\":$FX_L,\"unknown\":$FX_U,\"secrets\":$FX_S}" \
+                --argjson unfixable "{\"critical\":$NF_C,\"high\":$NF_H,\"medium\":$NF_M,\"low\":$NF_L,\"unknown\":$NF_U}" \
                 --slurpfile report code-scan.json \
                 '{organization:$org, repository:$repo, service:$svc, kind:"code",
                   branch:$branch, gate:$gate, run_id:$run_id, pipeline:$pipeline,
-                  score:$score, report:$report[0]}' > ingest-code.json
+                  score:$score, score_pct:$score_pct, fixable:$fixable, unfixable:$unfixable,
+                  report:$report[0]}' > ingest-code.json
           REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
           POSTED=0; STORED=0
           # Sink 1: live POST to the dashboard ingest API.
@@ -435,8 +465,13 @@ jobs:
           curl -fsSL \
             "https://raw.githubusercontent.com/egovernments/DIGIT-DevOps/reusable-build-v1/.trivy/reusable-build.trivyignore.yaml" \
             -o .scan-policy/reusable-build.trivyignore.yaml
-          echo "Fetched Trivy exception policy:"
-          ls -l .scan-policy/reusable-build.trivyignore.yaml
+          # Non-fatal: a missing central config degrades to the built-in defaults
+          # in the score-gate step (80 / warn), never breaks the build.
+          curl -fsSL \
+            "https://raw.githubusercontent.com/egovernments/DIGIT-DevOps/reusable-build-v1/.trivy/gate-config.yaml" \
+            -o .scan-policy/gate-config.yaml || echo "gate-config.yaml not fetched; score gate will use defaults."
+          echo "Fetched Trivy exception policy (+ score-gate config if present):"
+          ls -l .scan-policy/
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@29109295f81e9208d7d86ff1c6c12d2833863392 # v3.6.0
@@ -560,6 +595,85 @@ jobs:
           fi
           echo "Image scan passed for $SERVICE ($CRIT critical). Report: $REPORT"
 
+      # Fixable-only image score (app + db). Mirror of the code score step.
+      - name: Score image scan (fixable-only)
+        id: image_score
+        if: ${{ !cancelled() && inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
+        env:
+          HAS_DB: ${{ needs.resolve-config.outputs.db_work_dir != '' }}
+        run: |
+          set -euo pipefail
+          [ -f image-scan.json ] || { echo "pct=100" >> "$GITHUB_OUTPUT"; exit 0; }
+          ASSETS=1; [ "$HAS_DB" = "true" ] && [ -f image-db.json ] && ASSETS=2
+          read FC FH FM FL FU FS UC UH UM UL UU < <(jq -r '
+            def sv(f): [.Results[]?.Vulnerabilities[]? | select(f) | .Severity];
+            (sv((.FixedVersion // "")!="")) as $fx | (sv((.FixedVersion // "")=="")) as $nf
+            | [ ($fx|map(select(.=="CRITICAL"))|length),($fx|map(select(.=="HIGH"))|length),
+                ($fx|map(select(.=="MEDIUM"))|length),($fx|map(select(.=="LOW"))|length),
+                ($fx|map(select(.=="UNKNOWN"))|length),([.Results[]?.Secrets[]?]|length),
+                ($nf|map(select(.=="CRITICAL"))|length),($nf|map(select(.=="HIGH"))|length),
+                ($nf|map(select(.=="MEDIUM"))|length),($nf|map(select(.=="LOW"))|length),
+                ($nf|map(select(.=="UNKNOWN"))|length) ] | @tsv' image-scan.json)
+          PCT=$(awk -v c="$FC" -v h="$FH" -v m="$FM" -v l="$FL" -v u="$FU" -v s="$FS" -v a="$ASSETS" 'BEGIN{
+            pen=(c*10+h*3+m*1+l*0.5+u*0.5+s*5)/(a>0?a:1); v=100*(1-pen/(pen+14));
+            if(v<0)v=0; if(v>100)v=100; printf "%.2f", v}')
+          SCORE10=$(awk -v p="$PCT" 'BEGIN{v=int(p/10+0.5); if(v>10)v=10; print v}')
+          { echo "FX_C=$FC FX_H=$FH FX_M=$FM FX_L=$FL FX_U=$FU FX_S=$FS"
+            echo "NF_C=$UC NF_H=$UH NF_M=$UM NF_L=$UL NF_U=$UU"
+            echo "PCT=$PCT"; echo "SCORE10=$SCORE10"; } > image-score.env
+          echo "pct=$PCT" >> "$GITHUB_OUTPUT"
+          echo "- Image score (fixable-only): **${PCT}%** · fixable HIGH ${FH}, un-fixable HIGH ${UH}" >> "$GITHUB_STEP_SUMMARY"
+
+      # Security gate 2 — the COMBINED fixable-only score gate. Blocks the push when
+      # code+image score < the threshold from the central .trivy/gate-config.yaml
+      # (default 80, per-repo/service override). Warn mode reports but never blocks.
+      - name: Evaluate combined security score gate
+        id: score_gate
+        if: ${{ inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
+        env:
+          CODE_PCT: ${{ needs.code-scan.outputs.code_pct }}
+          IMAGE_PCT: ${{ steps.image_score.outputs.pct }}
+          ORG: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          SERVICE: ${{ needs.resolve-config.outputs.image_name }}
+          BRANCH: ${{ inputs.build_branch || github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          DASHBOARD_URL: ${{ inputs.dashboard_url }}
+        run: |
+          set -euo pipefail
+          CFG=.scan-policy/gate-config.yaml
+          KEY="$REPO/$SERVICE"
+          get(){ yq eval "(.overrides.\"$KEY\".$1 // .overrides.\"$REPO\".$1 // .default.$1)" "$CFG" 2>/dev/null; }
+          MIN=""; CW=""; IW=""; ENFORCE=""
+          if [ -f "$CFG" ]; then
+            MIN=$(get min_score); CW=$(get code_weight); IW=$(get image_weight); ENFORCE=$(get enforce)
+          fi
+          # Defaults when the central config is absent or a key is unset/null.
+          case "$MIN" in ''|null) MIN=80;; esac
+          case "$CW" in ''|null) CW=0.4;; esac
+          case "$IW" in ''|null) IW=0.6;; esac
+          case "$ENFORCE" in ''|null) ENFORCE=false;; esac
+          CP="${CODE_PCT:-}"; IP="${IMAGE_PCT:-}"
+          COMBINED=$(awk -v cp="$CP" -v ip="$IP" -v cw="$CW" -v iw="$IW" 'BEGIN{
+            if(cp=="" && ip==""){print ""; exit}
+            if(cp==""){printf "%.2f", ip; exit}
+            if(ip==""){printf "%.2f", cp; exit}
+            printf "%.2f", cw*cp + iw*ip}')
+          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
+          MODE=$([ "$ENFORCE" = "true" ] && echo enforce || echo warn)
+          { echo "- **Security score gate** · code ${CP:-n/a}% · image ${IP:-n/a}% · combined **${COMBINED:-n/a}%** vs threshold **${MIN}%** (${MODE})"
+            echo "- Report: [$REPORT]($REPORT)"; } >> "$GITHUB_STEP_SUMMARY"
+          BELOW=$(awk -v c="$COMBINED" -v m="$MIN" 'BEGIN{print (c!="" && c+0 < m+0)?1:0}')
+          if [ "$BELOW" = "1" ]; then
+            if [ "$ENFORCE" = "true" ]; then
+              echo "::error title=Security score gate::$SERVICE combined score ${COMBINED}% < ${MIN}%. Build blocked. Report: $REPORT"
+              exit 1
+            fi
+            echo "::warning title=Security score gate (warn)::$SERVICE combined score ${COMBINED}% < ${MIN}% — would block in enforce mode. Report: $REPORT"
+          else
+            echo "Security score gate passed: ${COMBINED}% >= ${MIN}%."
+          fi
+
       # Upload the combined (app + db) Trivy image report to DefectDojo. Runs even when the
       # gate blocked (!cancelled()), non-blocking, and no-ops when no token is supplied.
       - name: Upload image scan to DefectDojo
@@ -605,24 +719,21 @@ jobs:
           HAS_DB: ${{ needs.resolve-config.outputs.db_work_dir != '' }}
         run: |
           [ -f image-scan.json ] || { echo "image-scan.json missing; skipping."; exit 0; }
-          ASSETS=1; [ "$HAS_DB" = "true" ] && [ -f image-db.json ] && ASSETS=2
           CRIT=$(jq '[.Results[]? | (.Vulnerabilities[]?, .Secrets[]?) | select(.Severity=="CRITICAL")] | length' image-scan.json)
           GATE=pass; [ "$CRIT" -gt 0 ] && GATE=fail
-          read C H M L U S < <(jq -r '[.Results[]?.Vulnerabilities[]?.Severity] as $v
-            | [ ($v|map(select(.=="CRITICAL"))|length), ($v|map(select(.=="HIGH"))|length),
-                ($v|map(select(.=="MEDIUM"))|length),  ($v|map(select(.=="LOW"))|length),
-                ($v|map(select(.=="UNKNOWN"))|length), ([.Results[]?.Secrets[]?]|length) ] | @tsv' image-scan.json)
-          SCORE=$(awk -v c="$C" -v h="$H" -v m="$M" -v l="$L" -v u="$U" -v s="$S" -v a="$ASSETS" 'BEGIN{
-            if(c+h+m+l+u+s==0){print 10; exit}
-            pen=(c*10+h*3+m*1+l*0.5+u*0.5+s*5)/(a>0?a:1); v=10/(1+pen/14.0);
-            v=int(v+0.5); if(v<1)v=1; if(v>10)v=10; print v}')
+          # Fixable-only score + severity split from the Score step (image-score.env).
+          FX_C=0 FX_H=0 FX_M=0 FX_L=0 FX_U=0 FX_S=0 NF_C=0 NF_H=0 NF_M=0 NF_L=0 NF_U=0 PCT=100 SCORE10=10
+          [ -f image-score.env ] && . ./image-score.env
           jq -n --arg org "$ORG" --arg repo "$REPO" --arg svc "$SERVICE" \
                 --arg branch "$BRANCH" --arg gate "$GATE" --arg run_id "$RUN_ID" \
-                --arg pipeline "$PIPELINE" --argjson score "$SCORE" \
+                --arg pipeline "$PIPELINE" --argjson score "$SCORE10" --argjson score_pct "$PCT" \
+                --argjson fixable "{\"critical\":$FX_C,\"high\":$FX_H,\"medium\":$FX_M,\"low\":$FX_L,\"unknown\":$FX_U,\"secrets\":$FX_S}" \
+                --argjson unfixable "{\"critical\":$NF_C,\"high\":$NF_H,\"medium\":$NF_M,\"low\":$NF_L,\"unknown\":$NF_U}" \
                 --slurpfile report image-scan.json \
                 '{organization:$org, repository:$repo, service:$svc, kind:"image",
                   branch:$branch, gate:$gate, run_id:$run_id, pipeline:$pipeline,
-                  score:$score, report:$report[0]}' > ingest-image.json
+                  score:$score, score_pct:$score_pct, fixable:$fixable, unfixable:$unfixable,
+                  report:$report[0]}' > ingest-image.json
           REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
           POSTED=0; STORED=0
           # Sink 1: live POST to the dashboard ingest API.

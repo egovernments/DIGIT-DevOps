@@ -86,7 +86,7 @@ on:
         type: string
         default: "https://security.digit.org/dashboard/api/v1/ingest/"
       dashboard_url:
-        description: "Security-dashboard base URL. The per-service report link shown in the job summary and gate error is <dashboard_url>/service/<org>/<repo>/<service>/?branch=<branch>&run_id=<run_id>."
+        description: "Security-dashboard base URL. The per-run report link shown in the job summary and gate error is <dashboard_url>/service/<org>/<repo>/<service>/runs/<run_id>/ (pins that run's code + image findings)."
         required: false
         type: string
         default: "https://security.digit.org/dashboard"
@@ -287,7 +287,7 @@ jobs:
         run: |
           SERVICE="${{ needs.resolve-config.outputs.image_name }}"
           CRIT=$(jq '[.Results[]? | (.Vulnerabilities[]?, .Secrets[]?) | select(.Severity=="CRITICAL")] | length' code-scan.json)
-          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
+          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/runs/$RUN_ID/"
           {
             echo "### Trivy code scan · $SERVICE"
             echo ""
@@ -401,7 +401,7 @@ jobs:
                   branch:$branch, gate:$gate, run_id:$run_id, pipeline:$pipeline,
                   score:$score, score_pct:$score_pct, fixable:$fixable, unfixable:$unfixable,
                   report:$report[0]}' > ingest-code.json
-          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
+          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/runs/$RUN_ID/"
           POSTED=0; STORED=0
           # Sink 1: live POST to the dashboard ingest API.
           if [ -n "$SD_TOKEN" ]; then
@@ -575,7 +575,7 @@ jobs:
             cp image-app.json image-scan.json
           fi
           CRIT=$(jq '[.Results[]? | (.Vulnerabilities[]?, .Secrets[]?) | select(.Severity=="CRITICAL")] | length' image-scan.json)
-          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
+          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/runs/$RUN_ID/"
           {
             echo "### Trivy image scan · $SERVICE"
             echo ""
@@ -663,7 +663,7 @@ jobs:
             if(cp==""){printf "%.2f", ip; exit}
             if(ip==""){printf "%.2f", cp; exit}
             printf "%.2f", cw*cp + iw*ip}')
-          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
+          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/runs/$RUN_ID/"
           MODE=$([ "$ENFORCE" = "true" ] && echo enforce || echo warn)
           { echo "- **Security score gate** · code ${CP:-n/a}% · image ${IP:-n/a}% · combined **${COMBINED:-n/a}%** vs threshold **${MIN}%** (${MODE})"
             echo "- Report: [$REPORT]($REPORT)"; } >> "$GITHUB_STEP_SUMMARY"
@@ -738,7 +738,7 @@ jobs:
                   branch:$branch, gate:$gate, run_id:$run_id, pipeline:$pipeline,
                   score:$score, score_pct:$score_pct, fixable:$fixable, unfixable:$unfixable,
                   report:$report[0]}' > ingest-image.json
-          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
+          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/runs/$RUN_ID/"
           POSTED=0; STORED=0
           # Sink 1: live POST to the dashboard ingest API.
           if [ -n "$SD_TOKEN" ]; then

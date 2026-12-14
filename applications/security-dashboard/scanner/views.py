@@ -574,11 +574,22 @@ def service_view(request, org, repo, service):
     rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "UNKNOWN": 4}
     findings = sorted(qs, key=lambda f: (rank.get(f.severity, 5), f.pkg.lower()))
     series = service_series(svc, branch)
+    svc_score = score_obj(sc.get("code"), sc.get("image"))
+    threshold = int(getattr(settings, "GATE_MIN_SCORE", 80))
+    pct = svc_score.get("pct")
+    gate = {
+        "threshold": threshold,
+        "score": pct,
+        "passed": pct is not None and pct >= threshold,
+        "evaluated": pct is not None,
+    }
     ctx = {
         "service": svc, "repository": svc.repository, "branch": branch, "branches": branches,
         "total": total, "findings": findings,
         "fixable": base.exclude(fixed="").count(),
-        "score": score_obj(sc.get("code"), sc.get("image")),
+        "unfixable": base.filter(fixed="").count(),
+        "gate": gate,
+        "score": svc_score,
         "verdict": service_verdict(g.get("code"), g.get("image")),
         "spark": sparkline(series), "trend": trend_delta(series), "builds": len(series),
         "stale": _is_stale(svc.last_scan),

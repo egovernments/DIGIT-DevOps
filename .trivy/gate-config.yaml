@@ -1,0 +1,37 @@
+# Central security-score gate policy for the reusable build engine.
+#
+# The engine computes a per-service security score from the Trivy code and image
+# scans and gates the build on the COMBINED score. ALL findings count toward the
+# score. Findings split into "fixable" (Trivy FixedVersion present — clear with a
+# version bump now) and "no fix yet" (no upstream patch released — clear by slimming
+# the base image or wait for the distro); both are surfaced on the dashboard and
+# both weigh on the score. CRITICAL findings still hard-block independently.
+#
+# Score (per scan, 0-100): pen = C*10 + H*3 + M*1 + L*0.5 + U*0.5 + secrets*5
+#                          score = 100 * (1 - pen/(pen + k))      # graceful decay
+# Combined = code_weight*code_score + image_weight*image_score.
+# Build is gated when Combined < min_score.
+#
+# Resolution order (most specific wins): overrides["<repo>/<service>"] ->
+# overrides["<repo>"] -> default. Every repo gets `default` unless it overrides.
+#
+# The engine fetches this file at runtime from the pinned engine tag, so a policy
+# change here takes effect across all repos on the next build.
+
+default:
+  min_score: 80          # combined code+image score (percent) required to pass
+  code_weight: 0.4
+  image_weight: 0.6
+  k: 14                  # decay constant; smaller = steeper penalty
+  enforce: false         # false = warn only (report, never block); true = fail the build under min_score
+                         # Roll out in warn mode, then flip to true fleet-wide (or per-override) once services are green.
+
+overrides:
+  # Per-repo or per-service tuning. Examples (keep commented until needed):
+  #
+  # "DIGIT-DevOps/security-dashboard":
+  #   min_score: 70
+  #   enforce: true
+  #
+  # "DIGIT-Frontend":
+  #   min_score: 75

@@ -1,5 +1,5 @@
 """Security-history helpers — turn ScanSnapshot rows into a secured% trend."""
-from .scoring import band, security_percent
+from .score import band, security_percent
 
 
 def service_series(service, branch, limit=15):

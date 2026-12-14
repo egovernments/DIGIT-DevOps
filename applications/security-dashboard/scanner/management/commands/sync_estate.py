@@ -28,7 +28,7 @@ import re
 from django.conf import settings
 from django.core.management.base import BaseCommand
 
-from scanner import github
+from scanner.sources import github
 from scanner.models import Organization, Repository, Scan
 
 

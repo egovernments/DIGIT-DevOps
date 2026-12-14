@@ -10,7 +10,7 @@ to the last 6 months of builds per (service, branch); see scanner/pull.py.
 from django.core.management.base import BaseCommand
 
 from scanner.models import Repository
-from scanner import pull
+from scanner.ingestion import pull
 
 
 class Command(BaseCommand):

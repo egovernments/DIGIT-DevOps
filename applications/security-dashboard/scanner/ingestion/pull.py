@@ -33,10 +33,10 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from .gates import compute_gate_passed
+from ..scoring import compute_gate_passed
 from .ingest import parse_report
-from .models import Finding, Organization, Repository, Scan, ScanSnapshot, Service
-from .stats import counts_for
+from ..models import Finding, Organization, Repository, Scan, ScanSnapshot, Service
+from ..scoring import counts_for
 
 RETENTION_DAYS = int(getattr(settings, "RETENTION_DAYS", 365))  # ~1 year
 TIMEOUT = 30

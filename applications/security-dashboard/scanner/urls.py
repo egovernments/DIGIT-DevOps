@@ -1,6 +1,8 @@
 from django.urls import path
 
-from . import api, build, runs, views
+from .ingestion import api
+from .views import build, runs
+from .views import pages as views
 
 urlpatterns = [
     path("", views.overview, name="overview"),

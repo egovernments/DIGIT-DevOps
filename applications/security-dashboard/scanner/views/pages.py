@@ -8,16 +8,16 @@ from django.utils import timezone
 import json
 
 from . import build as build_mod
-from .cache import cached_page
-from .context import view_branch
-from .gates import service_verdict
-from .metrics import estate_metrics, repo_metrics
-from .models import (ClusterPosture, ConfigControl, Finding, ImageVuln,
+from ..core import cached_page
+from ..core import view_branch
+from ..scoring import service_verdict
+from ..scoring import estate_metrics, repo_metrics
+from ..models import (ClusterPosture, ConfigControl, Finding, ImageVuln,
                      Organization, PolicyFinding, PolicyScan,
                      Repository, Scan, Service)
-from .scoring import score_obj, security_percent, band
-from .stats import counts_by, counts_for, fixable_by
-from .trends import service_series, sparkline, trend_delta
+from ..scoring import score_obj, security_percent, band
+from ..scoring import counts_by, counts_for, fixable_by
+from ..scoring import service_series, sparkline, trend_delta
 
 SEV_KEYS = ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
 

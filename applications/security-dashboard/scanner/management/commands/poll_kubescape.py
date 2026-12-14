@@ -13,7 +13,7 @@ import time
 
 from django.core.management.base import BaseCommand
 
-from scanner.kubescape import reconcile_kubescape, NotOnboarded
+from scanner.sources.kubescape import reconcile_kubescape, NotOnboarded
 from scanner.models import ClusterPosture
 
 

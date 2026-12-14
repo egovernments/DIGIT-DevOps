@@ -148,6 +148,12 @@ GATE_MIN_SCORE = int(_env("GATE_MIN_SCORE", "80"))
 # Build-history retained per (service, branch) for metrics trends (~1 year,
 # matching the security-reports blob store's 365-day lifecycle).
 RETENTION_DAYS = int(_env("RETENTION_DAYS", "365"))
+# Remediation SLA per severity (days): how long a service may carry open findings
+# of a severity before the SLA/aging view flags it as breached. 0 = no SLA.
+SLA_CRITICAL_DAYS = int(_env("SLA_CRITICAL_DAYS", "7"))
+SLA_HIGH_DAYS = int(_env("SLA_HIGH_DAYS", "30"))
+SLA_MEDIUM_DAYS = int(_env("SLA_MEDIUM_DAYS", "90"))
+SLA_LOW_DAYS = int(_env("SLA_LOW_DAYS", "180"))
 # Private security-reports blob store (durable source of record the poller reads).
 # Preferred auth = storage account key (REPORT_BLOB_ACCOUNT + REPORT_BLOB_KEY):
 # the poller lists/reads via the azure-storage-blob SDK. REPORT_BLOB_READ_SAS is

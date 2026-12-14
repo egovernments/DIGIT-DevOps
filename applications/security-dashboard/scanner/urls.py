@@ -12,6 +12,7 @@ urlpatterns = [
     path("build/access/", build.build_access_api, name="build_access"),
     path("metrics/", views.metrics_home, name="metrics_home"),
     path("findings/", views.findings_view, name="findings"),
+    path("sla/", views.sla_view, name="sla"),
     path("policies/", views.policies_view, name="policies"),
     path("security/", views.security_home, name="security_home"),
     path("security/<str:cluster>/", views.cluster_view, name="cluster_view"),

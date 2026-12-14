@@ -1,0 +1,79 @@
+{% extends "scanner/base.html" %}
+{% block title %}Remediation SLA · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb">Home<span>/</span>remediation SLA</div>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">Remediation SLA &amp; aging</h1>
+    <p class="page-desc">
+      How long each service has <em>continuously</em> carried open findings on
+      <code>{{ branch }}</code>, measured from the build the current streak began.
+      A service past its severity's SLA window is flagged <b>breached</b>.
+    </p>
+  </div>
+  <form method="get" class="inline-form">
+    <select name="branch" onchange="this.form.submit()">
+      {% for b in branches %}<option value="{{ b }}" {% if b == branch %}selected{% endif %}>{{ b }}</option>{% endfor %}
+    </select>
+    <noscript><button type="submit" class="fbtn">Apply</button></noscript>
+  </form>
+</div>
+
+<div class="hcards">
+  <div class="hcard"><div class="hcard-l">Open criticals</div><div class="hcard-v">{{ roll.open_crit }}</div><div class="hcard-s">services carrying ≥1 critical</div></div>
+  <div class="hcard"><div class="hcard-l">Critical SLA breaches</div><div class="hcard-v">{{ roll.breach_crit }}</div><div class="hcard-s">past {{ thresholds.critical }}-day window</div></div>
+  <div class="hcard"><div class="hcard-l">High SLA breaches</div><div class="hcard-v">{{ roll.breach_high }}</div><div class="hcard-s">past {{ thresholds.high }}-day window</div></div>
+  <div class="hcard"><div class="hcard-l">Oldest critical</div><div class="hcard-v">{% if roll.oldest_crit %}{{ roll.oldest_crit }}d{% else %}—{% endif %}</div><div class="hcard-s">longest open exposure</div></div>
+</div>
+
+<div class="section-label">
+  Services with open critical / high exposure
+  <span class="muted">· SLA: critical {{ thresholds.critical }}d · high {{ thresholds.high }}d · medium {{ thresholds.medium }}d · low {{ thresholds.low }}d</span>
+</div>
+
+<div class="card">
+  <table class="grid">
+    <thead>
+      <tr><th>Service</th><th>Repository</th><th>Critical</th><th>Open for</th><th>High</th><th>Open for</th><th>Status</th></tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="pkg"><a href="{% url 'service' r.organization.name r.repository.name r.service.name %}">{{ r.service.name }}</a></td>
+        <td class="dim"><a href="{% url 'repo_security' r.organization.name r.repository.name %}">{{ r.repository.name }}</a></td>
+        {% if r.critical %}
+          <td><span class="sev-tag CRITICAL">{{ r.critical.count }}</span></td>
+          <td class="nowrap {% if r.critical.breached %}breach{% else %}muted{% endif %}" title="since {{ r.critical.since|date:'d M Y' }}">
+            {{ r.critical.age }}d{% if r.critical.breached %} · +{{ r.critical.over }}d over{% endif %}
+          </td>
+        {% else %}<td class="dim">—</td><td class="dim">—</td>{% endif %}
+        {% if r.high %}
+          <td><span class="sev-tag HIGH">{{ r.high.count }}</span></td>
+          <td class="nowrap {% if r.high.breached %}breach{% else %}muted{% endif %}" title="since {{ r.high.since|date:'d M Y' }}">
+            {{ r.high.age }}d{% if r.high.breached %} · +{{ r.high.over }}d over{% endif %}
+          </td>
+        {% else %}<td class="dim">—</td><td class="dim">—</td>{% endif %}
+        <td>
+          {% if r.critical.breached %}<span class="sla-pill bad">Critical SLA breached</span>
+          {% elif r.high.breached %}<span class="sla-pill warn">High SLA breached</span>
+          {% else %}<span class="sla-pill ok">Within SLA</span>{% endif %}
+        </td>
+      </tr>
+      {% empty %}
+      <tr class="emptyrow"><td colspan="7">No service is carrying open critical or high findings on <code>{{ branch }}</code>. 🎉</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<style>
+.inline-form{display:flex;gap:.5rem;align-items:center}
+.inline-form select{padding:.4rem .6rem;border-radius:8px;border:1px solid var(--border,#2a2f3a);background:var(--surface,#161a22);color:inherit;font:inherit}
+td.breach{color:#ef4444;font-weight:600}
+.sla-pill{display:inline-block;padding:.15rem .55rem;border-radius:999px;font-size:.74rem;font-weight:600;white-space:nowrap}
+.sla-pill.bad{background:rgba(239,68,68,.15);color:#ef4444}
+.sla-pill.warn{background:rgba(245,158,11,.15);color:#f59e0b}
+.sla-pill.ok{background:rgba(34,197,94,.13);color:#22c55e}
+</style>
+{% endblock %}

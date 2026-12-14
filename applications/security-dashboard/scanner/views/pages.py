@@ -19,6 +19,7 @@ from ..models import (ClusterPosture, ConfigControl, Finding, ImageVuln,
 from ..scoring import score_obj, security_percent, band
 from ..scoring import counts_by, counts_for, fixable_by
 from ..scoring import service_series, sparkline, trend_delta
+from ..scoring import estate_sla
 
 SEV_KEYS = ["CRITICAL", "HIGH", "MEDIUM", "LOW"]
 
@@ -263,6 +264,16 @@ def findings_view(request):
         "only_fixable": only_fixable, "q": request.GET.get("q", ""),
     }
     return render(request, "scanner/findings.html", ctx)
+
+
+@cached_page()
+def sla_view(request):
+    """Remediation SLA board: services carrying open critical/high findings past
+    their SLA window, worst first. Age is exposure age -- see scoring.sla."""
+    data = estate_sla(request.GET.get("branch"))
+    ctx = {"orgs": _orgs(), "active_org": "", "active_nav": "sla"}
+    ctx.update(data)
+    return render(request, "scanner/sla.html", ctx)
 
 
 def onboarding_view(request):

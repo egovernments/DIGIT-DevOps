@@ -19,7 +19,7 @@ import subprocess
 from django.db import transaction
 from django.utils import timezone
 
-from .models import PolicyFinding, PolicyScan
+from ..models import PolicyFinding, PolicyScan
 
 GROUP, VERSION, PLURAL = "wgpolicyk8s.io", "v1alpha2", "policyreports"
 VIOLATION_RESULTS = ("fail", "warn", "error")

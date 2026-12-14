@@ -7,7 +7,7 @@ import os
 
 from django.core.management.base import BaseCommand
 
-from scanner import kyverno
+from scanner.sources import kyverno
 
 
 class Command(BaseCommand):

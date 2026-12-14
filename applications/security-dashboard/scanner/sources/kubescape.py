@@ -28,7 +28,7 @@ import os
 
 from django.db import transaction
 
-from .models import ClusterPosture, ConfigControl, ImageVuln
+from ..models import ClusterPosture, ConfigControl, ImageVuln
 
 API = "/apis/spdx.softwarecomposition.kubescape.io/v1beta1"
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"

@@ -16,8 +16,8 @@ from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
-from . import github
-from .models import Organization, Repository
+from ..sources import github
+from ..models import Organization, Repository
 
 
 def _full(org, repo):

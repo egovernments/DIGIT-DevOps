@@ -16,10 +16,10 @@ from datetime import timedelta
 from django.conf import settings
 from django.shortcuts import get_object_or_404, render
 
-from .gates import service_verdict
-from .ingest import parse_report
-from .models import Repository, ScanSnapshot, Service
-from .scoring import score_obj
+from ..scoring import service_verdict
+from ..ingestion import parse_report
+from ..models import Repository, ScanSnapshot, Service
+from ..scoring import score_obj
 
 SEV_KEYS = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"]
 
@@ -40,7 +40,7 @@ def _run_blob_names(repo_name, run_id, when, service=None):
     """Blob names for one run. The path is date-first, so derive the day from the
     snapshot time and probe it and the two neighbouring days (UTC-midnight edge).
     Returns the first non-empty match; [] when nothing is archived for the run."""
-    from .pull import list_blobs
+    from ..ingestion import list_blobs
     for delta in (0, -1, 1):
         day = (when + timedelta(days=delta)).strftime("%Y/%m/%d")
         prefix = f"{day}/{repo_name}/{run_id}/"
@@ -97,7 +97,7 @@ def service_run(request, org, repo, service, run_id):
     findings, kinds, gate = [], {}, {}
     archived = False
     if when:
-        from .pull import get_blob_json
+        from ..ingestion import get_blob_json
         for name in _run_blob_names(repo, run_id, when, service):
             payload = get_blob_json(name)
             if not payload:

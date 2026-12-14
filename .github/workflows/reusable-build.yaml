@@ -331,7 +331,12 @@ jobs:
             echo "NF_C=$UC NF_H=$UH NF_M=$UM NF_L=$UL NF_U=$UU"
             echo "PCT=$PCT"; echo "SCORE10=$SCORE10"; } > code-score.env
           echo "pct=$PCT" >> "$GITHUB_OUTPUT"
-          echo "- Code score: **${PCT}%** · HIGH ${FH} fixable + ${UH} no-fix-yet" >> "$GITHUB_STEP_SUMMARY"
+          { echo ""
+            echo "| Code scan (score **${PCT}%**) | Crit | High | Med | Low | Unk | Secret |"
+            echo "|---|--:|--:|--:|--:|--:|--:|"
+            echo "| Fixable now | ${FC} | ${FH} | ${FM} | ${FL} | ${FU} | ${FS} |"
+            echo "| No fix yet  | ${UC} | ${UH} | ${UM} | ${UL} | ${UU} | – |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Publish the code scan (findings + 0-10 score + gate) to the security dashboard.
       # Non-blocking, runs even when the gate blocked (!cancelled()). Two sinks, both
@@ -596,7 +601,12 @@ jobs:
             echo "NF_C=$UC NF_H=$UH NF_M=$UM NF_L=$UL NF_U=$UU"
             echo "PCT=$PCT"; echo "SCORE10=$SCORE10"; } > image-score.env
           echo "pct=$PCT" >> "$GITHUB_OUTPUT"
-          echo "- Image score: **${PCT}%** · HIGH ${FH} fixable + ${UH} no-fix-yet" >> "$GITHUB_STEP_SUMMARY"
+          { echo ""
+            echo "| Image scan (score **${PCT}%**) | Crit | High | Med | Low | Unk | Secret |"
+            echo "|---|--:|--:|--:|--:|--:|--:|"
+            echo "| Fixable now | ${FC} | ${FH} | ${FM} | ${FL} | ${FU} | ${FS} |"
+            echo "| No fix yet  | ${UC} | ${UH} | ${UM} | ${UL} | ${UU} | – |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       # Security gate 2 — the COMBINED fixable-only score gate. Blocks the push when
       # code+image score < the threshold from the central .trivy/gate-config.yaml
@@ -642,11 +652,14 @@ jobs:
           BELOW=$(awk -v c="$COMBINED" -v m="$MIN" 'BEGIN{print (c!="" && c+0 < m+0)?1:0}')
           if [ "$BELOW" = "1" ]; then
             if [ "$ENFORCE" = "true" ]; then
+              echo "- ❌ **Gate: BLOCKED** — combined ${COMBINED}% < ${MIN}%" >> "$GITHUB_STEP_SUMMARY"
               echo "::error title=Security score gate::$SERVICE combined score ${COMBINED}% < ${MIN}%. Build blocked. Report: $REPORT"
               exit 1
             fi
+            echo "- ⚠️ **Gate: WARN** — combined ${COMBINED}% < ${MIN}% (would block in enforce mode)" >> "$GITHUB_STEP_SUMMARY"
             echo "::warning title=Security score gate (warn)::$SERVICE combined score ${COMBINED}% < ${MIN}% — would block in enforce mode. Report: $REPORT"
           else
+            echo "- ✅ **Gate: PASS** — combined ${COMBINED}% ≥ ${MIN}%" >> "$GITHUB_STEP_SUMMARY"
             echo "Security score gate passed: ${COMBINED}% >= ${MIN}%."
           fi
 

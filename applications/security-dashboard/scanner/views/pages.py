@@ -9,6 +9,7 @@ import json
 
 from . import build as build_mod
 from ..core import cached_page
+from ..exports import findings_xlsx
 from ..core import view_branch
 from ..scoring import service_verdict
 from ..scoring import estate_metrics, repo_metrics
@@ -226,6 +227,29 @@ def findings_view(request):
         default=4, output_field=IntegerField())
     qs = qs.annotate(_rank=order).order_by(
         "_rank", "scan__service__repository__name", "pkg")
+
+    if request.GET.get("export") == "xlsx":
+        bits = []
+        if sev in SEV_KEYS:
+            bits.append(sev.title())
+        if kind in ("code", "image"):
+            bits.append(kind)
+        if only_fixable:
+            bits.append("fixable")
+        if q:
+            bits.append(f'"{q}"')
+        scope = [("Scope", "Estate-wide"), ("Branch", branch)]
+        if bits:
+            scope.append(("Filter", ", ".join(bits)))
+        meta = {
+            "title": "Estate", "subtitle": f"all services · {branch}",
+            "scope": scope,
+            "generated": timezone.now().strftime("%Y-%m-%d %H:%M UTC"),
+            "source_label": "Estate-wide vulnerability explorer",
+        }
+        export_cap = 20000
+        return findings_xlsx(meta, list(qs[:export_cap]), f"estate_findings_{branch}")
+
     matched = qs.count()
     cap = 400
     rows = list(qs[:cap])
@@ -613,6 +637,26 @@ def service_view(request, org, repo, service):
         "passed": pct is not None and pct >= threshold,
         "evaluated": pct is not None,
     }
+
+    if request.GET.get("export") == "xlsx":
+        km = {d["kind"]: d for d in kind_scores}
+        meta = {
+            "title": svc.name,
+            "subtitle": f"{svc.repository.name} · {branch}",
+            "scope": [("Organization", org), ("Repository", svc.repository.name),
+                      ("Service", svc.name), ("Branch", branch)],
+            "gate": {
+                "passed": gate["passed"] if gate["evaluated"] else None,
+                "label": None, "combined": pct, "threshold": threshold,
+                "code": (km.get("code") or {}).get("pct"),
+                "image": (km.get("image") or {}).get("pct"),
+                "weights": "40% code · 60% image",
+            } if gate["evaluated"] else None,
+            "generated": timezone.now().strftime("%Y-%m-%d %H:%M UTC"),
+            "source_label": f"Per-service findings on branch {branch}",
+        }
+        return findings_xlsx(meta, base, f"{org}_{svc.repository.name}_{svc.name}_{branch}")
+
     ctx = {
         "service": svc, "repository": svc.repository, "branch": branch, "branches": branches,
         "total": total, "findings": findings,

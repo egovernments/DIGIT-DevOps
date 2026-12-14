@@ -15,8 +15,10 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.shortcuts import get_object_or_404, render
+from django.utils import timezone
 
 from ..scoring import service_verdict
+from ..exports import findings_xlsx
 from ..ingestion import parse_report
 from ..models import Repository, ScanSnapshot, Service
 from ..scoring import score_obj
@@ -110,6 +112,29 @@ def service_run(request, org, repo, service, run_id):
             for f in parse_report(payload.get("report") or {}):
                 f["kind"] = kind
                 findings.append(f)
+
+    if request.GET.get("export") == "xlsx":
+        score = score_obj(snap.code_score, snap.image_score) if snap else {}
+        has_gate = bool(gate)
+        meta = {
+            "title": svc.name,
+            "subtitle": f"{repo} · run {run_id}",
+            "scope": [("Organization", org), ("Repository", repo),
+                      ("Service", svc.name),
+                      ("Branch", snap.branch if snap else ""),
+                      ("Run", run_id)],
+            "gate": {
+                "passed": (gate.get("code") and gate.get("image")) if has_gate else None,
+                "label": None, "combined": score.get("pct"),
+                "threshold": int(getattr(settings, "GATE_MIN_SCORE", 80)),
+                "code": snap.code_score * 10 if snap and snap.code_score is not None else None,
+                "image": snap.image_score * 10 if snap and snap.image_score is not None else None,
+                "weights": "40% code · 60% image",
+            } if has_gate else None,
+            "generated": timezone.now().strftime("%Y-%m-%d %H:%M UTC"),
+            "source_label": f"Run {run_id}" + ("" if archived else " (not archived)"),
+        }
+        return findings_xlsx(meta, findings, f"{org}_{repo}_{svc.name}_run-{run_id}")
 
     sev = request.GET.get("severity", "").upper()
     kind_f = request.GET.get("kind", "")

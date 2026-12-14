@@ -21,6 +21,12 @@ if os.environ.get("SYNC_ESTATE_ON_START", "0") == "1":
     except Exception as exc:  # non-fatal: boot even if estate sync fails
         sys.stderr.write(f"sync_estate skipped: {exc}\n")
 
+# Close the DB connection opened above so gunicorn's forked workers each open
+# their own; an inherited connection is shared across the fork (SSL bad record mac).
+from django.db import connections  # noqa: E402
+
+connections.close_all()
+
 from gunicorn.app.wsgiapp import run  # noqa: E402
 
 sys.argv = [

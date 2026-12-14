@@ -37,6 +37,7 @@ jobs:
   # Resolve the build matrix: every service when all_services is on, else the one
   # picked. Read from the branch being built so new services need no re-sync.
   resolve:
+    name: Resolve services
     # Repo switch DELIVERY_MODE: automatic = auto build+deliver on push; build = auto build+scan
     # on push but NEVER deliver (deliver gate below stays automatic-only); manual/unset = a merge
     # does nothing (dispatch builds by hand). Dispatch always runs regardless.
@@ -110,6 +111,7 @@ jobs:
   # is rebuilt once by the `publish` job below, so parallel legs never race on it.
   # A single-service build keeps publish_home:true (it owns the index itself).
   build:
+    name: Build
     needs: resolve
     permissions:
       contents: write
@@ -147,6 +149,7 @@ jobs:
   # Deliver: on a develop/master build, promote each built service to its env's Kargo
   # stage. No-op unless KARGO_STAGES is set. Auto-promotes to DEV (unified-dev).
   deliver:
+    name: Deliver to Kargo (DEV)
     needs: [resolve, build]
     if: ${{ needs.build.result == 'success' && vars.DELIVERY_MODE == 'automatic' && vars.KARGO_STAGES != '' && contains(fromJSON('["develop","master"]'), inputs.build_branch || github.ref_name) }}
     strategy:
@@ -166,6 +169,7 @@ jobs:
   # All-services: rebuild the dashboard landing index once (from every service's
   # summary the parallel legs published) and roll up the overall outcome.
   publish:
+    name: Publish landing index (all services)
     needs: [resolve, build]
     if: ${{ always() && inputs.all_services }}
     runs-on: ${{ vars.BUILD_RUNNER || 'ubuntu-latest' }}

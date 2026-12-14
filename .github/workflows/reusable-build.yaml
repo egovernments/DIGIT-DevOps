@@ -85,6 +85,11 @@ on:
         required: false
         type: string
         default: "https://security.digit.org/dashboard/api/v1/ingest/"
+      dashboard_url:
+        description: "Security-dashboard base URL. The per-service report link shown in the job summary and gate error is <dashboard_url>/service/<org>/<repo>/<service>/?branch=<branch>&run_id=<run_id>."
+        required: false
+        type: string
+        default: "https://security.digit.org/dashboard"
       report_blob_base:
         description: "Private Azure Blob container (SAS-authenticated) where each scan's ingest JSON is stored as the durable source of record for the dashboard. Upload is skipped when the SECURITY_REPORTS_WRITE_SAS secret is absent."
         required: false
@@ -270,13 +275,21 @@ jobs:
           trivyignores: .scan-policy/reusable-build.trivyignore.yaml
 
       - name: Evaluate code gate
+        env:
+          DASHBOARD_URL: ${{ inputs.dashboard_url }}
+          ORG: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          BRANCH: ${{ inputs.build_branch || github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           SERVICE="${{ needs.resolve-config.outputs.image_name }}"
           CRIT=$(jq '[.Results[]? | (.Vulnerabilities[]?, .Secrets[]?) | select(.Severity=="CRITICAL")] | length' code-scan.json)
+          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
           {
             echo "### Trivy code scan · $SERVICE"
             echo ""
             echo "- Critical findings: **$CRIT**"
+            echo "- Report: [$REPORT]($REPORT)"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$CRIT" -gt 0 ]; then
             {
@@ -288,10 +301,10 @@ jobs:
               echo '```'
               echo "</details>"
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error title=Code scan blocked::$CRIT critical finding(s) in the source of $SERVICE. Build aborted."
+            echo "::error title=Code scan blocked::$CRIT critical finding(s) in the source of $SERVICE. Build aborted. Report: $REPORT"
             exit 1
           fi
-          echo "Code scan passed for $SERVICE ($CRIT critical)."
+          echo "Code scan passed for $SERVICE ($CRIT critical). Report: $REPORT"
 
       # Upload the raw Trivy code report to DefectDojo (aggregation layer). Runs even when
       # the gate blocked (!cancelled()), non-blocking, and no-ops when no token is supplied.
@@ -330,6 +343,7 @@ jobs:
           SD_TOKEN: ${{ secrets.dashboard_ingest_token }}
           BLOB_BASE: ${{ inputs.report_blob_base }}
           BLOB_SAS: ${{ secrets.SECURITY_REPORTS_WRITE_SAS }}
+          DASHBOARD_URL: ${{ inputs.dashboard_url }}
           ORG: ${{ github.repository_owner }}
           REPO: ${{ github.event.repository.name }}
           SERVICE: ${{ needs.resolve-config.outputs.image_name }}
@@ -355,21 +369,33 @@ jobs:
                 '{organization:$org, repository:$repo, service:$svc, kind:"code",
                   branch:$branch, gate:$gate, run_id:$run_id, pipeline:$pipeline,
                   score:$score, report:$report[0]}' > ingest-code.json
+          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
+          POSTED=0; STORED=0
+          # Sink 1: live POST to the dashboard ingest API.
           if [ -n "$SD_TOKEN" ]; then
-            curl -sS -m 90 -o /dev/null -w "Dashboard code ingest: HTTP %{http_code}\n" \
+            code=$(curl -sS -m 90 -o /dev/null -w '%{http_code}' \
               -X POST "$SD_URL" -H "Authorization: Bearer $SD_TOKEN" \
-              -H "Content-Type: application/json" --data-binary @ingest-code.json || true
+              -H "Content-Type: application/json" --data-binary @ingest-code.json || echo 000)
+            echo "Dashboard code ingest: HTTP $code"
+            case "$code" in 2*) POSTED=1;; *) echo "::warning::live dashboard ingest failed (HTTP $code) for $SERVICE; the blob copy is the fallback the dashboard backfills from.";; esac
           else
             echo "No dashboard_ingest_token; skipping live POST."
           fi
+          # Sink 2: durable copy to the private blob store (fallback source of record).
           if [ -n "$BLOB_SAS" ]; then
             DEST="$BLOB_BASE/$(date -u +%Y/%m/%d)/$REPO/$RUN_ID/$SERVICE/ingest-code.json"
-            curl -sS -m 90 --retry 3 --retry-delay 5 -o /dev/null -w "Blob code upload: HTTP %{http_code}\n" \
+            code=$(curl -sS -m 90 --retry 3 --retry-delay 5 -o /dev/null -w '%{http_code}' \
               -X PUT -H "x-ms-blob-type: BlockBlob" -H "Content-Type: application/json" \
-              --data-binary @ingest-code.json "$DEST?$BLOB_SAS" || true
+              --data-binary @ingest-code.json "$DEST?$BLOB_SAS" || echo 000)
+            echo "Blob code upload: HTTP $code"
+            case "$code" in 2*) STORED=1;; *) echo "::warning::blob upload failed (HTTP $code) for $SERVICE.";; esac
           else
             echo "No SECURITY_REPORTS_WRITE_SAS; skipping blob upload."
           fi
+          if [ "$POSTED" = 0 ] && [ "$STORED" = 0 ]; then
+            echo "::warning::code scan for $SERVICE reached NEITHER the dashboard ingest API nor the blob store — report not captured."
+          fi
+          echo "Code scan report: $REPORT"
 
   # Build the image, scan the BUILT image, then push only if the scan passes.
   # Order within this job: build (local, app + db) -> image-scan (app + db,
@@ -493,6 +519,11 @@ jobs:
         if: ${{ inputs.enable_trivy && needs.resolve-config.outputs.do_scan == 'true' }}
         env:
           HAS_DB: ${{ needs.resolve-config.outputs.db_work_dir != '' }}
+          DASHBOARD_URL: ${{ inputs.dashboard_url }}
+          ORG: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          BRANCH: ${{ inputs.build_branch || github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           SERVICE="${{ needs.resolve-config.outputs.image_name }}"
@@ -507,10 +538,12 @@ jobs:
             cp image-app.json image-scan.json
           fi
           CRIT=$(jq '[.Results[]? | (.Vulnerabilities[]?, .Secrets[]?) | select(.Severity=="CRITICAL")] | length' image-scan.json)
+          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
           {
             echo "### Trivy image scan · $SERVICE"
             echo ""
             echo "- Critical findings (app + db): **$CRIT**"
+            echo "- Report: [$REPORT]($REPORT)"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$CRIT" -gt 0 ]; then
             {
@@ -522,10 +555,10 @@ jobs:
               echo '```'
               echo "</details>"
             } >> "$GITHUB_STEP_SUMMARY"
-            echo "::error title=Image scan blocked::$CRIT critical finding(s) in the image(s) for $SERVICE. Nothing pushed."
+            echo "::error title=Image scan blocked::$CRIT critical finding(s) in the image(s) for $SERVICE. Nothing pushed. Report: $REPORT"
             exit 1
           fi
-          echo "Image scan passed for $SERVICE ($CRIT critical)."
+          echo "Image scan passed for $SERVICE ($CRIT critical). Report: $REPORT"
 
       # Upload the combined (app + db) Trivy image report to DefectDojo. Runs even when the
       # gate blocked (!cancelled()), non-blocking, and no-ops when no token is supplied.
@@ -562,6 +595,7 @@ jobs:
           SD_TOKEN: ${{ secrets.dashboard_ingest_token }}
           BLOB_BASE: ${{ inputs.report_blob_base }}
           BLOB_SAS: ${{ secrets.SECURITY_REPORTS_WRITE_SAS }}
+          DASHBOARD_URL: ${{ inputs.dashboard_url }}
           ORG: ${{ github.repository_owner }}
           REPO: ${{ github.event.repository.name }}
           SERVICE: ${{ needs.resolve-config.outputs.image_name }}
@@ -589,21 +623,33 @@ jobs:
                 '{organization:$org, repository:$repo, service:$svc, kind:"image",
                   branch:$branch, gate:$gate, run_id:$run_id, pipeline:$pipeline,
                   score:$score, report:$report[0]}' > ingest-image.json
+          REPORT="${DASHBOARD_URL%/}/service/$ORG/$REPO/$SERVICE/?branch=$BRANCH&run_id=$RUN_ID"
+          POSTED=0; STORED=0
+          # Sink 1: live POST to the dashboard ingest API.
           if [ -n "$SD_TOKEN" ]; then
-            curl -sS -m 90 -o /dev/null -w "Dashboard image ingest: HTTP %{http_code}\n" \
+            code=$(curl -sS -m 90 -o /dev/null -w '%{http_code}' \
               -X POST "$SD_URL" -H "Authorization: Bearer $SD_TOKEN" \
-              -H "Content-Type: application/json" --data-binary @ingest-image.json || true
+              -H "Content-Type: application/json" --data-binary @ingest-image.json || echo 000)
+            echo "Dashboard image ingest: HTTP $code"
+            case "$code" in 2*) POSTED=1;; *) echo "::warning::live dashboard ingest failed (HTTP $code) for $SERVICE; the blob copy is the fallback the dashboard backfills from.";; esac
           else
             echo "No dashboard_ingest_token; skipping live POST."
           fi
+          # Sink 2: durable copy to the private blob store (fallback source of record).
           if [ -n "$BLOB_SAS" ]; then
             DEST="$BLOB_BASE/$(date -u +%Y/%m/%d)/$REPO/$RUN_ID/$SERVICE/ingest-image.json"
-            curl -sS -m 90 --retry 3 --retry-delay 5 -o /dev/null -w "Blob image upload: HTTP %{http_code}\n" \
+            code=$(curl -sS -m 90 --retry 3 --retry-delay 5 -o /dev/null -w '%{http_code}' \
               -X PUT -H "x-ms-blob-type: BlockBlob" -H "Content-Type: application/json" \
-              --data-binary @ingest-image.json "$DEST?$BLOB_SAS" || true
+              --data-binary @ingest-image.json "$DEST?$BLOB_SAS" || echo 000)
+            echo "Blob image upload: HTTP $code"
+            case "$code" in 2*) STORED=1;; *) echo "::warning::blob upload failed (HTTP $code) for $SERVICE.";; esac
           else
             echo "No SECURITY_REPORTS_WRITE_SAS; skipping blob upload."
           fi
+          if [ "$POSTED" = 0 ] && [ "$STORED" = 0 ]; then
+            echo "::warning::image scan for $SERVICE reached NEITHER the dashboard ingest API nor the blob store — report not captured."
+          fi
+          echo "Image scan report: $REPORT"
 
       # --- Push (multi-arch) — reached only if the gate above did not fail.
       #     success() is explicit so a failed gate skips the push. ---

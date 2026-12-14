@@ -11,7 +11,8 @@ Each object is the same payload the live POST ingest accepts:
   {organization, repository, service, kind, branch, gate, run_id, pipeline,
    score, scanned_at?, report:(trivy json | {findings:[...]})}
 
-This module lists those objects (authenticated, read-only SAS) and upserts them,
+This module lists those objects (authenticated with the storage account key, or
+a read-only SAS as a fallback) and upserts them,
 so a build that ran while the dashboard was down (unified-dev stops out of hours)
 is picked up on the next poll. Idempotent: the current Scan keys on
 (service, kind, branch) and the trend ScanSnapshot keys on (service, branch,
@@ -20,6 +21,7 @@ so lexical order is chronological and the newest build ends up as the current
 scan. Only tracked branches (settings.BRANCHES) are stored; up to RETENTION_DAYS
 (~6 months) of build history is retained per (service, branch).
 """
+import json
 import xml.etree.ElementTree as ET
 from datetime import timedelta
 from urllib.parse import quote
@@ -49,8 +51,32 @@ def _blob_sas():
     return getattr(settings, "REPORT_BLOB_READ_SAS", "")
 
 
+def _container_client():
+    """azure-storage-blob ContainerClient authenticated with the storage account
+    key (REPORT_BLOB_ACCOUNT + REPORT_BLOB_KEY). Returns None when no key is set,
+    in which case the read-SAS REST fallback below is used instead."""
+    account = getattr(settings, "REPORT_BLOB_ACCOUNT", "")
+    key = getattr(settings, "REPORT_BLOB_KEY", "")
+    if not (account and key):
+        return None
+    container = getattr(settings, "REPORT_BLOB_CONTAINER", "reports")
+    from azure.storage.blob import ContainerClient
+    return ContainerClient(
+        account_url=f"https://{account}.blob.core.windows.net",
+        container_name=container, credential=key)
+
+
 def list_blobs(prefix=""):
-    """List blob names under the reports container (paginated). [] on any error."""
+    """List blob names under the reports container. [] on any error. Prefers the
+    account-key SDK; falls back to the read-SAS REST listing (paginated)."""
+    cc = _container_client()
+    if cc is not None:
+        from azure.core.exceptions import AzureError
+        try:
+            with cc:
+                return [b.name for b in cc.list_blobs(name_starts_with=prefix)]
+        except AzureError:
+            return []
     base, sas = _blob_base(), _blob_sas()
     if not (base and sas):
         return []
@@ -78,6 +104,17 @@ def list_blobs(prefix=""):
 
 
 def get_blob_json(name):
+    """Download one blob and parse it as JSON. None on any error. Prefers the
+    account-key SDK; falls back to the read-SAS REST GET."""
+    cc = _container_client()
+    if cc is not None:
+        from azure.core.exceptions import AzureError
+        try:
+            with cc:
+                data = cc.download_blob(name).readall()
+            return json.loads(data)
+        except (AzureError, ValueError):
+            return None
     base, sas = _blob_base(), _blob_sas()
     try:
         r = requests.get(f"{base}/{quote(name)}?{sas}", timeout=TIMEOUT)

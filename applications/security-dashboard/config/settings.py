@@ -144,7 +144,12 @@ STALE_AFTER_DAYS = int(_env("STALE_AFTER_DAYS", "7"))
 # Build-history retained per (service, branch) for metrics trends (~6 months).
 RETENTION_DAYS = int(_env("RETENTION_DAYS", "183"))
 # Private security-reports blob store (durable source of record the poller reads).
-# REPORT_BLOB_BASE = container URL; REPORT_BLOB_READ_SAS = read+list SAS (no leading '?').
+# Preferred auth = storage account key (REPORT_BLOB_ACCOUNT + REPORT_BLOB_KEY):
+# the poller lists/reads via the azure-storage-blob SDK. REPORT_BLOB_READ_SAS is
+# a legacy fallback (raw REST) used only when no account key is set.
+REPORT_BLOB_ACCOUNT = _env("REPORT_BLOB_ACCOUNT", "egovdevsecops")
+REPORT_BLOB_CONTAINER = _env("REPORT_BLOB_CONTAINER", "reports")
+REPORT_BLOB_KEY = _env("REPORT_BLOB_KEY")
 REPORT_BLOB_BASE = _env("REPORT_BLOB_BASE", "https://egovdevsecops.blob.core.windows.net/reports")
 REPORT_BLOB_READ_SAS = _env("REPORT_BLOB_READ_SAS")
 # Security-score weighting (percent secured = weighted code/image scan scores).

@@ -29,7 +29,7 @@ def ingest(request):
         return Response({"detail": "invalid ingest token"},
                         status=status.HTTP_401_UNAUTHORIZED)
 
-    res = apply_ingest(request.data or {})
+    res = apply_ingest(request.data or {}, alert=True)
     if res is None:
         return Response(
             {"detail": "organization, repository, service and kind(code|image) are required"},

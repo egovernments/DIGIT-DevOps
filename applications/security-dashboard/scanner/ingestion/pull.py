@@ -139,12 +139,14 @@ def prune_snapshots(service, branch, days=RETENTION_DAYS):
 
 
 @transaction.atomic
-def apply_ingest(d, at=None):
+def apply_ingest(d, at=None, alert=False):
     """Upsert one canonical scan payload into the models.
 
     Shared by the live POST API (scanner.api.ingest) and the blob poller. `at`
     pins the trend-snapshot time to a historical build time (backfill / replay);
-    None uses now. Idempotent on (service, kind, branch) and
+    None uses now. `alert=True` (live POST only) fires a new-critical webhook
+    after commit; the blob poller leaves it False so a historical backfill does
+    not replay stale alerts. Idempotent on (service, kind, branch) and
     (service, branch, build_id). Returns a summary dict, or None if the payload
     is missing required fields.
     """
@@ -188,8 +190,20 @@ def apply_ingest(d, at=None):
     scan.score = score
     scan.score_pct = score_pct
     scan.save()
+    # New-critical detection: compare this scan's prior critical findings with the
+    # incoming set before replacing them (identity = vuln_id + pkg + target).
+    prev_crit = {(f.vuln_id, f.pkg, f.target)
+                 for f in scan.findings.filter(severity="CRITICAL")}
     scan.findings.all().delete()
     Finding.objects.bulk_create([Finding(scan=scan, **f) for f in findings])
+    new_crit = [f for f in findings if f["severity"] == "CRITICAL"
+                and (f["vuln_id"], f["pkg"], f["target"]) not in prev_crit]
+    if alert and new_crit and getattr(settings, "ALERT_WEBHOOK_URL", ""):
+        from .alerts import notify_new_criticals
+        alert_ctx = {"organization": org_name, "repository": repo_name,
+                     "service": svc_name, "kind": kind, "branch": branch,
+                     "run_id": d.get("run_id", "") or ""}
+        transaction.on_commit(lambda: notify_new_criticals(alert_ctx, new_crit))
 
     # Trend point: one row per build, updated by both the code & image payloads.
     build_id = (d.get("run_id") or ts.strftime("%Y%m%d%H")).strip()

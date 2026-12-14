@@ -132,6 +132,13 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Ingest API bearer token (optional). When set, POST /api/v1/ingest requires it.
 INGEST_TOKEN = _env("INGEST_TOKEN")
 
+# New-critical alerting (optional). When ALERT_WEBHOOK_URL is set, each ingest
+# that introduces a critical finding not present in the service's previous scan
+# POSTs a summary (Slack/Teams-compatible `text` + structured fields) to it.
+# No-op when unset. Fired after the DB commit, best-effort (failures are logged).
+ALERT_WEBHOOK_URL = _env("ALERT_WEBHOOK_URL")
+ALERT_TIMEOUT = int(_env("ALERT_TIMEOUT", "8"))
+
 # Branch gates shown in the selector; the default is pre-selected (top-right).
 BRANCHES = _csv("BRANCHES", "master,develop") or ["master", "develop"]
 DEFAULT_BRANCH = _env("DEFAULT_BRANCH", "master")

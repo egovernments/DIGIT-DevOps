@@ -11,6 +11,11 @@
 # The charts are published, not in this repo. Anything environment-specific belongs
 # here; the charts carry only platform-neutral defaults.
 
+# ==========================================================================
+#  GLOBAL
+#  Namespace, mode and public domain
+# ==========================================================================
+
 global:
   # The UI's host. crest-ui takes "/" here; the API lives on test-lts.digit.org/crest
   # (crest.ingress.hostName below) and the UI calls it cross-origin, see crest-ui.
@@ -23,6 +28,10 @@ global:
   # dev: each service runs the image.tag pinned in its section below, instead of the
   # chart's appVersion. Lets a UI/backend image be updated without a new chart version.
   mode: dev
+# ==========================================================================
+#  CLUSTER-CONFIGS
+#  Namespace, shared config and secrets
+# ==========================================================================
 cluster-configs:
   # Everything this renders must land in namespace crest: crest-project allows no other
   # destination. The cluster-wide RBAC, the root ingress and the egov db Service belong
@@ -84,8 +93,15 @@ cluster-configs:
         server-tomcat-threads-max: "200"
         server-tomcat-max-connections: "8192"
         kafka-brokers: "kafka-controller-headless.backbone:9092"
-    # Not used by CREST: it calls no other platform service.
-    egov-service-host: null
+    egov-service-host:
+      name: egov-service-host
+      namespace: [crest]
+      data:
+        notification: http://notify.egov:8080
+        localization: http://localization.egov:8080
+        filestore: http://filestore.egov:8080
+        boundary: http://boundary.egov:8080
+        registry: http://registry.egov:8080
     hcm-moz-impl: null
   secrets:
     # Values live in crest-lts-secrets.yaml (SOPS). A dedicated "crest" role on the
@@ -95,11 +111,11 @@ cluster-configs:
     db:
       name: db
       namespace: [crest]
-    # CREST's own credentials - the OpenAI key the service calls out with and the fake
-    # source's connection token (ingestionFakeToken, not set yet). Separate from `db`
-    # above, which the postgresql chart's reconciler also reads. The values live in
-    # crest-lts-secrets.yaml under the same path; only the Secret name and its
-    # namespaces are declared here.
+    # CREST's own credentials - the OpenAI key the service calls out with, the Keycloak
+    # service client secret, and the fake source's connection token (ingestionFakeToken,
+    # not set yet). Separate from `db` above, which the postgresql chart's reconciler
+    # also reads. The values live in crest-lts-secrets.yaml under the same path; only
+    # the Secret name and its namespaces are declared here.
     crest:
       name: crest
       namespace: [crest]
@@ -112,20 +128,25 @@ cluster-configs:
     hmac-secret: null
     minio: null
     vault-approle: null
+# ==========================================================================
+#  CREST SERVICES
+#  Application charts (chart-version + image.tag per service)
+# ==========================================================================
+
 # Per-service values, one section per chart. The ApplicationSet gives each service
 # `global` plus its own section as the chart's root values (the charts read plain root
 # values: .Values.image.tag, .Values.global). chart-version pins the published chart;
 # image.tag is the running build (global.mode: dev makes the chart honour it).
 # Keep BOTH services here -- one env file per environment, never a file per service.
 crest:
-  chart-version: "3.0.1"
+  chart-version: "3.0.2"
   image:
-    tag: "main-535e7b6"
+    tag: "main-0482687"
   # dev mode defaults the migration image to "latest"; pin it to the backend build.
   initContainers:
     dbMigration:
       image:
-        tag: "main-535e7b6"
+        tag: "main-0482687"
   # Front the API with kong on the main domain: test-lts.digit.org/crest. hostName
   # overrides global.domain (crest-ui stays on the subdomain until its own move). The
   # backend ingress (crest ns) points at the local kong-proxy ExternalName the
@@ -155,7 +176,9 @@ crest:
   service:
     additionalAnnotations: |
       gateway/route-auth: protected
-      gateway/open-paths: "~/crest/api/v1/ingestion/[^/]+/submissions(/[^/]+(/retry)?)?$ (GET,POST)"
+      # Invitees open the emailed link before they have an account, so these must work without a token.
+      # Regex paths, because a plain path loses to the protected /crest route.
+      gateway/open-paths: "~/crest/api/v1/invitations/resolve$ (POST), ~/crest/api/v1/invitations/[^/]+/verify$ (POST), ~/crest/api/v1/ingestion/[^/]+/submissions(/[^/]+(/retry)?)?$ (GET,POST)"
   # Probes hit the pod directly; context-path /crest moves them under /crest.
   healthChecks:
     enabled: true
@@ -197,10 +220,49 @@ crest:
             optional: true
       - name: SERVER_SERVLET_CONTEXT_PATH
         value: /crest
+      - name: CREST_DIGIT_FILESTORE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: filestore
+      - name: CREST_DIGIT_FILESTORE_URL
+        value: "$(CREST_DIGIT_FILESTORE_HOST)/filestore"
+      - name: CREST_DIGIT_BOUNDARY_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: boundary
+      - name: CREST_DIGIT_BOUNDARY_URL
+        value: "$(CREST_DIGIT_BOUNDARY_HOST)/boundary"
+      - name: CREST_DIGIT_TENANT_ID
+        value: CREST
+      - name: CREST_NOTIFY_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: notification
+      - name: CREST_NOTIFY_URL
+        value: "$(CREST_NOTIFY_HOST)/notify"
+      - name: CREST_NOTIFY_INVITATION_TEMPLATE
+        value: crest-invitation
+      - name: CREST_KEYCLOAK_URL
+        value: http://keycloak.keycloak.svc.cluster.local:8080/keycloak
+      - name: CREST_KEYCLOAK_CLIENT_ID
+        value: crest-backend
+      - name: CREST_KEYCLOAK_CLIENT_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: crest
+            key: keycloak-client-secret
+            optional: true
+      - name: CREST_KEYCLOAK_CONSOLE_CLIENT_ID
+        value: employee
+      - name: CREST_FRONTEND_URL
+        value: https://crest.test-lts.digit.org
 crest-ui:
   chart-version: "3.0.1"
   image:
-    tag: "main-dd08c1c"
+    tag: "main-eaec2d1"
   # Serve the environment's settings at /config.js from egov-config (rendered by
   # cluster-configs above). subPath mounts do not follow ConfigMap edits: restart the
   # pod after changing config.js.

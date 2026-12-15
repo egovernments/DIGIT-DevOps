@@ -22,19 +22,25 @@
        branch, so copying there is at best a no-op and at worst reverts an edit
        made after the Freight was assembled. */}}
 {{- $promoteConfig := and $svc.configPath $stage.from }}
-{{- $masterOnly := and $hasImage (has $stage.name ($k.masterOnlyStages | default list)) }}
-{{- $masterGuard := printf "${{ imageFrom(\"%s/%s\").Tag matches '^master-' }}" $k.registry $repo }}
-{{- /* Loud reject for master-only stages, as a ternary:
-         master tag     -> true   (boolean)  -> the step runs normally
-         non-master tag -> a STRING (non-boolean) -> Kargo treats a non-boolean `if`
-                           result as a step failure, so the whole Promotion is Errored.
+{{- $releaseOnly := and $hasImage (has $stage.name ($k.releaseOnlyStages | default list)) }}
+{{- /* Release-tag guard: only a master build (master-<sha>) or a clean semver (vX.Y.Z)
+       may be promoted to a releaseOnlyStages stage. [.] is a literal dot without a
+       backslash (expr string literals reject unknown escapes like \.); anchored, RE2
+       (no lookahead) -- the end anchor drops -amd64/-arm64 arch children and any
+       pre-release/suffixed tag. */}}
+{{- $releaseRegex := "^(master-[0-9a-f]{7,}|v[0-9]+[.][0-9]+[.][0-9]+)$" }}
+{{- $releaseGuard := printf "${{ imageFrom(\"%s/%s\").Tag matches '%s' }}" $k.registry $repo $releaseRegex }}
+{{- /* Loud reject for release-only stages, as a ternary:
+         release tag     -> true   (boolean)  -> the step runs normally
+         non-release tag -> a STRING (non-boolean) -> Kargo treats a non-boolean `if`
+                            result as a step failure, so the whole Promotion is Errored.
        Must NOT be written as `<bool> || '<string>'`: expr evaluates that as an invalid
-       operation ("mismatched types bool and string") for EVERY tag, master included,
-       which blocked all uat promotions (the bug this replaces). $masterGuard (plain
+       operation ("mismatched types bool and string") for EVERY tag, release included,
+       which blocked all uat promotions (the bug this replaces). $releaseGuard (plain
        boolean) only SKIPS steps -- an all-skipped Promotion reports Succeeded, which is
-       misleading -- so git-clone carries $masterAssert to fail loudly before any
-       mutation, while the mutating steps keep $masterGuard as defence-in-depth. */}}
-{{- $masterAssert := printf "${{ imageFrom(\"%s/%s\").Tag matches '^master-' ? true : 'REJECTED: only master-* images may be promoted to %s' }}" $k.registry $repo $stage.name }}
+       misleading -- so git-clone carries $releaseAssert to fail loudly before any
+       mutation, while the mutating steps keep $releaseGuard as defence-in-depth. */}}
+{{- $releaseAssert := printf "${{ imageFrom(\"%s/%s\").Tag matches '%s' ? true : 'REJECTED: only master-<sha> or vX.Y.Z release tags may be promoted to %s' }}" $k.registry $repo $releaseRegex $stage.name }}
 ---
 apiVersion: kargo.akuity.io/v1alpha1
 kind: Stage
@@ -89,10 +95,10 @@ spec:
     spec:
       steps:
         - uses: git-clone
-          {{- if $masterOnly }}
-          # Master-only stage guard: a non-master tag makes this a non-boolean expr,
+          {{- if $releaseOnly }}
+          # Release-only stage guard: a non-release tag makes this a non-boolean expr,
           # which fails the step -> Promotion rejected (loud), not silently skipped.
-          if: {{ $masterAssert | quote }}
+          if: {{ $releaseAssert | quote }}
           {{- end }}
           config:
             repoURL: {{ $k.git.repoURL }}
@@ -109,8 +115,8 @@ spec:
         # Overlay the Freight's config onto this env's branch. NOTE: copy does not
         # prune -- a file deleted at the source is not deleted downstream.
         - uses: copy
-          {{- if $masterOnly }}
-          if: {{ $masterGuard | quote }}
+          {{- if $releaseOnly }}
+          if: {{ $releaseGuard | quote }}
           {{- end }}
           config:
             inPath: ./src/{{ $svc.configPath }}
@@ -121,8 +127,8 @@ spec:
                a tag or version always stays a string. Written to the workspace root,
                outside ./repo, so it is never committed. */}}
         - uses: file-write
-          {{- if $masterOnly }}
-          if: {{ $masterGuard | quote }}
+          {{- if $releaseOnly }}
+          if: {{ $releaseGuard | quote }}
           {{- end }}
           config:
             path: ./kargo-promoted-values.yaml
@@ -143,8 +149,8 @@ spec:
                 {{ $chartVersionKey }}: {{ squote $chartVersion }}
               {{- end }}
         - uses: yaml-merge
-          {{- if $masterOnly }}
-          if: {{ $masterGuard | quote }}
+          {{- if $releaseOnly }}
+          if: {{ $releaseGuard | quote }}
           {{- end }}
           config:
             inFiles:
@@ -155,9 +161,9 @@ spec:
       {{- /* yaml-update only replaces keys that already exist: every key below must
              be seeded in the env file before the first promotion. */}}
         - uses: yaml-update
-          {{- if $masterOnly }}
-          # Only master-* builds may be written to this stage's env file.
-          if: {{ $masterGuard | quote }}
+          {{- if $releaseOnly }}
+          # Only master-<sha> or vX.Y.Z release builds may be written to this stage's env file.
+          if: {{ $releaseGuard | quote }}
           {{- end }}
           config:
             path: ./repo/{{ $stage.envFile }}
@@ -176,23 +182,23 @@ spec:
               {{- end }}
       {{- end }}
         - uses: git-commit
-          {{- if $masterOnly }}
-          if: {{ $masterGuard | quote }}
+          {{- if $releaseOnly }}
+          if: {{ $releaseGuard | quote }}
           {{- end }}
           config:
             path: ./repo
             message: {{ printf "kargo: promote %s to %s" $svc.name $stage.name | quote }}
         - uses: git-push
-          {{- if $masterOnly }}
-          if: {{ $masterGuard | quote }}
+          {{- if $releaseOnly }}
+          if: {{ $releaseGuard | quote }}
           {{- end }}
           config:
             path: ./repo
             targetBranch: {{ $stage.branch }}
       {{- if $stage.argocdUpdate }}
         - uses: argocd-update
-          {{- if $masterOnly }}
-          if: {{ $masterGuard | quote }}
+          {{- if $releaseOnly }}
+          if: {{ $releaseGuard | quote }}
           {{- end }}
           config:
             apps:

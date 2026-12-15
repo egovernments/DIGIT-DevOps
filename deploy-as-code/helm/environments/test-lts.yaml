@@ -1,7 +1,16 @@
+# ==========================================================================
+#  GLOBAL
+#  Namespace, mode and public domain
+# ==========================================================================
+
 global:
   domain: test-lts.digit.org
   setup: fullsetup
   mode: dev
+# ==========================================================================
+#  CLUSTER-CONFIGS
+#  Namespaces, shared config, service-host maps and secrets
+# ==========================================================================
 cluster-configs:
   namespaces:
     create: true
@@ -14,6 +23,7 @@ cluster-configs:
       data:
         db-host: "postgres.egov:5432"
         db-name: "postgres"
+        db-port: "5432"
         db-url: "jdbc:postgresql://postgres.egov:5432/postgres"
         keycloak-db-url: "jdbc:postgresql://postgres.egov:5432/new_keycloak"
         db-otel-url: "jdbc:otel:postgresql://postgres.egov:5432/postgres"
@@ -212,6 +222,7 @@ cluster-configs:
         billing-java: "http://billing.egov:8080/"
         registry-java: "http://registry.egov:8080/"
         employee-java: "http://employee.egov:8080/"
+        employee: "http://employee.egov:8080/"
         employee-onboarding: "http://employee-onboarding:8080/"
         apportion: "http://apportion:8080/"
         workflow-java: "http://workflow.egov:8080/"
@@ -234,7 +245,7 @@ cluster-configs:
       name: mimotooidc
       namespace: [inji]
     kargo:
-      projects: [crest-lts, studio-lts, core-lts, analytics]
+      projects: [crest-lts, studio-lts, core-lts, lpms-lts, analytics]
       adminSecret:
         enabled: true
         name: kargo-api
@@ -243,6 +254,70 @@ cluster-configs:
         enabled: true
         name: kargo-dex-github
         namespace: kargo
+# ==========================================================================
+#  API GATEWAY
+#  Kong gateway and ingress
+# ==========================================================================
+kong:
+  chart-version: "3.1.6"
+  ingressController:
+    enabled: true
+    image:
+      tag: "2.12"
+  autoscaling:
+    minReplicas: 2
+    maxReplicas: 5
+  # egov-config db-host carries :5432; kong needs host-only (port is pg_port)
+  env:
+    pg_host: "postgres.egov"
+  # DB already migrated by the live kong (same image); wait-for-db gates readiness
+  initContainers:
+    extraInitContainers: ""
+  customEnv:
+    employee_iam_client_secret:
+      valueFrom:
+        secretKeyRef:
+          name: employee-iam-secret
+          key: employee-iam-client-secret
+  # Reconciler syncs Kong routes/plugins from Service gateway annotations and creates the
+  # per-namespace kong-proxy ExternalName bridge.
+  gatewaySync:
+    # chart 3.1.9+ defaults to valkey.backbone; test-lts runs redis
+    redis:
+      host: redis.backbone.svc.cluster.local
+      port: 6379
+    enabled: true
+    ensureGatewayProxy: true
+    kongAdminUrl: "http://kong-admin.egov.svc.cluster.local:8001"
+    gatewayProxyUpstream: "kong-proxy.egov.svc.cluster.local"
+    gatewayProxyPort: 8000
+    namespaces:
+    - egov
+    - studio
+    - keycloak
+    - health
+    - crest
+    - lpms
+nginx-ingress:
+  images:
+  - quay.io/kubernetes-ingress-controller/nginx-ingress-controller:0.26.1
+  replicas: 1
+  default-backend-service: "egov/nginx"
+  namespace: egov
+  cert-issuer: "letsencrypt-prod"
+  ssl-protocols: "TLSv1.2 TLSv1.3"
+  ssl-ciphers: "EECDH+CHACHA20:EECDH+AES"
+  ssl-ecdh-curve: "X25519:prime256v1:secp521r1:secp384r1"
+# ==========================================================================
+#  BACKBONE
+#  Datastores backing the environment
+# ==========================================================================
+postgres:
+  tag: "14"
+# ==========================================================================
+#  SERVICES
+#  Application micro-services and components
+# ==========================================================================
 employee:
   individual-path: "individuals/v3/individuals"
   schema-separation-mode: "false"
@@ -364,13 +439,13 @@ accesscontrol-java:
 account:
   schema-separation-mode: "false"
   tenant-migration-enabled: "false"
-  chart-version: "3.1.3"
+  chart-version: "3.1.4"
   image:
-    tag: master-13e4626
+    tag: develop-lts-filestore-upload-v1-310771a
   initContainers:
     dbMigration:
       image:
-        tag: master-13e4626
+        tag: develop-lts-filestore-upload-v1-310771a
 billing:
   schema-separation-mode: "false"
   tenant-migration-enabled: "false"
@@ -384,26 +459,27 @@ billing:
 boundary:
   schema-separation-mode: "false"
   tenant-migration-enabled: "false"
-  chart-version: "3.1.2"
+  chart-version: "3.1.5"
   image:
-    tag: boundary-performance-2d39f1f
+    tag: master-028d4a9
   initContainers:
     dbMigration:
       image:
-        tag: boundary-performance-2d39f1f
+        tag: master-028d4a9
 filestore:
   s3-endpoint: "minio.backbone:9000"
   s3-use-ssl: "false"
   s3-bucket: "unified-dev-bucket-s3"
+  s3-region: "ap-south-1" # chart 3.1.6 defaults to us-east-1
   schema-separation-mode: "false"
   tenant-migration-enabled: "false"
-  chart-version: "3.1.3"
+  chart-version: "3.1.6"
   image:
-    tag: master-00fdef3
+    tag: master-028d4a9
   initContainers:
     dbMigration:
       image:
-        tag: master-00fdef3
+        tag: master-028d4a9
 idgen:
   schema-separation-mode: "false"
   tenant-migration-enabled: "false"
@@ -419,13 +495,13 @@ individual:
     context: individuals
   schema-separation-mode: "false"
   tenant-migration-enabled: "false"
-  chart-version: "3.1.4"
+  chart-version: "3.1.5"
   image:
-    tag: individual-hcm-changes-d5dd40d
+    tag: individual-hcm-changes-2c357b7
   initContainers:
     dbMigration:
       image:
-        tag: individual-hcm-changes-d5dd40d
+        tag: individual-hcm-changes-2c357b7
       schemaTable: individual_schema_v3
 localization:
   schema-separation-mode: "false"
@@ -538,15 +614,15 @@ workflow:
       cpu: "1"
       memory: "2Gi"
 employee-onboarding:
-  chart-version: "3.1.0"
+  chart-version: "3.1.3"
   image:
     repository: "egovio/employee-onboarding"
-    tag: master-5657b59
+    tag: individual-hcm-changes-2c357b7
   initContainers:
     dbMigration:
       image:
         repository: "egovio/employee-onboarding-db"
-        tag: master-5657b59
+        tag: individual-hcm-changes-2c357b7
   tracing-export-enabled: "true"
   extraEnv:
     app: |
@@ -561,15 +637,27 @@ employee-onboarding:
             name: egov-service-host
             key: localization
 notify:
-  chart-version: "3.1.3"
+  chart-version: "3.1.6"
   image:
     repository: "egovio/notify"
-    tag: master-b66f90b
+    tag: master-028d4a9
+  extraEnv:
+    app: |
+      - name: GMAIL_FROM_ADDRESS
+        valueFrom:
+          secretKeyRef:
+            name: egov-notification-mail
+            key: mailsenderusername
+      - name: GMAIL_APP_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: egov-notification-mail
+            key: mailsenderpassword
   initContainers:
     dbMigration:
       image:
         repository: "egovio/notify-db"
-        tag: master-b66f90b
+        tag: master-028d4a9
   tracing-export-enabled: "true"
   resources: |
     requests:
@@ -578,43 +666,6 @@ notify:
     limits:
       cpu: "1"
       memory: "2Gi"
-kong:
-  chart-version: "3.1.6"
-  ingressController:
-    enabled: true
-    image:
-      tag: "2.12"
-  autoscaling:
-    minReplicas: 2
-    maxReplicas: 5
-  # egov-config db-host carries :5432; kong needs host-only (port is pg_port)
-  env:
-    pg_host: "postgres.egov"
-  # DB already migrated by the live kong (same image); wait-for-db gates readiness
-  initContainers:
-    extraInitContainers: ""
-  customEnv:
-    employee_iam_client_secret:
-      valueFrom:
-        secretKeyRef:
-          name: employee-iam-secret
-          key: employee-iam-client-secret
-  # Reconciler syncs Kong routes/plugins from Service gateway annotations and creates the
-  # per-namespace kong-proxy ExternalName bridge.
-  gatewaySync:
-    enabled: true
-    ensureGatewayProxy: true
-    kongAdminUrl: "http://kong-admin.egov.svc.cluster.local:8001"
-    gatewayProxyUpstream: "kong-proxy.egov.svc.cluster.local"
-    gatewayProxyPort: 8000
-    namespaces:
-    - egov
-    - studio
-    - keycloak
-    - health
-    - crest
-postgres:
-  tag: "14"
 egov-user:
   heap: "-Xmx256m -Xms256m"
   memory_limits: 512Mi
@@ -788,16 +839,6 @@ redoc:
   images:
   - egovio/redoc:v1.0.5
   service_type: LoadBalancer
-nginx-ingress:
-  images:
-  - quay.io/kubernetes-ingress-controller/nginx-ingress-controller:0.26.1
-  replicas: 1
-  default-backend-service: "egov/nginx"
-  namespace: egov
-  cert-issuer: "letsencrypt-prod"
-  ssl-protocols: "TLSv1.2 TLSv1.3"
-  ssl-ciphers: "EECDH+CHACHA20:EECDH+AES"
-  ssl-ecdh-curve: "X25519:prime256v1:secp521r1:secp384r1"
 controller:
   config:
     proxy-read-timeout: "300"
@@ -891,125 +932,16 @@ user-otp:
   image:
     tag: "sandbox-d760d6b"
   logging-level: "DEBUG"
-pdf-v3:
-  image:
-    tag: dev-0abe325-8
-  egov-filestore-host: "http://filestore.egov:8080/filestore/v3/files"
-  localization-service-url: "http://localization.egov:8080"
-  initContainers:
-    dbMigration:
-      image:
-        tag: dev-0abe325-8
-license-certificate:
-  image:
-    repository: "egovio/license-certificate"
-    tag: dev-test-10e642c
-  domain: "https://test-lts.digit.org/"
-  tracing-export-enabled: "true"
-  metrics-export-enabled: "true"
-  keycloak-host: "https://test-lts.digit.org/keycloak"
-  keycloak-client-id: "auth-server"
-  metabase-host: "https://test-lts.digit.org/metabase"
-  master-tenant-schema: "BASETENANT"
-  idgen-host: "http://idgen.egov:8080"
-  workflow-host: "http://workflow.egov:8080"
-  calculator-host: "http://calculator:8080"
-  schema-registry-host: "http://schema-registry:8080"
-  filestore-host: "http://filestore.egov:8080"
-  mdms-host: "http://mdms-v2:8080"
-  billing-host: "http://billing.egov:8080"
-  boundary-host: "http://boundary.egov:8080"
-  individual-host: "http://individual.egov:8080"
-  notification-host: "http://notify:8080"
-  registry-host: "http://registry.egov:8080"
-  vc-service-host: "http://vc:8080"
-  pdf-service-host: "http://pdf-v3:8080"
-  localization-host: "http://localization.egov:8080"
-  certificate-workflow-payment-state: "PENDING_PAYMENT"
-  certificate-workflow-payment-action: "PAY_LICENSE_FEE"
-  certificate-workflow-terminal-success-state: "ISSUED"
-  certificate-workflow-terminal-failure-state: "REJECTED"
-  filestore-documentcategory-bycode-path: "/filestore/v3/document-categories/{docCode}"
-  filestore-documentcategory-path: "/filestore/v3/document-categories"
-  workflow-internal-host: "http://workflow.egov:8080"
-  billing-internal-host: "http://billing.egov:8080"
-  calculator-internal-host: "http://calculator:8080"
-  filestore-internal-host: "http://filestore.egov:8080"
-  pdf-service-internal-host: "http://pdf-v3:8080"
-  schema-registry-internal-host: "http://schema-registry:8080"
-  vc-service-internal-host: "http://vc:8080"
-  ui-access-control-host: "http://ui-access-control:8080"
-  employee-host: "http://employee.egov:8080"
-  spring-datasource-tomcat-max-active: 10
-  initContainers:
-    dbMigration:
-      image:
-        tag: dev-test-10e642c
-license-admin:
-  image:
-    tag: dev-test-2aaa09a
-  api-proxy-target: "http://kong-proxy.egov:8000"
-  vite-api-base-url: ""
-  vite-app-base-url: "https://test-lts.digit.org"
-  vite-api-proxy-target: "https://test-lts.digit.org"
-  vite-master-tenant-id: "BASETENANT"
-  vite-master-tenant-keycloak-client-id: "auth-server"
-  vite-keycloak-url: "https://test-lts.digit.org/keycloak"
-  vite-keycloak-client-id: "admin"
-  vite-filestore-document-module: "identity"
-  vite-boundary-filestore-document-module: "boundary"
-license-citizen:
-  image:
-    tag: dev-test-2aaa09a
-  api-proxy-target: "http://kong-proxy.egov:8000"
-  keycloak-url: "https://test-lts.digit.org/keycloak"
-  vite-api-base-url: ""
-  vite-api-proxy-target: "https://test-lts.digit.org"
-  vite-certificate-proxy-target: "https://test-lts.digit.org"
-  vite-schema-registry-proxy-target: "https://test-lts.digit.org"
-  vite-calculation-proxy-target: "https://test-lts.digit.org"
-  vite-tenant-id: "ESMAGICO401"
-  vite-filestore-document-module: "identity"
-  vite-keycloak-url: "https://test-lts.digit.org/keycloak"
-  vite-keycloak-realm: "ESMAGICO401"
-  vite-keycloak-client-id: "citizen"
-  vite-payment-callback-pause-ms: "7000"
-license-employee:
-  image:
-    tag: dev-test-2aaa09a
-  api-proxy-target: "http://kong-proxy.egov:8000"
-  keycloak-direct-url: "https://test-lts.digit.org/keycloak"
-  vite-tenant-id: "ESMAGICO401"
-  vite-api-proxy-target: "https://test-lts.digit.org"
-  vite-filestore-document-module: "identity"
-  vite-access-action-master: "ui-actions"
-  vite-keycloak-url: "https://test-lts.digit.org/keycloak"
-  vite-keycloak-direct-url: "https://test-lts.digit.org/keycloak"
-  vite-keycloak-realm: "ESMAGICO401"
-  vite-keycloak-client-id: "employee"
-license-validator:
-  image:
-    tag: dev-test-4a9964b
-  api-proxy-target: "http://kong-proxy.egov:8000"
-  vite-tenant-id: "ESMAGICO"
-  vite-api-proxy-target: "https://test-lts.digit.org"
-  vite-api-base-url: ""
-  vite-accounts-api-base-url: "/accounts"
-  vite-mdms-api-base-url: "/mdms-v2"
-  vite-localization-base-url: "/localization/v3"
-ui-access-control:
-  image:
-    tag: dev-test-0202fa8-2
 boundary-management:
-  chart-version: "3.1.2"
+  chart-version: "3.1.6"
   image:
     repository: "boundary-management"
-    tag: "dveleop-modulith-aara-4daf20f1-1"
+    tag: "master-3a58c5b"
   initContainers:
     dbMigration:
       image:
         repository: "boundary-management-db"
-        tag: "dveleop-modulith-aara-4daf20f1-1"
+        tag: "master-3a58c5b"
   logLevel: "debug"
   defaultLocale: "en_IN"
   filestoreModule: "boundary"
@@ -1030,7 +962,7 @@ localization-management:
     dbMigration:
       image:
         repository: "egovio/localization-management-db"
-        tag: "develop-modulith-fe7107f"
+        tag: "develop-modulith-c1f10f6"
   filestoreModule: "localization-management"
   batchSize: "100"
   maxRows: "50000"
@@ -1046,38 +978,10 @@ localization-management:
     limits:
       cpu: "1"
       memory: "2Gi"
-calculator:
-  image:
-    tag: dev-012afac-15
-  egov-billing-host: "http://billing.egov:8080"
-  cors-allowed-origins: "https://test-lts.digit.org/license/citizen, https://test-lts.digit.org/license/employee, https://test-lts.digit.org/license/admin"
-  initContainers:
-    dbMigration:
-      image:
-        tag: dev-012afac-15
-vc:
-  image:
-    tag: dev-c1dd782-2
-  localization-service-url: "http://localization.egov:8080"
-  initContainers:
-    dbMigration:
-      image:
-        tag: dev-c1dd782-2
-schema-registry:
-  image:
-    tag: dev-test-a2a564a-2
-  initContainers:
-    dbMigration:
-      image:
-        tag: dev-test-a2a564a-2
-walt:
-  image:
-    tag: "0.23.0"
-  tracing-enabled: "true"
 keycloak:
-  chart-version: "3.0.2"
+  chart-version: "3.1.2"
   image:
-    tag: keycloak-spi-custom-build-aardhya-2909f2d
+    tag: master-028d4a9
   otp-host: "http://otp.egov:8080/"
   events-listeners: "jboss-logging,register-citizen-listener"
   dbInit:
@@ -1094,10 +998,6 @@ vault:
   serverTelemetry:
     serviceMonitor:
       enabled: true
-metabase:
-  image:
-    tag: "v0.58.22"
-  db-host: "postgres.egov"
 rainmaker-pgr:
   notification-sms-enabled: "true"
   notification-email-enabled: "false"
@@ -1133,6 +1033,12 @@ egov-hrms:
   memory_limits: 512Mi
   java-args: -Dspring.profiles.active=monitoring
   employee-applink: "https://egov-demo.egovernments.org/employee/user/login"
+oauth2-proxy:
+  config:
+    configFile: |-
+      email_domains = [ "*" ]
+      github_org = "egovernments"
+      github_team = "digit-lts,esmagico,crest"
 kafka-config:
   topics: "egov.pgr.validated:1:1,egov.pgr.locationupdated:1:1,egov.pgr.workflowupdated:1:1,egov.pgr.saved:1:1,egov.pgr.indexing:1:1,egov.core.notification.email:1:1,egov.core.notification.sms:1:1,attendance-save-db:1:1,egov.employee:1:1,save-asset-db:1:1,update-asset-db:1:1,save-assetcategory-db:1:1,agreement-save-db:1:1,agreement-update-db:1:1,lams-workflow-start:1:1,lams-workflow-update:1:1,egov-common-holiday:1:1,egov.leaveopeningbalance-create:1:1,egov.leaveopeningbalance-update:1:1,egov-hr-leavetype:1:1,egov.leaveallotment-create:1:1,egov.leaveallotment-update:1:1,egov.designation-create:1:1,egov.designation-update:1:1,egov.position-create:1:1,egov.position-update:1:1,egov.egf.masters.validated.topic:1:1,egov.egf.masters.completed:1:1,egov.wcms.category-create:1:1,property-create-validated:1:1,property-create-tax-calculated:1:1,property-create-user-validated:1:1,property-create-workflow-started:1:1,property-create-workflow-updated:1:1,save-bill-db:1:1,update-bill-db:1:1,save-bill:1:1,update-bill:1:1,save-demand:1:1,update-demand:1:1,egov.collection.receipt-create:1:1,save-taxHeadMaster-db:1:1,update-taxHeadMaster:1:1,save-glCodeMaster-db:1:1,save-glCodeMaster:1:1,update-glCodeMaster-db:1:1,update-glCodeMaster:1:1,save-taxperiod-db:1:1,save-taxperiod:1:1,update-taxperiod-db:1:1,update-taxperiod:1:1,save-businessservicedetail-db:1:1,save-businessservicedetail:1:1,update-businessservicedetail-db:1:1,update-businessservicedetail:1:1,property-update-workflow-approved:1:1,property-update-user-validated:1:1,property-update-workflow-started:1:1,property-titletransfer-create-user-validated:1:1,property-titletransfer-update-user-validated:1:1,property-titletransfer-create-workflow-started:1:1,property-titletransfer-approved:1:1,property-titletransfer-workflow-updated:1:1,property-update-tax-calculated:1:1,property-update-validated:1:1,property-titletransfer-cretae-validated:1:1,property-titletransfer-update-validated:1:1,property-create-tax-generated:1:1,create-legacy-tradelicense-validated:1:1,egov.pgr.servicedefinition-create:1:1,demand-bill-update:1:1,egov.pgr.servicedefinition-update:1:1,egov-common-department-create:1:1,egov-common-department-update:1:1,egov.services.tl-services.create.legacy.tradelicense.validated:1:1,save-service-db:1:1,update-service-db:1:1,update-legacy-tradelicense-validated:1:1,tradelicense-validated:1:1,tradelicense-persisted:1:1,tradelicense-workflow-populated:1:1,demand-bill-update:1:1,egov.wcms.newconnection-create:1:1,egov.wcms.newconnection-update:1:1,update-newconn-workflow:1:1,initiated-newconn-workflow:1:1,works-offlinestatus-create-validated:1:1,works-offlinestatus-update-validated:1:1,works-contractor-create-validated:1:1,works-contractor-update-validated:1:1,works-letterofacceptance-create-validated:1:1,works-letterofacceptance-update-validated:1:1,works-measurementbook-create-update:1:1,works-revision-detailed-estimate-create-update:1:1,works-workorder-createupdate-validated:1:1,lcms-create-summon-validated:1:1,lcms-create-case:1:1,lcms-create-vakalatnama:1:1,lcms-parawisecomment-create:1:1,lcms-parawisecomment-update:1:1,lcms-assign-advocate:1:1,lcms-update-assign-advocate:1:1,lcms-advocate-create:1:1,lcms-advocate-update:1:1,advocate-payment-create:1:1,advocate-payment-update:1:1,lcms-opinion-create:1:1,lcms-opinion-update:1:1,legacy-case-create:1:1,legacy-hearing-create:1:1,legacy-case-voucher-create:1:1,legacy-case-advocate-create:1:1,lcms-hearingdetails-create:1:1,lcms-hearingdetails-update:1:1,lcms-notice-create:1:1,lcms-notice-update:1:1,lcms-register-create:1:1,lcms-register-update:1:1,lcms-evidence-create:1:1,lcms-evidence-update:1:1,lcms-agency-create:1:1,lcms-agency-update:1:1,lcms-personal-details-create:1:1,Lcms-event-create:1:1,lcms-create-summon-indexer:1:1,lcms-legacy-casecreate-indexer:1:1,works-abstract-estimate-createandupdate:1:1,works-detailed-estimate-createandupdate:1:1,works-revision-loa-create-update:1:1,works-sorrate-saveorupdate-validated:1:1,works-estimatetemplate-saveorupdate-validated:1:1,lcms-update-summon-validated:1:1,mdms.create.gitpushprocess:1:1,works-contractoradvance-saveorupdate-validated:1:1,works-qualitytesting-createandupdate:1:1,works-abstract-estimate-backupdate:1:1,works-detailedestimate-backupdate:1:1,works-abstract-estimate-backupdate-oncreate-detailedestimate:1:1,works-abstract-estimate-backupdate-oncancel-detailedestimate:1:1,works-detailedestimate-backupdate-oncreate-loa:1:1,works-detailedestimate-backupdate-oncancel-loa:1:1,swm-vehicleschedule-save-topic:1:1,works-projectcode-create:1:1,works-projectcode-update:1:1,works-masters-remarks-createandupdate:1:1,works-milestonetemplate-saveorupdate-validated:1:1,works-contractorbill-create-update:1:1,works-measurementbook-backupdate-for-billstatus:1:1,works-notice-createupdate-validated:1:1,works-milestone-saveorupdate-validated:1:1,works-trackmilestone-saveorupdate-validated:1:1,swm-shift-save-topic:1:1,swm-shift-update-topic:1:1,swm-shift-indexer-topic:1:1,works-letterofacceptance-backupdate-oncreate-workorder:1:1,works-letterofacceptance-backupdate-oncancel-workorder:1:1,works-loa-backupdate-oncreate-milestone:1:1,works-loa-backupdate-oncancel-milestone:1:1,works-loa-backupdate-oncreate-contractoradvance:1:1,works-loa-backupdate-oncancel-contractoradvance:1:1,works-loa-backupdate-onupdate-withallofflinestatusandworkorder:1:1,works-workorder-backupdate-oncreate-milestone:1:1,works-workorder-backupdate-oncancel-contractoradvance:1:1,works-loa-backupdate-onupdate-offlinestatus:1:1,works-workorder-backupdate-onupdate-offlinestatus:1:1,works-loa-backupdate-onupdate-withallofflinestatus:1:1,works-workorder-backupdate-onupdate-withallofflinestatus:1:1,works-loa-backupdate-oncreate-bill:1:1,works-loa-backupdate-oncancel-bill:1:1,works-loa-backupdate-oncreatemb:1:1,works-loa-backupdate-oncancelmb:1:1,works-loa-backupdate-oncreatembandnobill:1:1,works-loa-backupdate-oncreatembandbill:1:1,works-workorder-backupdate-oncreate-bill:1:1,works-workorder-backupdate-oncancel-bill:1:1,works-workorder-backupdate-oncreatembandnobill:1:1,works-workorder-backupdate-oncreatembandbill:1:1,egov.error:1:1,save-pt-property:1:1,update-pt-property:1:1,save-pt-billingslab:1:1,update-pt-billingslab:1:1,save-pg-txns:1:1,update-pg-txns:1:1,save-pg-txns-dump:1:1,update-pg-txns-dump:1:1,save-pt-drafts:1:1,update-pt-drafts:1:1,egov.collectionmasters.bankaccountservicemapping-create:1:1,bankaccountservicemapping-create:1:1,update-pt-property-index:1:1"
   zookeeper-connect: "zookeeper-v2.zookeeper-cluster:2181"
@@ -1390,6 +1296,11 @@ pgadmin:
   db-admin-username: "postgres"
   db-read-username: "readonly_user" # pg_read_all_data + default_transaction_read_only; pwd: cluster-configs.secrets.pgadmin.db-read-password
   maintenance-db-name: "postgres"
+  extraServers:
+  # aaradhya: SELECT/DELETE on public.eg_doc_metadata_v2, SELECT on filestore_schema,
+  # pg_read_all_stats (filestore migration fix); pwd: cluster-configs.secrets.pgadmin.db-aaradhya-password
+  - name: AARADHYA
+    username: aaradhya
 internal-gateway-scg:
   image:
     tag: "sandbox-tracer-2.9.1-3017689"
@@ -1413,13 +1324,13 @@ apportion:
       memory: "2Gi"
 mdms-v2:
   heap: "-Xmx350m -Xms128m"
-  chart-version: "3.1.3"
+  chart-version: "3.1.5"
   image:
-    tag: "master-13e4626"
+    tag: "master-028d4a9"
   initContainers:
     dbMigration:
       image:
-        tag: "master-13e4626"
+        tag: "master-028d4a9"
 pdf:
   image:
     tag: "pdf-service-90c5ad6"

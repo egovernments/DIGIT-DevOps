@@ -32,16 +32,19 @@ kargo:
     namespace: studio
 
   services:
-    # studio-develop-dev-<sha>-<build>: unlike every other studio repo the tag does
-    # not end at the sha, so the trailing -<build> counter is matched explicitly.
+    # digit-studio has two tag families:
+    #   - develop-<sha>: current builds, from DIGIT-Studio's own "Build — Code"
+    #     (frontend/web), which tags <branch>-<short-sha> like every other repo.
+    #   - studio-develop-dev-<sha>-<build>: legacy builds from DIGIT-Frontend's old
+    #     pipeline, with a trailing build counter. Kept so the tags already deployed
+    #     stay discoverable for rollback; drop this alternative once no stage runs one.
     - name: digit-studio
       namespace: studio
       freightCreationPolicy: Manual
       imageSelectionStrategy: NewestBuild
-      # digit-studio is the one repo whose tag does not end at the sha -- it
-      # carries a trailing build counter (studio-develop-dev-<sha>-<build>), so
-      # the plain sha anchor used by every other service matches nothing here.
-      extraAllowTags: '^studio-.*[0-9a-f]{7,}-[0-9]+$'
+      # Both alternatives are anchored at the end, so the per-arch children
+      # (-amd64 / -arm64) never match.
+      extraAllowTags: '^studio-.*[0-9a-f]{7,}-[0-9]+$|^develop-[0-9a-f]{7,}$'
       cacheByTag: true
       discoveryLimit: 50
       interval: 30m0s

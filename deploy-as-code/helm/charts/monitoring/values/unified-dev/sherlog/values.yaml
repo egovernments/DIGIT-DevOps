@@ -32,10 +32,11 @@
 # Until then the trigger pod waits (CreateContainerConfigError). Alertmanager
 # still sends Sherlog's alerts to the sherlog-trigger Service, which has no ready
 # pod, so AlertmanagerFailedToSendAlerts fires to the main receivers. Set the
-# three SOPS values (sherlog-model-key, sherlog-notify, sherlog-fixer-token)
-# before or with the merge. Issues can hold names or addresses from logs (no
-# pattern removes them), so use a private repository if possible. The fixer
-# (below) works on the same repository: it must also hold the code.
+# two SOPS values (sherlog-model-key, sherlog-notify) before or with the merge.
+# sherlog-fixer-token waits for the fixer (below, off). Issues can hold data
+# from logs that redaction does not find (free text), so use a private
+# repository inside the egovernments organisation. The fixer works on the same
+# repository: it must also hold the code.
 mode: live
 notifySecretName: sherlog-notify
 
@@ -98,6 +99,12 @@ persistence:
   # class "default", an Azure disk, on AKS).
   storageClass: ""
 
+# OFF for now (15 Dec 2026, privacy review of Sherlog for HCM data): the fixer
+# sends code and issue text to Anthropic, and must use an organisation account
+# with a data processing agreement, not a personal subscription token. To turn
+# it on: put a token or API key of that account in the SOPS value
+# cluster-configs.secrets.sherlog-fixer-token.token, then set enabled: true.
+#
 # The fixer: draft pull requests from approved Sherlog issues, made in this
 # cluster (Sherlog's Kubernetes guide, "Fixes in the cluster"). A collaborator
 # with write access adds the label sherlog-autofix to a Sherlog issue. The
@@ -124,7 +131,7 @@ persistence:
 # Isolation: the sherlog-fixer pod can reach only sherlog-fixer-proxy:4002 (and
 # DNS), by NetworkPolicy. That needs a policy engine (see networkPolicy below).
 fixer:
-  enabled: true
+  enabled: false
   modelTokenSecret:
     name: sherlog-fixer-token
     key: token

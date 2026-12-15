@@ -135,15 +135,31 @@ jobs:
           # Seed the Build-from-Branch dropdown from live branches (default first,
           # dependabot/* excluded); Setup's sync mode keeps it current afterwards.
           DEFAULT=$(gh api "repos/${GITHUB_REPOSITORY}" -q .default_branch)
-          ALLBR=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/branches" -q '.[].name' \
-                    | grep -vE '^dependabot/' | grep -v '^$')
+          # Newest-committed first, so the CAP below keeps the branches people are
+          # actually working on. The old alphabetical cut pushed every
+          # lowercase-named branch past the cap on repos with many branches,
+          # leaving them unpickable and so unbuildable. REST /branches cannot
+          # order, so pull each ref's commit date and sort on it here.
+          ALLBR=$(gh api --paginate graphql \
+                    -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" \
+                    -f query='query($owner:String!,$name:String!,$endCursor:String){
+                      repository(owner:$owner,name:$name){
+                        refs(refPrefix:"refs/heads/",first:100,after:$endCursor){
+                          nodes{name target{... on Commit{committedDate}}}
+                          pageInfo{hasNextPage,endCursor}
+                        }
+                      }
+                    }' -q '.data.repository.refs.nodes[] | "\(.target.committedDate // "")\t\(.name)"' \
+                    | awk -F'\t' '$1 != "" && $2 != "" && $2 !~ /^dependabot\//' \
+                    | sort -r | cut -f2-)
           # Pin permanent branches on top: default first, then develop if it exists.
           PINNED="$DEFAULT"
           if printf '%s\n' "$ALLBR" | grep -qxF develop && [ "$DEFAULT" != develop ]; then
             PINNED=$(printf '%s\ndevelop' "$DEFAULT")
           fi
           CAP=$(( 200 - $(printf '%s\n' "$PINNED" | grep -c .) ))
-          OTHERS=$(printf '%s\n' "$ALLBR" | grep -vxF "$DEFAULT" | grep -vxF develop | sort | head -n "$CAP")
+          # No re-sort: $ALLBR is already newest-first and that is the order CAP cuts on.
+          OTHERS=$(printf '%s\n' "$ALLBR" | grep -vxF "$DEFAULT" | grep -vxF develop | head -n "$CAP")
           BR=$(printf '%s\n%s\n' "$PINNED" "$OTHERS" | grep -v '^$')
           BR="$BR" yq -i '.["on"].workflow_dispatch.inputs.build_branch.options = (strenv(BR) | split("\n"))' "$WF"
           DEFAULT="$DEFAULT" yq -i '.["on"].workflow_dispatch.inputs.build_branch.default = strenv(DEFAULT)' "$WF"
@@ -195,15 +211,31 @@ jobs:
           DEFAULT=$(gh api "repos/${GITHUB_REPOSITORY}" -q .default_branch)
           # Live branches (dependabot/* excluded), default first; list is REPLACED
           # each run so deleted branches disappear from the picker.
-          ALLBR=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/branches" -q '.[].name' \
-                    | grep -vE '^dependabot/' | grep -v '^$')
+          # Newest-committed first, so the CAP below keeps the branches people are
+          # actually working on. The old alphabetical cut pushed every
+          # lowercase-named branch past the cap on repos with many branches,
+          # leaving them unpickable and so unbuildable. REST /branches cannot
+          # order, so pull each ref's commit date and sort on it here.
+          ALLBR=$(gh api --paginate graphql \
+                    -F owner="${GITHUB_REPOSITORY%/*}" -F name="${GITHUB_REPOSITORY#*/}" \
+                    -f query='query($owner:String!,$name:String!,$endCursor:String){
+                      repository(owner:$owner,name:$name){
+                        refs(refPrefix:"refs/heads/",first:100,after:$endCursor){
+                          nodes{name target{... on Commit{committedDate}}}
+                          pageInfo{hasNextPage,endCursor}
+                        }
+                      }
+                    }' -q '.data.repository.refs.nodes[] | "\(.target.committedDate // "")\t\(.name)"' \
+                    | awk -F'\t' '$1 != "" && $2 != "" && $2 !~ /^dependabot\//' \
+                    | sort -r | cut -f2-)
           # Pin permanent branches on top: default first, then develop if it exists.
           PINNED="$DEFAULT"
           if printf '%s\n' "$ALLBR" | grep -qxF develop && [ "$DEFAULT" != develop ]; then
             PINNED=$(printf '%s\ndevelop' "$DEFAULT")
           fi
           CAP=$(( 200 - $(printf '%s\n' "$PINNED" | grep -c .) ))
-          OTHERS=$(printf '%s\n' "$ALLBR" | grep -vxF "$DEFAULT" | grep -vxF develop | sort | head -n "$CAP")
+          # No re-sort: $ALLBR is already newest-first and that is the order CAP cuts on.
+          OTHERS=$(printf '%s\n' "$ALLBR" | grep -vxF "$DEFAULT" | grep -vxF develop | head -n "$CAP")
           BR=$(printf '%s\n%s\n' "$PINNED" "$OTHERS" | grep -v '^$')
           BR="$BR" yq -i '.["on"].workflow_dispatch.inputs.build_branch.options = (strenv(BR) | split("\n"))' "$WF"
           DEFAULT="$DEFAULT" yq -i '.["on"].workflow_dispatch.inputs.build_branch.default = strenv(DEFAULT)' "$WF"

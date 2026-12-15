@@ -108,6 +108,12 @@ cluster-configs:
       name: postgresql-18-read-db
       type: kubernetes.io/basic-auth
       namespace: [backbone-3-0]
+    # Login of studio-analytics (Studio's reporting schemas). Value in core-3.0-secrets.yaml; the
+    # same password as studio-3.0's studio-analytics-db.
+    postgresql-18-studio-analytics:
+      name: postgresql-18-studio-analytics-db
+      type: kubernetes.io/basic-auth
+      namespace: [backbone-3-0]
     # KRaft cluster id; value in core-3.0-secrets.yaml.
     kafka-kraft-cluster-id:
       name: kafka-kraft-cluster-id
@@ -529,13 +535,16 @@ postgresql-18: # In-cluster Postgres 18
       enabled: true
     enableSuperuserAccess: true
     superuserSecret: postgresql-18-superuser-db
-    # coredev needs REPLICATION so cdc-audit's Debezium can create its logical slot.
+    # coredev needs REPLICATION so cdc-audit's Debezium can create its logical slot, and CREATEROLE so
+    # Studio's onboarding can create each tenant's read-only BI role (bi_<TENANT>). From Postgres 16 on,
+    # CREATEROLE reaches only roles that coredev created itself, not the others in this list.
     # passwordSecret pins the existing password so CNPG does not reset it.
     roles:
     - name: coredev
       ensure: present
       login: true
       replication: true
+      createrole: true
       passwordSecret:
         name: postgresql-18-db
     # Read-only login for pgAdmin's postgresql-18 READ server: reads every table in
@@ -548,6 +557,14 @@ postgresql-18: # In-cluster Postgres 18
       - pg_read_all_data
       passwordSecret:
         name: postgresql-18-read-db
+    # studio-analytics' login: creates the <TENANT>_ANALYTICS schemas and owns what is in them. CNPG
+    # can't grant on a database, so once per environment, as the owner or a superuser:
+    # GRANT CREATE ON DATABASE coredb TO studio_analytics;
+    - name: studio_analytics
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgresql-18-studio-analytics-db
     initdb:
       # owner MUST equal the username in postgresql-18-db; initdb runs ONCE.
       database: coredb

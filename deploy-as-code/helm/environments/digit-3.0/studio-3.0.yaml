@@ -91,6 +91,7 @@ cluster-configs:
         public-service-init: "http://public-service-init.studio-3-0:8080/"
         studio-pdf-helper-service: "http://studio-pdf-helper-service.studio-3-0:8080/"
         service-request: "http://studio-service-request.studio-3-0:8080/"
+        studio-analytics: "http://studio-analytics.studio-3-0:8080/"
         # pdf-v3 (digitnxt/license-certificate), deployed in the lpms-3-0 module.
         pdf-service: "http://pdf-v3.lpms-3-0:8080/"
   secrets:
@@ -104,6 +105,11 @@ cluster-configs:
     studio-keycloak:
       namespace: [studio-3-0]
       name: studio-keycloak
+    # studio-analytics' own database login (role studio_analytics in core-3.0.yaml, postgresql-18), not
+    # the shared user: username, password. Same password as core's postgresql-18-studio-analytics.
+    studio-analytics-db:
+      namespace: [studio-3-0]
+      name: studio-analytics-db
     # Required by the studio-pdf-helper-service chart; unused on DIGIT 3.0 (no GitHub, no restart).
     github-config:
       namespace: [studio-3-0]
@@ -299,12 +305,24 @@ public-service-init:
         value: "https://digit-3.unified-qa.digit.org/keycloak"
       - name: ONBOARDING_ALLOWED_CLIENTS
         value: "employee,auth-server"
+      # Turns Studio analytics on: onboarding step 13 and the event for each published version. The BI
+      # login API stays closed (409 BI_HOST_NOT_SET): STUDIO_ANALYTICS_BI_HOST is left unset on QA until
+      # a BI read replica exists (only dev uses the primary, decision 8 of the architecture review).
+      - name: STUDIO_ANALYTICS_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: studio-analytics
   image:
     tag: studio-digit3-migration-f6c6446
   initContainers:
     dbMigration:
       image:
         tag: studio-digit3-migration-f6c6446
+# Per-tenant reporting schemas for BI tools. Only /studio-analytics/v1/ is public (the chart's route).
+studio-analytics:
+  chart-version: "3.0.0"
+  db-sslmode: disable
 studio-pdf:
   chart-version: "3.0.2"
   # The published chart reads old egov-service-host key names; the entries below (same env

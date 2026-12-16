@@ -342,6 +342,20 @@ egov-notification-sms:
     tag: sandbox-mobile-number-da1c7af
 egov-enc-service:
   mdmsV1SearchEndpoint: "/egov-mdms-service/v1/_search"
+  # JVM startup took ~270s at the 200m chart-default limit and the liveness probe
+  # (30s + 5 x 60s) killed it just before it came up: restart loop.
+  cpu_requests: "250m"
+  cpu_limits: "1"
+  healthChecks:
+    livenessProbe: |
+      httpGet:
+        path: "{{ .Values.healthChecks.livenessProbePath }}"
+        port: {{ default .Values.httpPort .Values.healthPort }}
+      initialDelaySeconds: 120
+      timeoutSeconds: 3
+      periodSeconds: 60
+      successThreshold: 1
+      failureThreshold: 5
   image:
     tag: master-1e8d2bb
   initContainers:

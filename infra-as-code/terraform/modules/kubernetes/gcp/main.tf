@@ -16,7 +16,7 @@ resource "google_container_cluster" "gke_cluster" {
   network    = var.vpc_id
   subnetwork = var.subnet_id
 
-  min_master_version = var.k8s_version
+  min_master_version  = var.k8s_version
   deletion_protection = false
   resource_labels     = var.cluster_resource_labels
 
@@ -64,9 +64,9 @@ resource "google_container_cluster" "gke_cluster" {
 # var.node_service_account is set; changing it recreates the node pool.
 #trivy:ignore:GCP-0050
 resource "google_container_node_pool" "primary_nodes" {
-  name       = "${var.cluster_name}-node-pool"
-  cluster    = google_container_cluster.gke_cluster.name
-  location   = var.zone
+  name     = "${var.cluster_name}-node-pool"
+  cluster  = google_container_cluster.gke_cluster.name
+  location = var.zone
 
   version = var.k8s_version
 
@@ -76,14 +76,14 @@ resource "google_container_node_pool" "primary_nodes" {
   }
 
   node_config {
-    machine_type = var.node_machine_type
-    service_account = var.node_service_account # null = Compute Engine default SA
-    oauth_scopes = ["https://www.googleapis.com/auth/cloud-platform"]
-    tags         = ["${var.cluster_name}-gke-node"]
+    machine_type      = var.node_machine_type
+    service_account   = var.node_service_account # null = Compute Engine default SA
+    oauth_scopes      = ["https://www.googleapis.com/auth/cloud-platform"]
+    tags              = ["${var.cluster_name}-gke-node"]
     image_type        = "COS_CONTAINERD"
     disk_type         = var.node_disk_type
     boot_disk_kms_key = var.boot_disk_kms_key
-    disk_size_gb = var.node_disk_size_gb
+    disk_size_gb      = var.node_disk_size_gb
     workload_metadata_config {
       mode = "GKE_METADATA"
     }

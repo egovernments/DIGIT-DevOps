@@ -1,17 +1,21 @@
-# DIGIT Studio on unified-sandbox. Its own env file (deployment.apps + value blocks +
-# cluster-configs), deployed by the unified-sandbox-studio-apps ApplicationSet into egov,
-# beside core. Secret VALUES live in studio-secrets.yaml (SOPS); this file names the Secrets
-# and their namespaces. Kargo project unified-sandbox-studio promotes <service>.image.tag /
-# .chart-version here. Studio reads the shared egov-config / egov-service-host (core hosts)
-# already rendered in egov; its two studio-specific refs (db schema, pdf host) are set inline
-# so nothing studio has to be added to the shared cluster-configs.
+# DIGIT Studio on unified-sandbox: its own env file for the unified-sandbox-studio Kargo project.
+# Deployed by the unified-sandbox-studio-apps ApplicationSet into egov, beside core. Pointed at
+# core in egov (shared egov-config / egov-service-host), pdf-v3 in lpms, the sandbox RDS (schema
+# studio) and Keycloak at try.digit.org. Secret VALUES live in studio-secrets.yaml (SOPS); this
+# file only names the Secrets and their namespaces. Kargo promotes <service>.image.tag /
+# .chart-version here.
+
+# ==========================================================================
+#  DEPLOYMENT
+#  ApplicationSet app list: one Application per app with a chart-version
+# ==========================================================================
 deployment:
   repoURL: https://github.com/egovernments/DIGIT-DevOps.git
   revision: unified-sandbox
   apps:
     # Renders studio's own Secrets (studio-keycloak, github-config) into egov from
-    # studio-secrets.yaml. Separate release from the core cluster-configs (which lives in
-    # backbone); only Secret names, so no overlap with the core configmaps/secrets.
+    # studio-secrets.yaml. Separate release from the core cluster-configs (in backbone); only
+    # Secret names, so no overlap with the core configmaps/secrets.
     studio-cluster-configs:
       project: studio
       namespace: egov
@@ -47,33 +51,51 @@ deployment:
       namespace: egov
       chartRepo: https://helm.digit.org/digit3/studio
 
+# ==========================================================================
+#  GLOBAL
+# ==========================================================================
 global:
-  domain: try.digit.org
+  # services run image.tag (not the chart's appVersion), so Kargo image promotions deploy
   mode: dev
   containerRegistry: egovio
+  # The core host, not a studio-only host: the Studio UI has no API host setting
+  # (globalConfigsStudioLTS.js) and calls the platform (/keycloak, /mdms-v2, ...) and Studio's own
+  # APIs on the origin it is served from, so it must be served from the host the platform is on.
+  domain: try.digit.org
 
-# Studio's own cluster-configs (Secrets only). chart reads the `cluster-configs:` key; the
-# `studio-cluster-configs:` block below just carries chart-version for the ApplicationSet.
+# ==========================================================================
+#  CLUSTER-CONFIGS
+#  Studio's own Secrets only, in egov; studio reads the shared egov-config /
+#  egov-service-host (core hosts) that core already renders in egov.
+# ==========================================================================
 cluster-configs:
-  chart-version: 3.2.2
+  chart-version: "3.2.2"
   namespaces:
     create: false
   secrets:
-    # Keycloak client (studio-service), read by public-service/public-service-init.
-    studio-keycloak: {namespace: [egov]}
+    # Keycloak client (studio-service), read by public-service / public-service-init.
+    studio-keycloak:
+      namespace: [egov]
     # Required by the studio-pdf-helper-service chart; unused on DIGIT 3.0.
-    github-config: {namespace: [egov]}
+    github-config:
+      namespace: [egov]
 
+# chart reads the `cluster-configs:` key above; this block only carries chart-version for the
+# ApplicationSet (the studio-cluster-configs Application).
 studio-cluster-configs:
-  chart-version: 3.2.2
+  chart-version: "3.2.2"
 
-# ── studio services (helm.digit.org/digit3/studio) ──
-# Adapted from digit-3.0/studio-3.0.yaml for sandbox: core hosts via the shared egov-service-host
-# (already in egov), pdf -> pdf-v3.lpms, db schema studio on the sandbox RDS, filestore images
-# from S3, keycloak at try.digit.org. Image tags = studio-digit3-migration builds; Kargo promotes.
+# ==========================================================================
+#  STUDIO SERVICES (published charts helm.digit.org/digit3/studio)
+#  Adapted from digit-3.0/studio-3.0.yaml for sandbox: core hosts via the shared
+#  egov-service-host (already in egov), pdf -> pdf-v3.lpms, db schema studio on the sandbox
+#  RDS, filestore images from S3, keycloak at try.digit.org. Image tags = studio-digit3-migration
+#  builds; Kargo (unified-sandbox-studio) promotes newer ones.
+# ==========================================================================
 digit-studio:
   chart-version: "3.0.2"
   namespace: egov
+  # The UI's runtime config, injected into index.html by nginx.
   jsInjection:
     subFilter: |
       sub_filter  '<head>' '<head> <script src=https://egov-dev-assets.s3.ap-south-1.amazonaws.com/analytics/analytics.js type=text/javascript async></script> <script src=https://egov-dev-assets.s3.ap-south-1.amazonaws.com/globalConfigsStudioLTS.js type=text/javascript></script> <script type=text/javascript>(function(){var get=window.globalConfigs.getConfig;window.globalConfigs.getConfig=function(key){return key==="KEYCLOAK_URL"?window.location.origin+"/keycloak":get(key);};})();</script> ';
@@ -89,6 +111,7 @@ digit-studio:
       memory: "100Mi"
   image:
     tag: studio-keycloak-ui-248b334-2242
+
 public-service:
   chart-version: "3.0.3"
   namespace: egov
@@ -150,6 +173,7 @@ public-service:
     dbMigration:
       image:
         tag: studio-digit3-migration-9c54817
+
 public-service-init:
   chart-version: "3.0.2"
   namespace: egov
@@ -230,6 +254,7 @@ public-service-init:
     dbMigration:
       image:
         tag: studio-digit3-migration-6c51f93
+
 studio-pdf:
   chart-version: "3.0.2"
   namespace: egov
@@ -270,6 +295,7 @@ studio-pdf:
       memory: "256Mi"
   image:
     tag: studio-digit3-migration-bb034bb
+
 studio-pdf-helper-service:
   chart-version: "3.0.1"
   namespace: egov
@@ -297,6 +323,7 @@ studio-pdf-helper-service:
     dbMigration:
       image:
         tag: studio-digit3-migration-1d58fef
+
 studio-calculator-service:
   chart-version: "3.0.0"
   namespace: egov
@@ -315,6 +342,7 @@ studio-calculator-service:
       memory: "256Mi"
   image:
     tag: studio-digit3-migration-8f35f13
+
 studio-service-request:
   chart-version: "3.0.1"
   namespace: egov

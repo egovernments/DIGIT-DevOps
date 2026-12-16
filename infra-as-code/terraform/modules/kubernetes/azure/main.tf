@@ -11,18 +11,21 @@ resource "azurerm_kubernetes_cluster" "aks" {
   oidc_issuer_enabled       = true
   workload_identity_enabled = true
 
-  # Always-on SYSTEM node pool (small: 2 vCPU / 4 GiB by default).
-  # AKS requires at least one System node running at all times to host kube-system
-  # pods (CoreDNS, metrics-server, etc.), so this pool is NEVER scaled to zero.
+  # Always-on combined SYSTEM + CI node pool. AKS requires at least one System
+  # node running at all times to host kube-system pods (CoreDNS, metrics-server,
+  # etc.), so this pool is NEVER scaled to zero. The GitHub Actions (ARC) runner
+  # pods also run here (nodeSelector agentpool=systemci), so a single always-on
+  # node carries both the system pods and CI -- no separate pool. Sized larger
+  # than a plain system pool (4 vCPU / 16 GiB) to leave room for CI runners.
   default_node_pool {
-    name                        = "systempool"
+    name                        = "systemci"
     node_count                  = var.system_node_count
     max_pods                    = 100
     vm_size                     = var.system_vm_size
     orchestrator_version        = var.kubernetes_version
     vnet_subnet_id              = var.vnet_subnet_id
     node_public_ip_enabled      = false
-    temporary_name_for_rotation = "tempsyspool"
+    temporary_name_for_rotation = "tempsystemci"
     os_disk_size_gb             = var.os_disk_size_gb
 
     # Pinned to the live AKS defaults so Terraform does not churn this block to

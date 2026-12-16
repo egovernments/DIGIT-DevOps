@@ -102,7 +102,8 @@ module "kubernetes" {
   os_disk_size_gb    = var.os_disk_size_gb
   kubernetes_version = var.kubernetes_version
 
-  # Small always-on System pool (default_node_pool)
+  # Always-on combined System + CI pool (default_node_pool). Hosts kube-system
+  # and the GitHub Actions (ARC) runner pods on one always-on node.
   system_vm_size    = var.system_vm_size
   system_node_count = var.system_node_count
 

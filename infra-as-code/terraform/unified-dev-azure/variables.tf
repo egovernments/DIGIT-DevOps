@@ -116,12 +116,12 @@ variable "postgres_address_prefixes" {
 
 # ---- Node pools ----
 variable "system_vm_size" {
-  description = "VM size for the small always-on System node pool (default_node_pool)"
-  default     = "Standard_B2s" # 2 vCPU, 4 GiB
+  description = "VM size for the always-on combined System + CI node pool (default_node_pool). Hosts kube-system AND the ARC runner pods, so sized 4 vCPU / 16 GiB rather than a bare system-pool B2s."
+  default     = "Standard_D4s_v3" # 4 vCPU, 16 GiB
 }
 
 variable "system_node_count" {
-  description = "Number of nodes in the always-on System node pool"
+  description = "Number of nodes in the always-on combined System + CI pool. 1 for now; raise it (or add autoscaling) if CI concurrency grows."
   default     = 1
 }
 

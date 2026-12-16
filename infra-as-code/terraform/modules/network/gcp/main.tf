@@ -76,8 +76,8 @@ resource "google_service_networking_connection" "private_vpc_connection" {
 resource "null_resource" "force_delete_peering" {
   triggers = {
     run_cleanup = var.force_peering_cleanup ? timestamp() : "no-op"
-    vpc_name   = var.vpc_name
-    project_id = var.project_id
+    vpc_name    = var.vpc_name
+    project_id  = var.project_id
   }
 
   provisioner "local-exec" {

@@ -1,0 +1,106 @@
+# PR checks for the shared Terraform modules in infra-as-code/terraform/modules.
+#
+# Runs on every PR that touches a covered module, one job per cloud:
+#   fmt -check → init (no backend) → validate → tflint → terraform test
+#
+# The tests use mocked providers (tests/*.tftest.hcl), so this workflow needs no
+# cloud credentials and creates nothing. It never runs plan/apply against the
+# live unified-dev environment.
+#
+# Covers every module under infra-as-code/terraform/modules on this branch.
+# To add a module, add it to the matrix below with a tests/ folder next to it.
+# Mirrors the master-branch workflow from PR #6299.
+name: Terraform · module checks
+
+on:
+  pull_request:
+    paths:
+      - infra-as-code/terraform/modules/**
+      - infra-as-code/terraform/.tflint.hcl
+      - .github/workflows/terraform-modules-ci.yml
+  push:
+    branches: [unified-dev]
+    paths:
+      - infra-as-code/terraform/modules/**
+      - infra-as-code/terraform/.tflint.hcl
+      - .github/workflows/terraform-modules-ci.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-modules-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Mocked tests need >= 1.7. Same version as the master-branch workflow.
+  TF_VERSION: "1.11.4"
+  TFLINT_VERSION: "v0.66.0"
+  TF_PLUGIN_CACHE_DIR: ${{ github.workspace }}/.terraform.d/plugin-cache
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  check:
+    name: ${{ matrix.module }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - db/aws
+          - db/azure
+          - db/gcp
+          - kubernetes/azure
+          - kubernetes/gcp
+          - network/aws
+          - network/gcp
+          - scheduling/azure
+    defaults:
+      run:
+        working-directory: infra-as-code/terraform/modules/${{ matrix.module }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: Create plugin cache dir
+        run: mkdir -p "$TF_PLUGIN_CACHE_DIR"
+
+      - name: Cache Terraform providers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.TF_PLUGIN_CACHE_DIR }}
+          key: tf-providers-${{ runner.os }}-${{ matrix.module }}-${{ hashFiles(format('infra-as-code/terraform/modules/{0}/versions.tf', matrix.module)) }}
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff
+
+      - name: terraform init
+        run: terraform init -backend=false -input=false
+
+      - name: terraform validate
+        run: terraform validate
+
+      - name: Set up TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+
+      - name: tflint
+        env:
+          # Avoids GitHub API rate limits when tflint downloads its plugins.
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          config="$GITHUB_WORKSPACE/infra-as-code/terraform/.tflint.hcl"
+          tflint --init --config "$config"
+          tflint --config "$config" --format compact
+
+      - name: terraform test
+        run: terraform test

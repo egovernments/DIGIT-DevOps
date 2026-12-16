@@ -15,5 +15,6 @@ output "db_username" {
 }
 
 output "db_password" {
-  value = google_sql_user.postgres_admin.password
+  value     = google_sql_user.postgres_admin.password
+  sensitive = true
 }

@@ -38,8 +38,8 @@ resource "google_sql_user" "postgres_admin" {
 }
 
 resource "time_sleep" "wait_for_db" {
-  depends_on = [google_sql_user.postgres_admin]
-  create_duration = "10s"
+  depends_on       = [google_sql_user.postgres_admin]
+  create_duration  = "10s"
   destroy_duration = "10s"
 }
 

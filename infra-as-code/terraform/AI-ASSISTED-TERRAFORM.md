@@ -36,6 +36,8 @@ Three pieces live in the repo:
    ```
 3. That's it. The skill is picked up from `.claude/skills/` automatically, and nothing needs installing.
 
+The skill, `CLAUDE.md` and this guide are on **`master`** and **`unified-dev`**. Each branch's `infra-as-code/terraform/CLAUDE.md` describes that branch's layout, so check out the branch you are changing before starting `claude`.
+
 Check it is loaded: type `/terraform-skill`, or ask *"Which skills do you have for Terraform?"*. If it is missing, make sure you started `claude` inside the repo, on a branch that contains `.claude/skills/terraform-skill`.
 
 > Don't also install the plugin version (`/plugin install terraform-skill@antonbabenko`). You would get two copies, possibly at different versions. The repo copy is the one we review and pin.
@@ -144,7 +146,7 @@ PR touching infra-as-code/terraform/modules/**
 
 ## 6. What it can't do
 
-- **It doesn't see the real cloud.** Mocked tests and `plan` won't detect an existing database with the same name or an overlapping CIDR range. Those fail at `apply`. One-click checks the Azure Postgres name up front, and nothing checks CIDR overlaps yet.
+- **It doesn't see the real cloud.** Mocked tests and `plan` won't detect an existing database with the same name or an overlapping CIDR range. Those fail at `apply`. On master, one-click checks the Azure Postgres name up front. Nothing checks CIDR overlaps yet.
 - **Mocks prove our logic, not provider behaviour.** A green test doesn't guarantee the cloud accepts the values.
 - **It can be wrong.** Treat its output like a colleague's PR: review the diff and run the plan.
 

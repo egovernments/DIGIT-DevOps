@@ -1,0 +1,355 @@
+# DIGIT Studio on unified-sandbox. Its own env file (deployment.apps + value blocks +
+# cluster-configs), deployed by the unified-sandbox-studio-apps ApplicationSet into egov,
+# beside core. Secret VALUES live in studio-secrets.yaml (SOPS); this file names the Secrets
+# and their namespaces. Kargo project unified-sandbox-studio promotes <service>.image.tag /
+# .chart-version here. Studio reads the shared egov-config / egov-service-host (core hosts)
+# already rendered in egov; its two studio-specific refs (db schema, pdf host) are set inline
+# so nothing studio has to be added to the shared cluster-configs.
+deployment:
+  repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+  revision: unified-sandbox
+  apps:
+    # Renders studio's own Secrets (studio-keycloak, github-config) into egov from
+    # studio-secrets.yaml. Separate release from the core cluster-configs (which lives in
+    # backbone); only Secret names, so no overlap with the core configmaps/secrets.
+    studio-cluster-configs:
+      project: studio
+      namespace: egov
+      chart: cluster-configs
+      releaseName: studio-cluster-configs
+      chartRepo: https://helm.digit.org/digit3/cluster-configs
+    digit-studio:
+      project: studio
+      namespace: egov
+      chartRepo: https://helm.digit.org/digit3/studio
+    public-service:
+      project: studio
+      namespace: egov
+      chartRepo: https://helm.digit.org/digit3/studio
+    public-service-init:
+      project: studio
+      namespace: egov
+      chartRepo: https://helm.digit.org/digit3/studio
+    studio-calculator-service:
+      project: studio
+      namespace: egov
+      chartRepo: https://helm.digit.org/digit3/studio
+    studio-pdf:
+      project: studio
+      namespace: egov
+      chartRepo: https://helm.digit.org/digit3/studio
+    studio-pdf-helper-service:
+      project: studio
+      namespace: egov
+      chartRepo: https://helm.digit.org/digit3/studio
+    studio-service-request:
+      project: studio
+      namespace: egov
+      chartRepo: https://helm.digit.org/digit3/studio
+
+global:
+  domain: try.digit.org
+  mode: dev
+  containerRegistry: egovio
+
+# Studio's own cluster-configs (Secrets only). chart reads the `cluster-configs:` key; the
+# `studio-cluster-configs:` block below just carries chart-version for the ApplicationSet.
+cluster-configs:
+  chart-version: 3.2.2
+  namespaces:
+    create: false
+  secrets:
+    # Keycloak client (studio-service), read by public-service/public-service-init.
+    studio-keycloak: {namespace: [egov]}
+    # Required by the studio-pdf-helper-service chart; unused on DIGIT 3.0.
+    github-config: {namespace: [egov]}
+
+studio-cluster-configs:
+  chart-version: 3.2.2
+
+# ── studio services (helm.digit.org/digit3/studio) ──
+# Adapted from digit-3.0/studio-3.0.yaml for sandbox: core hosts via the shared egov-service-host
+# (already in egov), pdf -> pdf-v3.lpms, db schema studio on the sandbox RDS, filestore images
+# from S3, keycloak at try.digit.org. Image tags = studio-digit3-migration builds; Kargo promotes.
+digit-studio:
+  chart-version: "3.0.2"
+  namespace: egov
+  jsInjection:
+    subFilter: |
+      sub_filter  '<head>' '<head> <script src=https://egov-dev-assets.s3.ap-south-1.amazonaws.com/analytics/analytics.js type=text/javascript async></script> <script src=https://egov-dev-assets.s3.ap-south-1.amazonaws.com/globalConfigsStudioLTS.js type=text/javascript></script> <script type=text/javascript>(function(){var get=window.globalConfigs.getConfig;window.globalConfigs.getConfig=function(key){return key==="KEYCLOAK_URL"?window.location.origin+"/keycloak":get(key);};})();</script> ';
+  ingress:
+    additionalAnnotations: |
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+  resources: |
+    limits:
+      cpu: "100m"
+      memory: "256Mi"
+    requests:
+      cpu: "30m"
+      memory: "100Mi"
+  image:
+    tag: studio-keycloak-ui-248b334-2242
+public-service:
+  chart-version: "3.0.3"
+  namespace: egov
+  db-sslmode: require
+  replicas: 1
+  heap: '-Xmx256m -Xms118m'
+  memory_limits: 512Mi
+  mdms-search-enpoint: "mdms-v2/v1/_search"
+  mdms-search-v2-endpoint: "mdms-v2/v2"
+  mdms-v2-search-endpoint: "mdms-v2/v2"
+  mdms-v2-create-endpoint: "mdms-v2/v2/_create"
+  mdms-service-host: "http://mdms-v2.egov:8080/"
+  mdms-v2-update-endpoint: "mdms-v2/v2/_update"
+  auto-escalation-system-user-uuid: "069bcd98-8ee2-4a60-9a44-9716da096527"
+  tenant-migration-enabled: true
+  keycloak-client-secret:
+    name: studio-keycloak
+    key: client-secret
+  extraEnv:
+    app: |
+      - name: NOTIFY_BASE_URL
+        value: "http://notify.egov:8080/"
+      - name: INBOX_ITEM_TOPIC
+        value: "inbox-item-upsert"
+      - name: WORKFLOW_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: workflow
+      - name: BOUNDARY_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: boundary
+      - name: BILLING_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: billing
+      - name: IDGEN_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: idgen
+      - name: LOCALIZATION_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: localization
+      - name: STUDIO_KEYCLOAK_REALM_SECRET_KEY
+        valueFrom:
+          secretKeyRef:
+            name: studio-keycloak
+            key: realm-secret-key
+            optional: true
+  image:
+    tag: studio-digit3-migration-9c54817
+  initContainers:
+    dbMigration:
+      image:
+        tag: studio-digit3-migration-9c54817
+public-service-init:
+  chart-version: "3.0.2"
+  namespace: egov
+  db-sslmode: require
+  replicas: 1
+  heap: '-Xmx256m -Xms118m'
+  memory_limits: 512Mi
+  mdms-search-enpoint: "mdms-v2/v1/_search"
+  mdms-search-v2-endpoint: "mdms-v2/v2"
+  mdms-v2-search-endpoint: "mdms-v2/v2/_search"
+  mdms-v2-create-endpoint: "mdms-v2/v2/_create"
+  mdms-service-host: "http://mdms-v2.egov:8080/"
+  mdms-v2-update-endpoint: "mdms-v2/v2/_update"
+  tenant-migration-enabled: true
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: protected
+      gateway/open-paths: "~/public-service-init/v1/onboarding/_onboard-tenant$ (POST),~/public-service-init/v1/onboarding/_status$ (GET)"
+  keycloak-client-secret:
+    name: studio-keycloak
+    key: client-secret
+  extraEnv:
+    app: |
+      - name: WORKFLOW_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: workflow
+      - name: BILLING_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: billing
+      - name: IDGEN_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: idgen
+      - name: LOCALIZATION_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: localization
+      - name: DIGIT3_ACCOUNT_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: account
+      - name: DIGIT3_FILESTORE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: filestore
+      - name: NOTIFY_BASE_URL
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: notify
+      - name: EGOV_PDF_HOST
+        value: "http://pdf-v3.lpms:8080"
+      - name: ONBOARDING_UI_S3BUCKET
+        value: "egov-dev-assets"
+      - name: ONBOARDING_UI_MDMS_CONTEXT_PATH
+        value: "mdms-v2"
+      - name: STUDIO_KEYCLOAK_REALM_SECRET_KEY
+        valueFrom:
+          secretKeyRef:
+            name: studio-keycloak
+            key: realm-secret-key
+            optional: true
+      - name: KEYCLOAK_PUBLIC_BASE_URL
+        value: "https://try.digit.org/keycloak"
+      - name: ONBOARDING_ALLOWED_CLIENTS
+        value: "employee,auth-server"
+  image:
+    tag: studio-digit3-migration-6c51f93
+  initContainers:
+    dbMigration:
+      image:
+        tag: studio-digit3-migration-6c51f93
+studio-pdf:
+  chart-version: "3.0.2"
+  namespace: egov
+  extraEnv:
+    app: |
+      - name: EGOV_FILESTORE_SERVICE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: filestore
+      - name: EGOV_LOCALIZATION_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: localization
+      - name: EGOV_BILLING_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: billing
+      - name: EGOV_MDMS_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: mdms-v2
+      - name: EGOV_USER_HOST
+        value: ""
+      - name: EGOV_WORKFLOW_HOST
+        value: ""
+      - name: EGOV_COLLECTION_HOST
+        value: ""
+  resources: |
+    limits:
+      cpu: "100m"
+      memory: "512Mi"
+    requests:
+      cpu: "50m"
+      memory: "256Mi"
+  image:
+    tag: studio-digit3-migration-bb034bb
+studio-pdf-helper-service:
+  chart-version: "3.0.1"
+  namespace: egov
+  db-sslmode: require
+  extraEnv:
+    app: |
+      - name: EGOV_PDF_HOST
+        value: "http://pdf-v3.lpms:8080"
+      - name: PDF_IMAGE_HOSTS
+        value: "s3.ap-south-1.amazonaws.com"
+      - name: KUBE_API_URL
+        value: ""
+      - name: KUBE_TOKEN
+        value: ""
+  resources: |
+    limits:
+      cpu: "100m"
+      memory: "512Mi"
+    requests:
+      cpu: "50m"
+      memory: "256Mi"
+  image:
+    tag: studio-digit3-migration-1d58fef
+  initContainers:
+    dbMigration:
+      image:
+        tag: studio-digit3-migration-1d58fef
+studio-calculator-service:
+  chart-version: "3.0.0"
+  namespace: egov
+  replicas: 1
+  memory_limits: 256Mi
+  healthChecks:
+    enabled: true
+    livenessProbePath: "/v1/health"
+    readinessProbePath: "/v1/health"
+  resources: |
+    limits:
+      cpu: "200m"
+      memory: "512Mi"
+    requests:
+      cpu: "50m"
+      memory: "256Mi"
+  image:
+    tag: studio-digit3-migration-8f35f13
+studio-service-request:
+  chart-version: "3.0.1"
+  namespace: egov
+  mdmsV1SearchEndpoint: "/mdms-v2/v1/_search"
+  extraEnv:
+    app: |
+      - name: SPRING_DATASOURCE_URL
+        value: "jdbc:postgresql://unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com:5432/postgres?currentSchema=studio"
+      - name: TENANT_MIGRATION_ENABLED
+        value: "true"
+      - name: EGOV_MDMS_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: mdms-v2
+      - name: EGOV_IDGEN_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: idgen
+      - name: EGOV_LOCALIZATION_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: localization
+  healthChecks:
+    enabled: true
+    livenessProbePath: "/health/liveness"
+    readinessProbePath: "/health/readiness"
+  image:
+    tag: studio-digit3-migration-4474490
+  initContainers:
+    dbMigration:
+      image:
+        tag: studio-digit3-migration-4474490
+  heap: "-Xmx320m -Xms256m"
+  memory_limits: "512Mi"
+  cpu_limits: "200m"

@@ -179,6 +179,10 @@ deployment:
       project: lpms
       namespace: lpms
       chartRepo: https://helm.digit.org/digit3/lpms
+    license-sandbox-backend:
+      project: lpms
+      namespace: lpms
+      chartRepo: https://helm.digit.org/digit3/lpms
     metabase:
       project: lpms
       namespace: lpms
@@ -229,6 +233,7 @@ cluster-configs:
     git-sync: {namespace: [egov]}
     license-certificate: {namespace: [lpms]}
     license-ui: {namespace: [lpms]}
+    license-sandbox-backend: {namespace: [lpms]}  # data: unified-sandbox-secrets.yaml
     lpms-agent: {namespace: [lpms]}
     metabase: {namespace: [lpms]}
     egov-metabase: {namespace: [lpms]}
@@ -992,6 +997,27 @@ license-sandbox:
   chart-version: '3.0.2'
   image:
     tag: 'v0.7.6'
+# LPMS sandbox backend (partner dashboard). Served at https://try.digit.org/sandbox, straight to
+# the pod (not through kong). No database; reads the account topics from Kafka (egov-config
+# kafka-brokers). Secret "license-sandbox-backend" (keys posthog-personal-api-key,
+# telemetry-server-mark, telemetry-instance-secret) is in unified-sandbox-secrets.yaml; the
+# PostHog project key comes from the existing Secret "posthog".
+license-sandbox-backend:
+  namespace: lpms
+  posthog-project-id: ''   # REQUIRED: the sandbox PostHog project id; the app does not start without it
+  keycloak-issuer-uri: https://try.digit.org/keycloak/realms/partner-dashboard
+  keycloak-client-id: partner-dashboard
+  partner-id: egov
+  instance-id: sandbox
+  environment: sandbox
+  headline-environment: sandbox
+  ingress:
+    additionalAnnotations: 'cert-manager.io/cluster-issuer: letsencrypt-prod
+
+'
+  chart-version: '3.0.0'
+  image:
+    tag: 'v0.7.0'
 # Own hostname (no /metabase rewrite snippet: snippets are disabled on the sandbox ingress-nginx).
 # DNS: metabase.try.digit.org -> the ingress-nginx load balancer.
 metabase:

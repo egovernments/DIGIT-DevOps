@@ -1,9 +1,10 @@
 # DIGIT Studio on unified-sandbox: its own env file for the unified-sandbox-studio Kargo project.
-# Deployed by the unified-sandbox-studio-apps ApplicationSet into egov, beside core. Pointed at
-# core in egov (shared egov-config / egov-service-host), pdf-v3 in lpms, the sandbox RDS (schema
-# studio) and Keycloak at try.digit.org. Secret VALUES live in studio-secrets.yaml (SOPS); this
-# file only names the Secrets and their namespaces. Kargo promotes <service>.image.tag /
-# .chart-version here.
+# Deployed by the unified-sandbox-studio-apps ApplicationSet into its own namespace `studio`,
+# with its own cluster-configs (egov-config + egov-service-host + Keycloak/github Secrets). Calls
+# core in egov and pdf-v3 in lpms cross-namespace; uses the sandbox RDS (schema studio) and
+# Keycloak at try.digit.org. The shared `db` secret and the `studio` namespace are provided by the
+# core cluster-configs (unified-sandbox.yaml). Secret VALUES live in studio-secrets.yaml (SOPS);
+# this file only names the Secrets. Kargo promotes <service>.image.tag / .chart-version here.
 
 # ==========================================================================
 #  DEPLOYMENT
@@ -13,48 +14,50 @@ deployment:
   repoURL: https://github.com/egovernments/DIGIT-DevOps.git
   revision: unified-sandbox
   apps:
-    # Renders studio's own Secrets (studio-keycloak, github-config) into egov from
-    # studio-secrets.yaml. Separate release from the core cluster-configs (in backbone); only
-    # Secret names, so no overlap with the core configmaps/secrets.
+    # Renders studio's own egov-config, egov-service-host and Secrets (studio-keycloak,
+    # github-config) into the studio namespace from this file + studio-secrets.yaml.
     studio-cluster-configs:
       project: studio
-      namespace: egov
+      namespace: studio
       chart: cluster-configs
       releaseName: studio-cluster-configs
       chartRepo: https://helm.digit.org/digit3/cluster-configs
     digit-studio:
       project: studio
-      namespace: egov
+      namespace: studio
       chartRepo: https://helm.digit.org/digit3/studio
     public-service:
       project: studio
-      namespace: egov
+      namespace: studio
       chartRepo: https://helm.digit.org/digit3/studio
     public-service-init:
       project: studio
-      namespace: egov
+      namespace: studio
       chartRepo: https://helm.digit.org/digit3/studio
     studio-calculator-service:
       project: studio
-      namespace: egov
+      namespace: studio
       chartRepo: https://helm.digit.org/digit3/studio
     studio-pdf:
       project: studio
-      namespace: egov
+      namespace: studio
       chartRepo: https://helm.digit.org/digit3/studio
     studio-pdf-helper-service:
       project: studio
-      namespace: egov
+      namespace: studio
       chartRepo: https://helm.digit.org/digit3/studio
     studio-service-request:
       project: studio
-      namespace: egov
+      namespace: studio
       chartRepo: https://helm.digit.org/digit3/studio
 
 # ==========================================================================
 #  GLOBAL
 # ==========================================================================
 global:
+  # First in the charts' namespace precedence, so every resource (incl. each chart's Ingress,
+  # whose ingress.namespace default is egov) lands in studio, not the chart-default egov.
+  namespace: studio
   # services run image.tag (not the chart's appVersion), so Kargo image promotions deploy
   mode: dev
   containerRegistry: egovio
@@ -65,20 +68,88 @@ global:
 
 # ==========================================================================
 #  CLUSTER-CONFIGS
-#  Studio's own Secrets only, in egov; studio reads the shared egov-config /
-#  egov-service-host (core hosts) that core already renders in egov.
+#  Studio's own config, service-host map and Secrets, all in the studio namespace.
+#  (The `db` secret and the namespace itself come from the core cluster-configs.)
 # ==========================================================================
 cluster-configs:
   chart-version: "3.2.2"
   namespaces:
     create: false
+  configmaps:
+    egov-config:
+      namespace: [studio]
+      data:
+        # Sandbox RDS (as core in egov): database postgres, SSL required. Studio's tables are in
+        # each tenant's schema (schema per tenant); studio-db-url's schema "studio" holds only what
+        # is not per tenant (Flyway history of services that keep it there).
+        db-host: unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com
+        db-name: postgres
+        db-port: "5432"
+        db-ssl-mode: require
+        db-url: jdbc:postgresql://unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com:5432/postgres
+        db-url-no-schema: jdbc:postgresql://unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com:5432/postgres
+        studio-db-url: jdbc:postgresql://unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com:5432/postgres?currentSchema=studio
+        studio-db-url-no-schema: jdbc:postgresql://unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com:5432/postgres
+        domain: "https://try.digit.org"
+        egov-services-fqdn-name: "https://try.digit.org/"
+        flyway-locations: "filesystem:/flyway/sql,filesystem:/flyway/seed,filesystem:/flyway/qa"
+        kafka-brokers: kafka-kraft-controller-headless.backbone:9092
+        redis-host: redis.backbone
+        redis-port: "6379"
+        redis-address: redis.backbone:6379
+        timezone: Asia/Kolkata
+        platform-tenant: default
+        # Keys the published common-3.1.x charts require (datasource/tomcat/otel).
+        server-tomcat-max-connections: "500"
+        server-tomcat-max-threads: "10"
+        server-tomcat-threads-max: "10"
+        db-pool-max-size: "10"
+        db-pool-min-idle: "2"
+        db-pool-connection-timeout-ms: "5000"
+        spring-datasource-tomcat-initialSize: "1"
+        spring-datasource-tomcat-max-active: "2"
+        spring-jpa-show-sql: "false"
+        otel-enabled: "false"
+        otel-exporter-otlp-endpoint: "http://open-telemetry-opentelemetry-collector.monitoring:4318"
+        otel-tracing-export-otlp-endpoint: "http://open-telemetry-opentelemetry-collector.monitoring:4318/v1/traces"
+        tracer-errors-provideexceptionindetails: "true"
+        # Read by the charts' 2.9 settings; no meaning on DIGIT 3.0 (flat tenants).
+        egov-state-level-tenant-id: "STUDIO"
+        state-level-tenantid-length: "1"
+        state-schema-index-position-tenantid: "0"
+        is-environment-central-instance: "false"
+    egov-service-host:
+      namespace: [studio]
+      data:
+        # core (egov)
+        account: "http://account.egov:8080/"
+        billing: "http://billing.egov:8080/"
+        boundary: "http://boundary.egov:8080/"
+        employee: "http://employee.egov:8080/"
+        filestore: "http://filestore.egov:8080/"
+        idgen: "http://idgen.egov:8080/"
+        individual: "http://individual.egov:8080/"
+        keycloak: "http://keycloak.egov:8080/"
+        localization: "http://localization.egov:8080/"
+        mdms-v2: "http://mdms-v2.egov:8080/"
+        notification: "http://notification.egov:8080/"
+        notify: "http://notify.egov:8080/"
+        otp: "http://otp.egov:8080/"
+        workflow: "http://workflow.egov:8080/"
+        # studio (this namespace)
+        public-service: "http://public-service.studio:8080/"
+        public-service-init: "http://public-service-init.studio:8080/"
+        studio-pdf-helper-service: "http://studio-pdf-helper-service.studio:8080/"
+        service-request: "http://studio-service-request.studio:8080/"
+        # pdf-v3 (digitnxt/license-certificate), deployed in the lpms module.
+        pdf-service: "http://pdf-v3.lpms:8080/"
   secrets:
     # Keycloak client (studio-service), read by public-service / public-service-init.
     studio-keycloak:
-      namespace: [egov]
+      namespace: [studio]
     # Required by the studio-pdf-helper-service chart; unused on DIGIT 3.0.
     github-config:
-      namespace: [egov]
+      namespace: [studio]
 
 # chart reads the `cluster-configs:` key above; this block only carries chart-version for the
 # ApplicationSet (the studio-cluster-configs Application).
@@ -87,14 +158,14 @@ studio-cluster-configs:
 
 # ==========================================================================
 #  STUDIO SERVICES (published charts helm.digit.org/digit3/studio)
-#  Adapted from digit-3.0/studio-3.0.yaml for sandbox: core hosts via the shared
-#  egov-service-host (already in egov), pdf -> pdf-v3.lpms, db schema studio on the sandbox
-#  RDS, filestore images from S3, keycloak at try.digit.org. Image tags = studio-digit3-migration
+#  Adapted from digit-3.0/studio-3.0.yaml for sandbox: core hosts via studio's own
+#  egov-service-host (core.egov), pdf -> pdf-v3.lpms, db schema studio on the sandbox RDS,
+#  filestore images from S3, keycloak at try.digit.org. Image tags = studio-digit3-migration
 #  builds; Kargo (unified-sandbox-studio) promotes newer ones.
 # ==========================================================================
 digit-studio:
   chart-version: "3.0.2"
-  namespace: egov
+  namespace: studio
   # The UI's runtime config, injected into index.html by nginx.
   jsInjection:
     subFilter: |
@@ -114,7 +185,7 @@ digit-studio:
 
 public-service:
   chart-version: "3.0.3"
-  namespace: egov
+  namespace: studio
   db-sslmode: require
   replicas: 1
   heap: '-Xmx256m -Xms118m'
@@ -176,7 +247,7 @@ public-service:
 
 public-service-init:
   chart-version: "3.0.2"
-  namespace: egov
+  namespace: studio
   db-sslmode: require
   replicas: 1
   heap: '-Xmx256m -Xms118m'
@@ -257,7 +328,7 @@ public-service-init:
 
 studio-pdf:
   chart-version: "3.0.2"
-  namespace: egov
+  namespace: studio
   extraEnv:
     app: |
       - name: EGOV_FILESTORE_SERVICE_HOST
@@ -298,7 +369,7 @@ studio-pdf:
 
 studio-pdf-helper-service:
   chart-version: "3.0.1"
-  namespace: egov
+  namespace: studio
   db-sslmode: require
   extraEnv:
     app: |
@@ -326,7 +397,7 @@ studio-pdf-helper-service:
 
 studio-calculator-service:
   chart-version: "3.0.0"
-  namespace: egov
+  namespace: studio
   replicas: 1
   memory_limits: 256Mi
   healthChecks:
@@ -345,7 +416,7 @@ studio-calculator-service:
 
 studio-service-request:
   chart-version: "3.0.1"
-  namespace: egov
+  namespace: studio
   mdmsV1SearchEndpoint: "/mdms-v2/v1/_search"
   extraEnv:
     app: |

@@ -1,8 +1,8 @@
 # DevOps Automation Hub
 
-A single Azure VM that hosts DevOps automations and alerting for our clusters. The first service is a **ChatOps bot** (name pending) that pauses cluster scale-down on request, from Slack now and WhatsApp later, with approval, an audit trail, and automatic resume.
+A single Azure VM that hosts DevOps automations and alerting for our clusters. The first service is **Saarthi**, a ChatOps bot that pauses cluster scale-down on request, from Slack now and WhatsApp later, with approval, an audit trail, and automatic resume.
 
-This directory holds **Phase 0**: the hub's foundation infrastructure. The bot code lands here in Phase 1.
+This directory holds **Phase 0**: the hub's foundation infrastructure. The Saarthi bot lives in [`applications/saarthi/`](../../../../applications/saarthi).
 
 ## Why this exists
 

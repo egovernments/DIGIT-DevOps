@@ -11,7 +11,13 @@ dict, or an empty dict when the chat is off. Fails the render on a bad setting.
 {{- define "sdip-analytics.chatProvider" -}}
 {{- $chat := .chat | default dict -}}
 {{- $out := dict -}}
-{{- if $chat.enabled -}}
+{{- /* Fail closed: only true (or "true") turns the chat on, and anything but
+       true/false stops the render, so a quoted "false" cannot enable it. */ -}}
+{{- $enabled := toString $chat.enabled -}}
+{{- if not (has $enabled (list "true" "false" "<nil>")) -}}
+{{- fail (printf "sdip-analytics.chat.enabled must be true or false, not %q" $enabled) -}}
+{{- end -}}
+{{- if eq $enabled "true" -}}
 {{- $defaults := dict
     "openai"     (dict "label" "OpenAI"        "baseUrl" "https://api.openai.com/v1"                                "model" "gpt-4.1-mini")
     "google"     (dict "label" "Google Gemini" "baseUrl" "https://generativelanguage.googleapis.com/v1beta/openai" "model" "gemini-3.5-flash-lite")
@@ -38,7 +44,24 @@ dict, or an empty dict when the chat is off. Fails the render on a bad setting.
 {{- if eq $p "anthropic" -}}{{- $_ := set $out "kind" "anthropic" -}}{{- end -}}
 {{- if $baseUrl -}}{{- $_ := set $out "baseUrl" $baseUrl -}}{{- end -}}
 {{- if $useKey -}}{{- $_ := set $out "apiKeyFile" "/llm/api-key" -}}{{- end -}}
-{{- with $chat.pricing -}}{{- $_ := set $out "pricing" . -}}{{- end -}}
+{{- /* Lenspack prices only these Anthropic models itself (adapters/anthropic.ts,
+       Lenspack b947585); every other model needs chat.pricing, or its calls are
+       unpriced and budget.usdPerDay cannot cap them. */ -}}
+{{- $builtinPrices := list "claude-fable-5-1" "claude-opus-5-5" "claude-opus-5" "claude-sonnet-5-5" "claude-sonnet-5" "claude-sonnet-4-6" "claude-haiku-5-5" "claude-haiku-4-5" -}}
+{{- $pricing := $chat.pricing | default dict -}}
+{{- if $pricing -}}
+{{- if not (and (hasKey $pricing "input") (hasKey $pricing "output")) -}}
+{{- fail "sdip-analytics.chat.pricing needs input and output (US$ per million tokens); cachedInput is optional" -}}
+{{- end -}}
+{{- range $k, $v := $pricing -}}
+{{- if not (has (kindOf $v) (list "float64" "int" "int64")) -}}
+{{- fail (printf "sdip-analytics.chat.pricing.%s must be a number, not %q" $k (toString $v)) -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $out "pricing" $pricing -}}
+{{- else if not (and (eq $p "anthropic") (has $model $builtinPrices)) -}}
+{{- fail (printf "sdip-analytics.chat.pricing is required for %s model %s: without it the daily budget cannot cap spend. Set input and output in US$ per million tokens (0 for a free self-hosted model)." $p $model) -}}
+{{- end -}}
 {{- end -}}
 {{- toJson $out -}}
 {{- end -}}

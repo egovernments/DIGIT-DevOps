@@ -460,6 +460,21 @@ sdip-ui:
       cert-manager.io/cluster-issuer: letsencrypt-prod
 
 ## ---- SDIP analytics stack ---------------------------------------------------
+## Rotating a password in sdip-analytics-stack: the pods read the Secret only
+## at start-up, so after changing a value in unified-sdip-dev-secrets.yaml,
+## bump analyticsStackSecretRevision below; every pod of the five charts then
+## restarts (the databases too, briefly).
+## - A restart is enough for trinoPassword, lenspackAdminPassword, llmApiKey
+##   and clickhousePassword (the default user's password comes from the
+##   environment at each start).
+## - The others are set inside the database on first start only (ClickHouse:
+##   files/01_sdip.sh; Oracle: the gvenzl entrypoint; SQL Server: Microsoft's
+##   container docs), so change them
+##   there first, then here, then bump: clickhouseReadUserPassword and
+##   clickhouseNlSqlUserPassword (ALTER USER read_user / nl_sql_user
+##   IDENTIFIED BY ...), mssqlSaPassword (ALTER LOGIN sa WITH PASSWORD = ...),
+##   oraclePassword and oracleAppUserPassword (ALTER USER ... IDENTIFIED BY ...).
+analyticsStackSecretRevision: 1
 ## The data stack from sdip-local-stack: ClickHouse configured like the SDIP
 ## server, SQL Server and Oracle as Trino sources, Trino over all three, and
 ## sdip-analytics (Lenspack) over ClickHouse. All ClusterIP, no Ingress.

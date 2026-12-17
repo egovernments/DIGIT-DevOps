@@ -1,0 +1,45 @@
+# Built by the SDIP build pipeline (build/build-config.yml, image-name
+# sdip-analytics) from Phase-2/lenspack; the image carries the SDIP pack and
+# boards in /app/sdip.
+image:
+  repository: registry.invalid/sdip-analytics
+  tag: "unconfigured"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+replicas: 1
+httpPort: 8787
+
+# Secret with LENSPACK_CLICKHOUSE_URL (read_user on sdip-clickhouse) and
+# LENSPACK_ADMIN_PASSWORD (rendered by cluster-configs).
+secret: sdip-analytics-stack
+
+service:
+  type: ClusterIP
+  port: 8787
+
+# Board store, sign-in hash and state (/data).
+persistence:
+  storageClass: managed-csi
+  size: 5Gi
+
+# Lenspack server config. No LLM provider is configured, so the chat stays off:
+# it sends query results to an external LLM and needs the data owner's approval.
+config: |
+  sources:
+    spine: { url: env:CLICKHOUSE_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }
+  packs:
+    - { pack: /app/sdip/beneficiary.pack.yaml, source: spine, boards: /app/sdip/boards }
+  store: { kind: duckdb, path: /data/boards.duckdb }
+  auth: { kind: password, dir: /data/auth }
+  host: 0.0.0.0
+  state: /data/state
+  budget: { usdPerDay: 5 }
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi

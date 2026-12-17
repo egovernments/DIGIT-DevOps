@@ -1,0 +1,35 @@
+# Same build as the SDIP server. Settings, profiles, users and UDFs come from
+# files/ (copied from sdip-local-stack, which copied them from the server).
+image:
+  repository: clickhouse/clickhouse-server
+  tag: "26.7.5.10"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Secret with CLICKHOUSE_PASSWORD, CLICKHOUSE_READ_USER_PASSWORD and
+# CLICKHOUSE_NL_SQL_USER_PASSWORD (rendered by cluster-configs).
+passwordSecret: sdip-analytics-stack
+
+service:
+  type: ClusterIP
+  httpPort: 8123
+  tcpPort: 9000
+
+persistence:
+  storageClass: managed-csi
+  dataSize: 50Gi
+  # Trace logging keeps up to 10 x 1000M files (as on the server).
+  logsSize: 12Gi
+
+# mlock_executable=true needs IPC_LOCK; SYS_NICE as in the local stack.
+capabilities: [IPC_LOCK, SYS_NICE]
+
+resources:
+  requests:
+    cpu: 500m
+    memory: 2Gi
+  limits:
+    cpu: "2"
+    # max_server_memory_usage_to_ram_ratio 0.9 applies to this limit.
+    memory: 4Gi

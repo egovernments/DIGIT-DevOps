@@ -212,6 +212,17 @@ cluster-configs:
       kafka:
         security.protocol: PLAINTEXT
 
+    ## Passwords for the SDIP analytics stack (sdip-clickhouse, sdip-sqlserver,
+    ## sdip-oracle, sdip-trino, sdip-analytics). The seven passwords --
+    ## clickhousePassword, clickhouseReadUserPassword,
+    ## clickhouseNlSqlUserPassword, mssqlSaPassword (8+ chars, upper, lower,
+    ## digit, symbol), oraclePassword, oracleAppUserPassword and
+    ## lenspackAdminPassword (12+ chars) -- go in unified-sdip-dev-secrets.yaml
+    ## and never here. The Secret is not rendered until all seven are set.
+    sdip-analytics-stack:
+      namespace: [ sdip ]
+      name: sdip-analytics-stack
+
 sdip-backend:
   # Do not store credentials in this file.
   # Built by egovernments/SDIP .github/workflows/build.yaml; the tag is
@@ -444,3 +455,40 @@ sdip-ui:
     annotations:
       # HTTP-01; the host must already resolve or issuance fails and retries.
       cert-manager.io/cluster-issuer: letsencrypt-prod
+
+## ---- SDIP analytics stack ---------------------------------------------------
+## The data stack from sdip-local-stack: ClickHouse configured like the SDIP
+## server, SQL Server and Oracle as Trino sources, Trino over all three, and
+## sdip-analytics (Lenspack) over ClickHouse. All ClusterIP, no Ingress.
+## Passwords: cluster-configs.secrets.sdip-analytics-stack above.
+## Memory limits total about 11 GiB (4 + 2 + 2 + 2 + 1).
+
+sdip-clickhouse:
+  image:
+    repository: clickhouse/clickhouse-server
+    tag: "26.7.5.10"
+
+sdip-sqlserver:
+  image:
+    repository: mcr.microsoft.com/mssql/server
+    tag: "2022-latest"
+
+sdip-oracle:
+  image:
+    repository: gvenzl/oracle-free
+    tag: "23-slim-faststart"
+
+sdip-trino:
+  image:
+    repository: trinodb/trino
+    tag: "484"
+
+sdip-analytics:
+  # Built from Phase-2/lenspack by the SDIP build pipeline (image-name
+  # sdip-analytics) and promoted by Kargo like sdip-backend and sdip-ui.
+  # replicas stays 0 until the first dev-<sha> image is built and promoted;
+  # set it to 1 in that promotion.
+  image:
+    repository: egovio/sdip-analytics
+    tag: "unconfigured"
+  replicas: 0

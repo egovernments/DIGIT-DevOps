@@ -1,0 +1,47 @@
+# Lenspack (Phase-2/lenspack in egovernments/SDIP). Internal only: no Ingress.
+# The image is not published yet -- build it from Phase-2/lenspack/Dockerfile.
+image:
+  repository: registry.invalid/sdip-lenspack
+  tag: "unconfigured"
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+httpPort: 8787
+
+# Synthetic data only on DEV. Reads the SDIP analytics database through the
+# URL in the Secret (Lenspack has no Trino connector yet).
+config:
+  lenspack.yaml: |
+    sources:
+      spine: { url: env:ANALYTICS_DB_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }
+    packs:
+      - { pack: /config/beneficiary.pack.yaml, source: spine, boards: /config/boards }
+    store: { kind: duckdb, path: /data/boards.duckdb }
+    state: /data/state
+    budget: { usdPerDay: 5 }
+  # beneficiary.pack.yaml and boards/ are added from Phase-2/lenspack/sdip
+  # once they point at the synthetic analytics tables.
+
+# Secret keys: ANALYTICS_DB_URL, LENSPACK_ADMIN_PASSWORD and, only after the
+# data owner approves sending results to an external model,
+# LENSPACK_LLM_PROVIDERS.
+envFromSecret: sdip-lenspack
+
+persistence:
+  size: 2Gi
+  storageClass: managed-csi
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits:   { cpu: "1",  memory: 1Gi }
+
+# The SDIP UI shows Lenspack in an iframe, so the browser must reach it.
+# Off until the SDIP team confirms the path and sign-in (Lenspack's admin
+# password via LENSPACK_ADMIN_PASSWORD). Lenspack serving under a sub-path is
+# not yet verified; a separate host may be needed instead.
+ingress:
+  enabled: false
+  className: nginx
+  host: sdip.unified-dev.digit.org
+  path: /lenspack
+  annotations: {}
+  tlsSecretName: ""

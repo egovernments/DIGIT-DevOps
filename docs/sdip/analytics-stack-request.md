@@ -1,0 +1,53 @@
+# SDIP analytics stack on unified-dev: request to DevOps
+
+SDIP is adding a query builder and AI analytics. This PR adds Helm charts only.
+It does **not** add them to the SDIP ApplicationSet, so nothing deploys on merge.
+
+All data on DEV is synthetic. No real citizen data.
+
+## Charts in this PR (`charts/sdip-services/`)
+
+| Chart | What | Image | Storage | Memory |
+|---|---|---|---|---|
+| `sdip-trino` | Federated query engine, one node, internal only (`sdip-trino.sdip:8080`) | `trinodb/trino:484` | none | 2-3 Gi |
+| `sdip-lenspack` | AI analytics boards and chat, shown in the SDIP UI | **not published yet** (built from `Phase-2/lenspack/Dockerfile` in egovernments/SDIP) | 2 Gi | 0.25-1 Gi |
+| `sdip-mssql` | Mock department database (SQL Server 2022 Developer) | `mcr.microsoft.com/mssql/server:2022-latest` | 10 Gi | 2-2.5 Gi |
+| `sdip-oracle` | Mock department database (Oracle Free 23) | `gvenzl/oracle-free:23-slim-faststart` | 10 Gi | 2-2.5 Gi |
+
+The charts follow the `sdip-backend` pattern: `values.yaml`, overridable by a
+`<chart-name>:` block in `environments/unified-sdip-dev.yaml`. They were not
+rendered with `helm template` yet (no Helm on the author's machine); please lint.
+
+## What we need from DevOps
+
+1. **ClickHouse.** May SDIP use the existing `clickhouse` namespace instance
+   (ClickStack, 25.7)? If yes: a database `sdip` plus users `sdip_rw`,
+   `sdip_read` and `sdip_nl_sql` (read-only, 10 s / 10k rows / 2 GB limits). If it
+   is reserved for logs, please advise on a separate ClickHouse for SDIP.
+2. **PostgreSQL.** One database `sdip_analytics` with a read-write and a
+   read-only user, on the Azure server SDIP already uses or on
+   `backbone-3-0` PostgreSQL 18, whichever you prefer.
+3. **Secrets** (SOPS, namespace `sdip`), keys only; values to be agreed privately:
+   - `sdip-trino-catalogs`: `SDIP_PG_URL`, `SDIP_PG_USER`, `SDIP_PG_PASSWORD`,
+     `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`,
+     `MSSQL_USER`, `MSSQL_PASSWORD`, `ORACLE_APP_USER`, `ORACLE_APP_USER_PASSWORD`
+   - `sdip-lenspack`: `ANALYTICS_DB_URL`, `LENSPACK_ADMIN_PASSWORD`
+   - `sdip-mssql`: `MSSQL_SA_PASSWORD`
+   - `sdip-oracle`: `ORACLE_PASSWORD`, `APP_USER_PASSWORD`
+4. **Lenspack image.** An image build for `Phase-2/lenspack` (like
+   `sdip-backend`/`sdip-ui` in `build/build-config.yml`), e.g. `egovio/sdip-lenspack`.
+5. **Lenspack web address.** The UI shows it in a frame, so the browser must
+   reach it, e.g. `sdip.unified-dev.digit.org/lenspack` or its own host. Ingress is
+   off in the chart until this is agreed.
+6. **Scheduling dbt.** Can SDIP's dbt models run on the existing Airflow?
+7. **Deploy.** When 1-5 are in place, add `sdip-trino`, `sdip-mssql`,
+   `sdip-oracle` and later `sdip-lenspack` to
+   `charts/argo-cd/unified-dev/sdip/sdip-app-set.yaml`.
+
+## Open on the SDIP side
+
+- Trino still needs architecture sign-off (see the earlier SDIP CI/CD handover note).
+- Lenspack has no Trino connector yet; it reads the analytics database directly.
+- The AI chat sends query results to an external model; it stays off until the
+  data owner approves.
+- SQL Server Developer and Oracle Free are licensed for development and test only.

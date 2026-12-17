@@ -8,6 +8,27 @@ def _section(text):
     return {"type": "section", "text": {"type": "mrkdwn", "text": text}}
 
 
+def _header(text):
+    return {"type": "header", "text": {"type": "plain_text", "text": text, "emoji": True}}
+
+
+def _context(text):
+    return {"type": "context", "elements": [{"type": "mrkdwn", "text": text}]}
+
+
+def _sched_state(name, kind):
+    """(glyph, word, next_run) for a cluster's scale schedule, pause/reschedule-aware."""
+    s = azure_ops.get_schedule(name, kind)
+    ov = store.get(name, kind)
+    if s["is_enabled"]:
+        return "🟢", "on", s["next_run"]
+    if ov and ov.get("type") == "pause":
+        return "⏸️", "paused", s["next_run"]
+    if ov and ov.get("type") == "reschedule":
+        return "🟠", "moved", ov.get("when")
+    return "⚪", "off", s["next_run"]
+
+
 def _buttons(value):
     return {"type": "actions", "elements": [
         {"type": "button", "style": "primary", "text": {"type": "plain_text", "text": "Confirm"},
@@ -61,36 +82,40 @@ def confirm_reschedule(cluster, kind, when_iso, reason):
 def status_blocks():
     overrides = store.list_all()
     if not overrides:
-        return [_section("No active pauses or reschedules.")]
-    rows = ["*Active overrides*"]
+        return [_header("Active overrides"), _context("Nothing paused or rescheduled right now.")]
+    blocks = [_header("Active overrides")]
     for ov in overrides.values():
+        who = f"<@{ov['user']}>" if ov.get("user") else "unknown"
+        reason = ov.get("reason") or "no reason"
         if ov.get("type") == "reschedule":
-            rows.append(
-                f"• `{ov['cluster']}` — {azure_ops.label(ov['kind'])} moved to "
-                f"*{actions.fmt(ov.get('when'))}*, restores {actions.fmt(ov['reenable_at'])} "
-                f"(by <@{ov.get('user')}>, {ov.get('reason') or 'no reason'})"
-            )
+            blocks.append(_section(
+                f"🟠 *`{ov['cluster']}`* · {azure_ops.label(ov['kind'])} moved\n"
+                f"→ runs *{actions.fmt_short(ov.get('when'))}*  ·  restores {actions.fmt_short(ov['reenable_at'])}\n"
+                f"_{who} · {reason}_"
+            ))
         else:
-            rows.append(
-                f"• `{ov['cluster']}` — scale-down paused, resumes "
-                f"*{actions.fmt(ov['reenable_at'])}* "
-                f"(by <@{ov.get('user')}>, {ov.get('reason') or 'no reason'})"
-            )
-    return [_section("\n".join(rows))]
+            blocks.append(_section(
+                f"⏸️ *`{ov['cluster']}`* · scale-down paused\n"
+                f"→ resumes *{actions.fmt_short(ov['reenable_at'])}*\n"
+                f"_{who} · {reason}_"
+            ))
+    return blocks
 
 
 def list_blocks():
-    rows = ["*Clusters* (next scale-down / scale-up, IST)"]
+    blocks = [_header("Clusters"), _context("Next run in IST · 🟢 on · ⏸️ paused · 🟠 moved · ⚪ off")]
     for name in azure_ops.CLUSTERS:
         try:
-            sd = azure_ops.get_schedule(name, "down")
-            su = azure_ops.get_schedule(name, "up")
-            dn = "on" if sd["is_enabled"] else "*PAUSED*"
-            up = "on" if su["is_enabled"] else "*off*"
-            rows.append(
-                f"• `{name}` — down {dn} next {actions.fmt(sd['next_run'])} | "
-                f"up {up} next {actions.fmt(su['next_run'])}"
-            )
+            dg, dw, dn = _sched_state(name, "down")
+            ug, uw, un = _sched_state(name, "up")
+            blocks.append({
+                "type": "section",
+                "text": {"type": "mrkdwn", "text": f"*`{name}`*"},
+                "fields": [
+                    {"type": "mrkdwn", "text": f"*Scale-down*  {dg} {dw}\n{actions.fmt_short(dn)}"},
+                    {"type": "mrkdwn", "text": f"*Scale-up*  {ug} {uw}\n{actions.fmt_short(un)}"},
+                ],
+            })
         except Exception as exc:  # noqa: BLE001
-            rows.append(f"• `{name}` — error reading schedules: {exc}")
-    return [_section("\n".join(rows))]
+            blocks.append(_section(f"⚠️ `{name}` — error reading schedules: {exc}"))
+    return blocks

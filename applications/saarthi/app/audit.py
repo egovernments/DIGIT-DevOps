@@ -2,7 +2,7 @@ import datetime
 import json
 import os
 
-import config
+from app import config
 
 
 def record(action, cluster, user, detail=None):

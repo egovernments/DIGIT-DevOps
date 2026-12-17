@@ -15,6 +15,7 @@ resource "azurerm_role_definition" "runbook_operator" {
       "Microsoft.Automation/automationAccounts/read",
       "Microsoft.Automation/automationAccounts/schedules/read",
       "Microsoft.Automation/automationAccounts/schedules/write",
+      "Microsoft.Automation/automationAccounts/schedules/delete",
       "Microsoft.Automation/automationAccounts/jobSchedules/read",
       "Microsoft.Automation/automationAccounts/jobSchedules/write",
       "Microsoft.Automation/automationAccounts/runbooks/read",

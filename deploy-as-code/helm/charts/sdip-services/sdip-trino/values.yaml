@@ -9,6 +9,10 @@ httpPort: 8080
 
 # Catalog files rendered into a ConfigMap, mounted at /etc/trino/catalog.
 # Passwords are never written here: ${ENV:...} reads them from the Secret below.
+# Trino refuses to start if a rendered catalog names a missing key, so only
+# catalogs listed in enabledCatalogs are rendered. Turn on sqlserver/oracle
+# after sdip-mssql/sdip-oracle and their Secret keys exist.
+enabledCatalogs: [ sdip_pg, clickhouse ]
 catalogs:
   sdip_pg: |
     connector.name=postgresql
@@ -32,6 +36,7 @@ catalogs:
     connection-password=${ENV:ORACLE_APP_USER_PASSWORD}
 
 # Secret (SOPS, rendered by cluster-configs) holding every ${ENV:...} key above.
+# Use read-only database users here (never sa / SYSTEM).
 envFromSecret: sdip-trino-catalogs
 
 # JVM heap ~70% of the memory limit.
@@ -42,3 +47,9 @@ queryMaxMemoryPerNode: 512MB
 resources:
   requests: { cpu: 250m, memory: 2Gi }
   limits:   { cpu: "2",  memory: 3Gi }
+
+# Who may connect (pod label app.kubernetes.io/name, namespace sdip).
+networkPolicy:
+  enabled: true
+  allowFrom: [ sdip-backend, sdip-lenspack ]
+  allowIngressController: ""

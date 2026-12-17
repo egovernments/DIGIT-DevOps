@@ -18,8 +18,9 @@ config:
     store: { kind: duckdb, path: /data/boards.duckdb }
     state: /data/state
     budget: { usdPerDay: 5 }
-  # beneficiary.pack.yaml and boards/ are added from Phase-2/lenspack/sdip
-  # once they point at the synthetic analytics tables.
+# The pack (files/beneficiary.pack.yaml) and boards (files/boards/*.json) are
+# copied from Phase-2/lenspack/sdip in egovernments/SDIP and mounted at /config.
+# On DEV the pack's tables must hold synthetic data with the same columns.
 
 # Secret keys: ANALYTICS_DB_URL, LENSPACK_ADMIN_PASSWORD and, only after the
 # data owner approves sending results to an external model,
@@ -35,9 +36,14 @@ resources:
   limits:   { cpu: "1",  memory: 1Gi }
 
 # The SDIP UI shows Lenspack in an iframe, so the browser must reach it.
-# Off until the SDIP team confirms the path and sign-in (Lenspack's admin
-# password via LENSPACK_ADMIN_PASSWORD). Lenspack serving under a sub-path is
-# not yet verified; a separate host may be needed instead.
+# Lenspack's sign-in page refuses to be framed (frame-ancestors 'none') and its
+# session cookie is Secure + SameSite=Strict, so:
+#   - serve it on the SDIP host itself, over https (tlsSecretName or the
+#     shared TLS ingress), never on a separate site;
+#   - users sign in once in a new tab (the SDIP tab links to it); the frame
+#     then works with the same cookie.
+# Off until the SDIP team confirms the path; serving under a sub-path is not
+# yet verified, and LENSPACK_UI base path may need setting.
 ingress:
   enabled: false
   className: nginx
@@ -45,3 +51,9 @@ ingress:
   path: /lenspack
   annotations: {}
   tlsSecretName: ""
+
+# Who may connect (pod label app.kubernetes.io/name, namespace sdip).
+networkPolicy:
+  enabled: true
+  allowFrom: [ sdip-ui ]
+  allowIngressController: "backbone"   # namespace of the nginx ingress controller on unified-dev

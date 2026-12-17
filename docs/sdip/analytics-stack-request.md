@@ -29,20 +29,31 @@ rendered with `helm template` yet (no Helm on the author's machine); please lint
    `backbone-3-0` PostgreSQL 18, whichever you prefer.
 3. **Secrets** (SOPS, namespace `sdip`), keys only; values to be agreed privately:
    - `sdip-trino-catalogs`: `SDIP_PG_URL`, `SDIP_PG_USER`, `SDIP_PG_PASSWORD`,
-     `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`,
-     `MSSQL_USER`, `MSSQL_PASSWORD`, `ORACLE_APP_USER`, `ORACLE_APP_USER_PASSWORD`
+     `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`; later, when the
+     `sqlserver`/`oracle` catalogs are switched on (`enabledCatalogs`),
+     `MSSQL_USER`, `MSSQL_PASSWORD`, `ORACLE_APP_USER`, `ORACLE_APP_USER_PASSWORD`.
+     Read-only users only, never `sa`/`SYSTEM`.
    - `sdip-lenspack`: `ANALYTICS_DB_URL`, `LENSPACK_ADMIN_PASSWORD`
    - `sdip-mssql`: `MSSQL_SA_PASSWORD`
    - `sdip-oracle`: `ORACLE_PASSWORD`, `APP_USER_PASSWORD`
 4. **Lenspack image.** An image build for `Phase-2/lenspack` (like
    `sdip-backend`/`sdip-ui` in `build/build-config.yml`), e.g. `egovio/sdip-lenspack`.
 5. **Lenspack web address.** The UI shows it in a frame, so the browser must
-   reach it, e.g. `sdip.unified-dev.digit.org/lenspack` or its own host. Ingress is
-   off in the chart until this is agreed.
+   reach it on the SDIP host itself over https (e.g. `sdip.unified-dev.digit.org/lenspack`):
+   its sign-in page cannot be framed and its cookie is Secure + SameSite=Strict, so
+   users sign in once in a new tab. Ingress is off in the chart until this is agreed.
 6. **Scheduling dbt.** Can SDIP's dbt models run on the existing Airflow?
 7. **Deploy.** When 1-5 are in place, add `sdip-trino`, `sdip-mssql`,
    `sdip-oracle` and later `sdip-lenspack` to
    `charts/argo-cd/unified-dev/sdip/sdip-app-set.yaml`.
+
+## Built in
+
+- NetworkPolicies: Trino accepts only sdip-backend and sdip-lenspack; SQL Server and
+  Oracle accept only Trino; Lenspack accepts only the nginx ingress controller
+  (namespace `backbone`) and sdip-ui.
+- SQL Server and Oracle have startup probes for the first database creation;
+  Oracle is ready only when its own `healthcheck.sh` passes.
 
 ## Open on the SDIP side
 

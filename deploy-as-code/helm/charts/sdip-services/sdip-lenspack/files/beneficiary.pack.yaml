@@ -1,0 +1,123 @@
+# Punjab beneficiary spine (silver.beneficiary_spine, ClickHouse, SDIP-POC-DBT).
+# One row per Aadhaar across the onboarded schemes. Direct identifiers (Aadhaar, names,
+# mobiles, address, EPIC, pincode, family ids) are deliberately NOT declared: the chat
+# sends query results to the LLM provider, so only aggregate-safe fields are exposed.
+# Village and birth year are left out too: crossed with caste, income and scheme flags they
+# can single out one person (there is no small-count suppression). Use block and age band.
+pack: beneficiary
+version: 1
+description: Punjab welfare beneficiaries, one row per Aadhaar, across PDS, MMSBY, Anaaj Khareed, MMMDSY and PSP.
+timeZone: Asia/Kolkata
+
+entities:
+  people:
+    source: silver.beneficiary_spine
+    grain: one row per person (Aadhaar)
+
+dimensions:
+  # --- geography ---
+  - { key: district, entity: people, sql: "initcap(lower(trim(district)))", label: District, synonyms: [zila, jila],
+      hint: "Title-cased; NULL for ~29% of people (no source carries a district for them)." }
+  - { key: district_source, entity: people, field: district_source, type: enum, label: District source }
+  - { key: block, entity: people, field: block, label: Block,
+      hint: "Mostly from MMMDSY; a minority from MMSBY are bare numeric codes. Read block_source before trusting a value." }
+  - { key: block_source, entity: people, field: block_source, type: enum, label: Block source }
+  - { key: tehsil_lgd_code, entity: people, field: tehsil_lgd_code, label: Tehsil LGD code,
+      hint: "An LGD code, not a name; no tehsil master is onboarded yet." }
+
+  # --- person profile ---
+  - { key: gender, entity: people, field: gender, type: enum, label: Gender, synonyms: [sex] }
+  - key: age_band
+    entity: people
+    label: Age band
+    type: enum
+    synonyms: [age, age group]
+    hint: "Age now, from birth_year. 'Unknown' where no plausible birth year."
+    sql: >-
+      multiIf(birth_year IS NULL OR birth_year < 1900 OR birth_year > toYear(today()), 'Unknown',
+              toYear(today()) - birth_year < 18, '0-17',
+              toYear(today()) - birth_year < 30, '18-29',
+              toYear(today()) - birth_year < 45, '30-44',
+              toYear(today()) - birth_year < 60, '45-59',
+              toYear(today()) - birth_year < 75, '60-74', '75+')
+  - { key: caste, entity: people, field: caste, label: Caste category,
+      hint: "MIXED: integer code 1-5 when caste_source is pds (undecoded), text (SC / ST / OTHER THAN SC/ST / CASTE UNCLASSIFIED) when anaaj_khareeb. NULL for ~81%. Always break down together with caste_source." }
+  - { key: caste_source, entity: people, field: caste_source, type: enum, label: Caste source }
+  - { key: relation_to_hof, entity: people, field: relation_to_hof, label: Relation to head of family,
+      hint: "Readable text from MMSBY (SELF, SON, WIFE...), else an undecoded PDS numeric code." }
+  - key: income_band
+    entity: people
+    label: Annual income band
+    type: enum
+    hint: "From PDS annual_income only. 'Unknown' where not recorded."
+    sql: >-
+      multiIf(annual_income IS NULL, 'Unknown',
+              annual_income <= 0, '0',
+              annual_income <= 30000, '1-30k',
+              annual_income <= 60000, '30k-60k',
+              annual_income <= 100000, '60k-1L',
+              annual_income <= 300000, '1L-3L', '3L+')
+
+  # --- schemes ---
+  - { key: in_pds, entity: people, field: in_pds, type: boolean, label: In PDS, synonyms: [ration card, NFSA] }
+  - { key: in_mmsby, entity: people, field: in_mmsby, type: boolean, label: In MMSBY, synonyms: [health insurance, sehat bima] }
+  - { key: in_anaaj_khareeb, entity: people, field: in_anaaj_khareeb, type: boolean, label: In Anaaj Khareed, synonyms: [farmer, anaaj] }
+  - { key: in_mmmdsy, entity: people, field: in_mmmdsy, type: boolean, label: In MMMDSY }
+  - { key: in_psp, entity: people, field: in_psp, type: boolean, label: In PSP (pension), synonyms: [pension, pensioner] }
+  - { key: scheme_count, entity: people, sql: "toUInt8(in_pds) + toUInt8(in_mmsby) + toUInt8(in_anaaj_khareeb) + toUInt8(in_mmmdsy) + toUInt8(in_psp)",
+      type: number, label: Number of schemes, hint: "How many of the five schemes this person appears in (0-5)." }
+  - key: scheme_combo
+    entity: people
+    label: Scheme combination
+    hint: "The exact set of schemes a person is in, e.g. 'PDS + MMSBY'."
+    sql: >-
+      if(arrayStringConcat(arrayFilter(x -> x != '', [if(in_pds, 'PDS', ''), if(in_mmsby, 'MMSBY', ''),
+         if(in_anaaj_khareeb, 'Anaaj', ''), if(in_mmmdsy, 'MMMDSY', ''), if(in_psp, 'PSP', '')]), ' + ') = '', 'None',
+         arrayStringConcat(arrayFilter(x -> x != '', [if(in_pds, 'PDS', ''), if(in_mmsby, 'MMSBY', ''),
+         if(in_anaaj_khareeb, 'Anaaj', ''), if(in_mmmdsy, 'MMMDSY', ''), if(in_psp, 'PSP', '')]), ' + '))
+  - { key: pds_active, entity: people, sql: "pds_active = 1", type: boolean, label: Active PDS member,
+      hint: "True for undeleted PDS members; false/NULL otherwise." }
+
+  # --- family ---
+  - { key: has_family, entity: people, sql: "family_uid IS NOT NULL", type: boolean, label: Placed in a family,
+      hint: "False for ~24% whom no source places in a household." }
+  - { key: family_source, entity: people, field: family_source, type: enum, label: Family source }
+  - { key: is_family_head, entity: people, sql: "is_family_head = 1", type: boolean, label: Head of family }
+
+measures:
+  - { key: beneficiaries, entity: people, agg: count, label: Beneficiaries, synonyms: [people, persons, count, population],
+      hint: "Distinct people (one row per Aadhaar)." }
+  - { key: families, entity: people, agg: count_distinct, field: family_uid, label: Families, synonyms: [households, ration cards],
+      hint: "Distinct family_uid (PDS ration card or MMSBY family). People without a family are not counted." }
+  - { key: pds_beneficiaries, entity: people, agg: count, where: [{ field: in_pds, value: true }], label: PDS beneficiaries }
+  - { key: mmsby_beneficiaries, entity: people, agg: count, where: [{ field: in_mmsby, value: true }], label: MMSBY beneficiaries }
+  - { key: anaaj_beneficiaries, entity: people, agg: count, where: [{ field: in_anaaj_khareeb, value: true }], label: Anaaj Khareed beneficiaries }
+  - { key: mmmdsy_beneficiaries, entity: people, agg: count, where: [{ field: in_mmmdsy, value: true }], label: MMMDSY beneficiaries }
+  - { key: psp_beneficiaries, entity: people, agg: count, where: [{ field: in_psp, value: true }], label: PSP pensioners }
+  - { key: multi_scheme_beneficiaries, entity: people, agg: count, label: Multi-scheme beneficiaries,
+      filter: "toUInt8(in_pds) + toUInt8(in_mmsby) + toUInt8(in_anaaj_khareeb) + toUInt8(in_mmmdsy) + toUInt8(in_psp) >= 2",
+      hint: "People in two or more schemes." }
+  - { key: multi_scheme_share, entity: people, agg: avg, format: percent, label: Share in 2+ schemes,
+      sql: "if(toUInt8(in_pds) + toUInt8(in_mmsby) + toUInt8(in_anaaj_khareeb) + toUInt8(in_mmmdsy) + toUInt8(in_psp) >= 2, 1, 0)" }
+  - { key: median_income, entity: people, agg: median, field: annual_income, label: Median annual income, format: currency,
+      hint: "PDS-reported income only; people without it are ignored." }
+  - { key: avg_income, entity: people, agg: avg, field: annual_income, label: Average annual income, format: currency }
+  - { key: median_age, entity: people, agg: median, label: Median age,
+      sql: "if(birth_year BETWEEN 1900 AND toYear(today()), toYear(today()) - birth_year, NULL)" }
+
+hierarchies:
+  place: [district, block]
+
+instructions: >-
+  This is a person register: one row per Aadhaar, no time column, so there are no trends over time and
+  time windows do not apply. Districts are NULL for a large share of people; mention that when ranking districts.
+  Caste and relation_to_hof mix decoded text with undecoded PDS codes; say so when you show them.
+  For "how many people in scheme X" use that scheme's measure (pds_beneficiaries etc.), not a filter guess.
+
+examples:
+  - question: How many beneficiaries are there in each district?
+    query: { kind: breakdown, dimension: district, measure: beneficiaries, limit: 30 }
+  - question: How many people benefit from two or more schemes?
+    query: { kind: value, measure: multi_scheme_beneficiaries }
+  - question: Which scheme combinations are most common?
+    query: { kind: breakdown, dimension: scheme_combo, measure: beneficiaries, limit: 15 }

@@ -37,8 +37,11 @@ spec:
           envFrom: [ { secretRef: { name: {{ . | quote }} } } ]
           {{- end }}
           volumeMounts: [ { name: data, mountPath: {{ $cfg.dataPath }} } ]
-          readinessProbe: { tcpSocket: { port: db }, initialDelaySeconds: 30, periodSeconds: 10 }
-          livenessProbe:  { tcpSocket: { port: db }, initialDelaySeconds: 120, periodSeconds: 30 }
+          # First start creates the database on the empty disk (minutes); liveness
+          # only begins after this succeeds.
+          startupProbe:   { tcpSocket: { port: db }, periodSeconds: 10, failureThreshold: {{ $cfg.startupFailureThreshold }} }
+          readinessProbe: { tcpSocket: { port: db }, periodSeconds: 10 }
+          livenessProbe:  { tcpSocket: { port: db }, periodSeconds: 30 }
           resources: {{ toYaml $cfg.resources | nindent 12 }}
   volumeClaimTemplates:
     - metadata: { name: data }

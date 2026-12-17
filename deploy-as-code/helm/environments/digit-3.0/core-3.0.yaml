@@ -112,6 +112,11 @@ cluster-configs:
     kafka-kraft-cluster-id:
       name: kafka-kraft-cluster-id
       namespace: [backbone-3-0]
+    # Superset credentials; value in core-3.0-secrets.yaml. analytics ns is
+    # created by the analytics-superset Application (CreateNamespace=true).
+    superset-secret:
+      name: superset-secret
+      namespace: [analytics]
 # ==========================================================================
 #  CORE SERVICES
 #  Application micro-services (alphabetical)
@@ -630,3 +635,73 @@ employee-onboarding: # Employee onboarding
   keycloak-base-url: "http://keycloak.core-3-0:8080/keycloak/"
 localization-management: # Localization management
   chart-version: '3.1.4'
+
+# ==========================================================================
+#  ANALYTICS - SUPERSET
+# ==========================================================================
+# Superset (helm.digit.org/digit3/analytics/superset), deployed by
+# charts/argo-cd/unified-qa/analytics/superset-application.yaml into the analytics ns.
+# Credentials (SECRET_KEY, SQLALCHEMY_DATABASE_URI, ADMIN_PASSWORD, OAUTH_CLIENT_ID/SECRET)
+# are in the superset-secret Secret, rendered by cluster-configs.secrets from core-3.0-secrets.yaml.
+# Served at a sub-path of the 3.0 domain: https://digit-3.unified-qa.digit.org/superset
+superset:
+  namespace: analytics
+  contextPath: /superset
+  database:
+    host: postgresql-18-rw.backbone-3-0.svc.cluster.local
+    port: 5432
+    name: superset
+    user: superset
+  # Shared backbone Redis: DIGIT uses db0, so Superset takes 2 and 3.
+  redis:
+    host: redis.backbone.svc.cluster.local
+    port: 6379
+    celeryDb: "2"
+    resultsDb: "3"
+  branding:
+    appName: "Unified QA Analytics"
+  # CPU requests sized to land on nodes with free capacity; limits unchanged.
+  web:
+    resources:
+      requests:
+        cpu: "300m"
+    nginx:
+      resources:
+        requests:
+          cpu: "50m"
+  worker:
+    resources:
+      requests:
+        cpu: "100m"
+  beat:
+    resources:
+      requests:
+        cpu: "50m"
+  initContainers:
+    resources:
+      requests:
+        cpu: "50m"
+  initJob:
+    adminUsername: admin
+    adminEmail: admin@unified-qa.digit.org
+    resources:
+      requests:
+        cpu: "200m"
+  auth:
+    # GitHub sign-in plus username/password on the same login page.
+    # OAuth app callback: https://digit-3.unified-qa.digit.org/superset/oauth-authorized/github
+    oauth:
+      enabled: true
+      githubOrg: egovernments
+      # GitHub team slug -> Superset roles (slugs, not display names).
+      teamRoles:
+        unified-qa-superset-admins: [ Admin ]
+        unified-qa-superset-users: [ Alpha, sql_lab ]
+      defaultRole: Gamma
+      syncRolesAtLogin: true
+    passwordLogin:
+      enabled: true
+  ingress:
+    enabled: true
+    hostName: digit-3.unified-qa.digit.org
+    context: superset

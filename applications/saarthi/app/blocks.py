@@ -26,7 +26,7 @@ def _sched_state(name, kind):
         return "⏸️", "paused", s["next_run"]
     if ov and ov.get("type") == "reschedule":
         return "🟠", "moved", ov.get("when")
-    return "⚪", "off", s["next_run"]
+    return "🔴", "off", s["next_run"]
 
 
 def _buttons(value):
@@ -72,8 +72,13 @@ def confirm_reschedule(cluster, kind, when_iso, reason):
         f"New one-off: *{actions.fmt(when)}*  (runbook Action = {action})",
         f"Regular schedule resumes: *{actions.fmt(reenable)}*",
         f"Then next regular run: *{actions.fmt(following)}*",
-        f"Reason: {reason}",
     ]
+    existing = store.get(cluster, kind)
+    if existing and existing.get("type") == "pause":
+        lines.append(f"_Replaces the current pause (would have resumed {actions.fmt_short(existing['reenable_at'])})_")
+    elif existing and existing.get("type") == "reschedule":
+        lines.append(f"_Replaces the current reschedule (to {actions.fmt_short(existing.get('when'))})_")
+    lines.append(f"Reason: {reason}")
     value = json.dumps({"action": "reschedule", "cluster": cluster, "kind": kind,
                         "when": when_iso, "reason": reason})
     return [_section("\n".join(lines)), _buttons(value)]
@@ -103,19 +108,24 @@ def status_blocks():
 
 
 def list_blocks():
-    blocks = [_header("Clusters"), _context("Next run in IST · 🟢 on · ⏸️ paused · 🟠 moved · ⚪ off")]
+    rows = []
     for name in azure_ops.CLUSTERS:
         try:
-            dg, dw, dn = _sched_state(name, "down")
-            ug, uw, un = _sched_state(name, "up")
-            blocks.append({
-                "type": "section",
-                "text": {"type": "mrkdwn", "text": f"*`{name}`*"},
-                "fields": [
-                    {"type": "mrkdwn", "text": f"*Scale-down*  {dg} {dw}\n{actions.fmt_short(dn)}"},
-                    {"type": "mrkdwn", "text": f"*Scale-up*  {ug} {uw}\n{actions.fmt_short(un)}"},
-                ],
-            })
+            dg, _, dnext = _sched_state(name, "down")
+            ug, _, unext = _sched_state(name, "up")
+            rows.append((name, dg, actions.fmt_tbl(dnext), ug, actions.fmt_tbl(unext)))
         except Exception as exc:  # noqa: BLE001
-            blocks.append(_section(f"⚠️ `{name}` — error reading schedules: {exc}"))
-    return blocks
+            rows.append((name, "⚠️", str(exc)[:24], "⚠️", ""))
+    w = max([len("CLUSTER")] + [len(r[0]) for r in rows])
+    tw = max([12] + [len(r[2]) for r in rows] + [len(r[4]) for r in rows])
+    head = f"{'CLUSTER'.ljust(w)}     SCALE-DOWN{' ' * (tw - 2)}SCALE-UP"
+    body = "\n".join(
+        f"{name.ljust(w)}   {dg} {dn.ljust(tw)}   {ug} {un}"
+        for name, dg, dn, ug, un in rows
+    )
+    table = f"```\n{head}\n{body}\n```"
+    return [
+        _header("Clusters"),
+        _context("Times IST · 🟢 on · 🔴 off · ⏸️ paused · 🟠 moved"),
+        _section(table),
+    ]

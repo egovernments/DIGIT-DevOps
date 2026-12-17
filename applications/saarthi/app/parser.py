@@ -11,12 +11,15 @@ _IST = ZoneInfo(config.TZ)
 
 INTENTS = {
     "change": {"change", "reschedule", "move", "shift", "retime"},
-    "pause": {"pause", "hold"},
-    "resume": {"resume", "unpause"},
+    "pause": {"pause", "hold", "disable"},
+    "resume": {"resume", "unpause", "enable", "reenable", "re-enable"},
     "status": {"status"},
     "list": {"list", "clusters"},
     "help": {"help"},
 }
+# Priority: a time-change ("change ... to <time>") wins over a bare enable/resume
+# when a command mentions both, so the specific new time is never dropped.
+_INTENT_PRIORITY = ("change", "pause", "resume", "status", "list", "help")
 _DOWN_WORDS = {"scale-down", "scaledown", "down", "stop"}
 _UP_WORDS = {"scale-up", "scaleup", "up", "start"}
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
@@ -47,10 +50,10 @@ def _parse_duration(tok):
 
 
 def _find_intent(low):
-    for tok in low:
-        for intent, words in INTENTS.items():
-            if tok in words:
-                return intent
+    present = set(low)
+    for intent in _INTENT_PRIORITY:
+        if present & INTENTS[intent]:
+            return intent
     return None
 
 
@@ -135,9 +138,10 @@ def parse(text, clusters, now=None):
                 break
         if dur is None:
             raise ParseError("How long? Give a duration like `2d`, `12h`, `2d6h`.")
+        _skip = _STRUCTURAL | _DOWN_WORDS | _UP_WORDS | {cluster}
         reason = " ".join(
             orig for orig, lo in zip(tokens, low)
-            if lo.strip(",") not in _STRUCTURAL and lo.strip(",") != cluster and orig != dur_tok
+            if lo.strip(",") not in _skip and orig != dur_tok
         ).strip()
         return Parsed("pause", cluster=cluster, kind="down",
                       duration_min=dur, reason=reason or "(no reason given)")

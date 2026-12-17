@@ -1,0 +1,47 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: analytics-superset
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  # Packaged chart from egovernments/helm-charts (charts/digit3/analytics/superset).
+  # Values come from the `superset:` block of environments/digit-3.0/core-3.0.yaml; the chart
+  # merges it over its defaults. Credentials are in the `superset-secret` Secret,
+  # rendered by cluster-configs from cluster-configs.secrets.superset-secret in the SOPS file.
+  # Served at a sub-path of the 3.0 domain: https://digit-3.unified-qa.digit.org/superset
+  # The metadata DB `superset` on postgresql-18 (backbone-3-0) is created by hand, once:
+  # role `superset`, database owned by it, and `ALTER SCHEMA public OWNER TO superset`.
+  sources:
+    - repoURL: https://helm.digit.org/digit3/analytics
+      chart: superset
+      targetRevision: 3.0.3
+      helm:
+        releaseName: superset
+        valueFiles:
+          - $values/deploy-as-code/helm/environments/digit-3.0/core-3.0.yaml
+    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+      targetRevision: unified-qa
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: analytics
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m0s

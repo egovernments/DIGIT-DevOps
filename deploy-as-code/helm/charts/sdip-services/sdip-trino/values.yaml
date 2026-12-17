@@ -10,9 +10,9 @@ imagePullSecrets: []
 # MSSQL_SA_PASSWORD and ORACLE_APP_USER_PASSWORD, which the catalogs in
 # files/catalog read as ${ENV:...}.
 #
-# Access: every client signs in as trinoUser over HTTPS on 8443, with a
-# self-signed certificate made at pod start (clients must trust it or skip
-# verification); Trino ignores passwords on plain HTTP. files/etc/rules.json
+# Access: every client signs in as trinoUser over HTTPS on 8443 and verifies
+# Trino's certificate with ca.crt from the Secret sdip-trino-tls (cert-manager,
+# see tls below); Trino ignores passwords on plain HTTP. files/etc/rules.json
 # makes every catalog read-only, so no Trino user can
 # write to, alter or drop anything in ClickHouse, SQL Server or Oracle. The
 # ClickHouse catalog also signs in as the SELECT-only read_user. The cluster
@@ -33,3 +33,15 @@ resources:
   limits:
     cpu: "2"
     memory: 2Gi
+
+# Trino's HTTPS certificate, issued by cert-manager from a CA kept in this
+# namespace (templates/certificates.yaml). Durations are cert-manager's Go
+# duration strings.
+tls:
+  caDuration: 87600h      # 10 years
+  caRenewBefore: 720h
+  duration: 2160h         # 90 days
+  renewBefore: 360h       # renewed 15 days before expiry, reloaded by Trino
+  # Java keystores need a password; it protects nothing here (tls.key sits
+  # unencrypted in the same Secret), so it is not kept with the secrets.
+  keystorePassword: sdip-trino-keystore

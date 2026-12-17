@@ -51,27 +51,16 @@ spec:
         - name: trino
           image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
           imagePullPolicy: {{ $cfg.image.pullPolicy }}
-          # The image's CMD, preceded by a fresh internal-communication secret
-          # and a self-signed certificate for HTTPS, both per pod.
+          # The image's CMD, with a fresh internal-communication secret per pod.
           command:
             - /bin/bash
             - -c
-            - |
-              set -euo pipefail
-              export TRINO_SHARED_SECRET="$(head -c 48 /dev/urandom | base64 -w0)"
-              export TRINO_KEYSTORE_PASSWORD="$(head -c 24 /dev/urandom | base64 -w0)"
-              # /tls survives a container restart; a keystore left from the
-              # previous start has another password and would stop keytool.
-              rm -f /tls/keystore.p12
-              keytool -genkeypair -noprompt -alias trino -keyalg RSA -keysize 2048 -validity 3650 \
-                -dname "CN={{ .Release.Name }}" \
-                -ext "SAN=dns:{{ .Release.Name }},dns:{{ .Release.Name }}.{{ .Release.Namespace }},dns:{{ .Release.Name }}.{{ .Release.Namespace }}.svc.cluster.local,dns:localhost" \
-                -storetype PKCS12 -keystore /tls/keystore.p12 \
-                -storepass "$TRINO_KEYSTORE_PASSWORD" -keypass "$TRINO_KEYSTORE_PASSWORD"
-              exec /usr/lib/trino/bin/launcher run --etc-dir /etc/trino
+            - export TRINO_SHARED_SECRET="$(head -c 48 /dev/urandom | base64 -w0)"; exec /usr/lib/trino/bin/launcher run --etc-dir /etc/trino
           env:
             - name: ORACLE_APP_USER
               value: {{ $cfg.oracleAppUser | quote }}
+            - name: TRINO_KEYSTORE_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Release.Name }}-keystore-password, key: password } }
             - name: CLICKHOUSE_READ_USER_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: CLICKHOUSE_READ_USER_PASSWORD } }
             - name: MSSQL_SA_PASSWORD
@@ -102,7 +91,9 @@ spec:
             - { name: etc, mountPath: /etc/trino/access-control.properties, subPath: access-control.properties, readOnly: true }
             - { name: etc, mountPath: /etc/trino/rules.json, subPath: rules.json, readOnly: true }
             - { name: auth, mountPath: /auth, readOnly: true }
-            - { name: tls, mountPath: /tls }
+            # The whole Secret as a folder (not subPath), so cert-manager's
+            # renewals reach the file Trino reloads.
+            - { name: tls, mountPath: /tls, readOnly: true }
           {{- with $cfg.resources }}
           resources:
 {{ toYaml . | indent 12 }}
@@ -114,5 +105,9 @@ spec:
           configMap: { name: {{ .Release.Name }}-etc }
         - name: auth
           emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        # Issued by cert-manager (templates/certificates.yaml); the pod waits
+        # in ContainerCreating until the first certificate exists.
         - name: tls
-          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+          secret:
+            secretName: {{ .Release.Name }}-tls
+            defaultMode: 0440

@@ -47,11 +47,24 @@ spec:
         - name: trino
           image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
           imagePullPolicy: {{ $cfg.image.pullPolicy }}
-          # The image's CMD, with a fresh internal-communication secret per pod.
+          # The image's CMD, preceded by a fresh internal-communication secret
+          # and a self-signed certificate for HTTPS, both per pod.
           command:
             - /bin/bash
             - -c
-            - export TRINO_SHARED_SECRET="$(head -c 48 /dev/urandom | base64 -w0)"; exec /usr/lib/trino/bin/launcher run --etc-dir /etc/trino
+            - |
+              set -euo pipefail
+              export TRINO_SHARED_SECRET="$(head -c 48 /dev/urandom | base64 -w0)"
+              export TRINO_KEYSTORE_PASSWORD="$(head -c 24 /dev/urandom | base64 -w0)"
+              # /tls survives a container restart; a keystore left from the
+              # previous start has another password and would stop keytool.
+              rm -f /tls/keystore.p12
+              keytool -genkeypair -noprompt -alias trino -keyalg RSA -keysize 2048 -validity 3650 \
+                -dname "CN={{ .Release.Name }}" \
+                -ext "SAN=dns:{{ .Release.Name }},dns:{{ .Release.Name }}.{{ .Release.Namespace }},dns:{{ .Release.Name }}.{{ .Release.Namespace }}.svc.cluster.local,dns:localhost" \
+                -storetype PKCS12 -keystore /tls/keystore.p12 \
+                -storepass "$TRINO_KEYSTORE_PASSWORD" -keypass "$TRINO_KEYSTORE_PASSWORD"
+              exec /usr/lib/trino/bin/launcher run --etc-dir /etc/trino
           env:
             - name: ORACLE_APP_USER
               value: {{ $cfg.oracleAppUser | quote }}
@@ -64,6 +77,9 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+              protocol: TCP
+            - name: https
+              containerPort: 8443
               protocol: TCP
           readinessProbe:
             httpGet: { path: /v1/info, port: http }
@@ -82,6 +98,7 @@ spec:
             - { name: etc, mountPath: /etc/trino/access-control.properties, subPath: access-control.properties, readOnly: true }
             - { name: etc, mountPath: /etc/trino/rules.json, subPath: rules.json, readOnly: true }
             - { name: auth, mountPath: /auth, readOnly: true }
+            - { name: tls, mountPath: /tls }
           {{- with $cfg.resources }}
           resources:
 {{ toYaml . | indent 12 }}
@@ -92,4 +109,6 @@ spec:
         - name: etc
           configMap: { name: {{ .Release.Name }}-etc }
         - name: auth
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }
+        - name: tls
           emptyDir: { medium: Memory, sizeLimit: 1Mi }

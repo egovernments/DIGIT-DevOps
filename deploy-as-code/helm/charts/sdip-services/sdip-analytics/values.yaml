@@ -14,8 +14,9 @@ imagePullSecrets: []
 replicas: 1
 httpPort: 8787
 
-# Secret with LENSPACK_CLICKHOUSE_URL (read_user on sdip-clickhouse) and
-# LENSPACK_ADMIN_PASSWORD (rendered by cluster-configs).
+# Secret with LENSPACK_CLICKHOUSE_URL (read_user on sdip-clickhouse),
+# LENSPACK_ADMIN_PASSWORD and, for the chat, LLM_API_KEY (rendered by
+# cluster-configs).
 secret: sdip-analytics-stack
 
 service:
@@ -27,8 +28,36 @@ persistence:
   storageClass: managed-csi
   size: 5Gi
 
-# Lenspack server config. No LLM provider is configured, so the chat stays off:
-# it sends query results to an external LLM and needs the data owner's approval.
+# The chat (LLM query builder). Off by default: it sends query results
+# (aggregates of citizen data) to the chosen provider, which needs the data
+# owner's approval (SDIP Phase-2/lenspack/SDIP-VENDOR.md). With enabled: false
+# no provider is passed to Lenspack, whatever the Secret holds.
+#
+#   provider  openai | anthropic | google | open-model
+#   model     empty: the provider's default (openai gpt-4.1-mini, google
+#             gemini-3.5-flash-lite, anthropic claude-haiku-5-5);
+#             required for open-model
+#   baseUrl   empty: the provider's own endpoint; required for open-model
+#             (an OpenAI-compatible URL ending in /v1: vLLM, Ollama, TGI, ...)
+#   useApiKey set to false only for an open-model endpoint without a key;
+#             otherwise the key is LLM_API_KEY in the Secret (llmApiKey in
+#             cluster-configs), mounted as a file
+#   pricing   US$ per million tokens, e.g. { input: 0.4, output: 1.6,
+#             cachedInput: 0.1 }. Anthropic models have built-in prices; for
+#             the others, without pricing the calls are metered as unpriced
+#             and budget.usdPerDay below cannot cap the spend.
+#
+# Set these under sdip-analytics.chat in the env file. Leave useApiKey and
+# pricing out of this file: the chart merges env values over these with
+# mergeOverwrite, which cannot override a value with false or empty.
+chat:
+  enabled: false
+  provider: openai
+  model: ""
+  baseUrl: ""
+
+# Lenspack server config. The chat's provider is passed separately
+# (LENSPACK_LLM_PROVIDERS, from chat above).
 config: |
   sources:
     spine: { url: env:CLICKHOUSE_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }

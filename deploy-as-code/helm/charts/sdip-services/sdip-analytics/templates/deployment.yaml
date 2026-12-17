@@ -1,5 +1,6 @@
 {{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
 {{- if ne (toString $cfg.image.tag) "unconfigured" }}
+{{- $llm := include "sdip-analytics.chatProvider" $cfg | fromJson }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,6 +24,9 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name }}
       annotations:
         checksum/config: {{ $cfg.config | sha256sum }}
+        # Lenspack reads the LLM key file once at start-up; change this (or
+        # restart) after rotating LLM_API_KEY.
+        checksum/chat: {{ toJson $llm | sha256sum }}
     spec:
       automountServiceAccountToken: false
       {{- with $cfg.imagePullSecrets }}
@@ -42,6 +46,12 @@ spec:
               valueFrom: { secretKeyRef: { name: {{ $cfg.secret }}, key: LENSPACK_CLICKHOUSE_URL } }
             - name: LENSPACK_ADMIN_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $cfg.secret }}, key: LENSPACK_ADMIN_PASSWORD } }
+            {{- if $llm }}
+            # The chat (LLM query builder). The key is not in here: apiKeyFile
+            # points at /llm/api-key, mounted from the Secret's LLM_API_KEY.
+            - name: LENSPACK_LLM_PROVIDERS
+              value: {{ list $llm | toJson | quote }}
+            {{- end }}
           ports:
             - name: http
               containerPort: {{ $cfg.httpPort }}
@@ -58,6 +68,9 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /config, readOnly: true }
             - { name: data, mountPath: /data }
+            {{- if $llm.apiKeyFile }}
+            - { name: llm-key, mountPath: /llm, readOnly: true }
+            {{- end }}
           {{- with $cfg.resources }}
           resources:
 {{ toYaml . | indent 12 }}
@@ -67,4 +80,14 @@ spec:
           configMap: { name: {{ .Release.Name }}-config }
         - name: data
           persistentVolumeClaim: { claimName: {{ .Release.Name }}-data }
+        {{- if $llm.apiKeyFile }}
+        # Not optional: without LLM_API_KEY in the Secret the pod does not
+        # start (FailedMount) rather than running a chat that cannot sign in.
+        - name: llm-key
+          secret:
+            secretName: {{ $cfg.secret }}
+            defaultMode: 0400
+            items:
+              - { key: LLM_API_KEY, path: api-key }
+        {{- end }}
 {{- end }}

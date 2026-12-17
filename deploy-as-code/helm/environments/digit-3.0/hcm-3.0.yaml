@@ -70,11 +70,14 @@ cluster-configs:
         # backbone-3-0
         vault: "http://vault.backbone-3-0:8200/"
         # hcm-3-0
+        beneficiary-idgen: "http://beneficiary-idgen.hcm-3-0:8080/"
         excel-ingestion: "http://excel-ingestion.hcm-3-0:8080/"
         facility: "http://facility.hcm-3-0:8080/"
+        household: "http://household.hcm-3-0:8080/"
         product: "http://product.hcm-3-0:8080/"
         project: "http://project.hcm-3-0:8080/"
         project-factory: "http://project-factory.hcm-3-0:8080/"
+        referralmanagement: "http://referralmanagement.hcm-3-0:8080/"
         service-request: "http://service-request.hcm-3-0:8080/"
   secrets:
     db:
@@ -89,6 +92,16 @@ cluster-configs:
 #  HCM SERVICES
 #  Application micro-services (alphabetical)
 # ==========================================================================
+beneficiary-idgen:
+  # Kargo writes the chart version and image tags on first promotion.
+  idgen:
+    templateCode: id.pool.number
+  redis:
+    # The legacy Health service uses the same Redis instance.
+    keyPrefix: hcm-3-0:beneficiary-idgen
+  ingress:
+    enabled: true
+    gateway: true
 facility: # Facility master data & project mapping
   chart-version: "3.0.1"
   replicas: 1
@@ -124,6 +137,12 @@ facility: # Facility master data & project mapping
     gateway: true
     additionalAnnotations: |
       cert-manager.io/cluster-issuer: letsencrypt-prod
+household:
+  # Kargo writes the chart version and image tags on first promotion.
+  cache-key-prefix: "hcm-3-0"
+  ingress:
+    enabled: true
+    gateway: true
 persister: # Kafka -> Postgres persister for HCM records
   # chart-version / image.tag are written by Kargo on promotion (the app appears after the first one).
   # Kafka + DB come from egov-config above: kafka-kraft-controller-headless.backbone-3-0:9092,
@@ -135,7 +154,7 @@ persister: # Kafka -> Postgres persister for HCM records
     ref: "develop"
     link: "hcmnxt"
   # Project Factory and Excel ingestion keep their mappings under local-setup.
-  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/project-factory-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/excel-ingestion-persister.yml,file:///work-dir/hcmnxt/backend/service-request/src/main/resources/service-request-persister.yml"
+  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/project-factory-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/excel-ingestion-persister.yml,file:///work-dir/hcmnxt/backend/service-request/src/main/resources/service-request-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-dispatch-log-persister.yml,file:///work-dir/hcmnxt/backend/household/src/main/resources/household-persister.yml,file:///work-dir/hcmnxt/backend/referralmanagement/src/main/resources/referral-management-persister.yml"
   chart-version: '3.0.0'
   image:
     tag: 'v2.9.2-4a60f20'
@@ -274,6 +293,16 @@ project-factory: # Campaign setup (projects / facilities / resources)
       extraEnv: |
         - name: SCHEMA_NAME
           value: public
+  ingress:
+    enabled: true
+    gateway: true
+referralmanagement:
+  # Promote Household first so the Household API is available for downsync.
+  # Kargo writes the chart version and image tags on first promotion.
+  cache-key-prefix: "hcm-3-0"
+  downsync:
+    pregenEnabled: false
+    serviceRequestEnabled: false
   ingress:
     enabled: true
     gateway: true

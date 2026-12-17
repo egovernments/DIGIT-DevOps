@@ -268,7 +268,7 @@ def on_cancel(ack, respond):
 
 def main():
     global _app
-    _app = App(token=config.slack_bot_token())
+    _app = App(token=config.slack_bot_token(), request_verification_enabled=False)
     _app.command("/scale")(handle_scale)
     _app.action("scale_confirm")(on_confirm)
     _app.action("scale_cancel")(on_cancel)

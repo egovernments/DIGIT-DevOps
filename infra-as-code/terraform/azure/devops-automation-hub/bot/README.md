@@ -1,6 +1,6 @@
-# Scaler bot (Phase 1)
+# Saarthi (Phase 1)
 
-A Slack ChatOps bot that pauses and resumes cluster scale-down on request, with approval, an audit trail, and automatic resume. Runs on the hub VM (see `../`), talks to Slack over **Socket Mode** (outbound only, no inbound port), and acts on Azure with the VM's **managed identity** (no cloud credentials on disk).
+**Saarthi** is a Slack ChatOps bot that pauses and resumes cluster scale-down on request, with approval, an audit trail, and automatic resume. Runs on the hub VM (see `../`), talks to Slack over **Socket Mode** (outbound only, no inbound port), and acts on Azure with the VM's **managed identity** (no cloud credentials on disk).
 
 ## Commands
 
@@ -33,7 +33,7 @@ Requires the hub VM's managed identity to hold `automation-runbook-operator` on 
 
 ## Slack app setup (one time)
 
-1. api.slack.com/apps -> Create New App -> From scratch.
+1. api.slack.com/apps -> Create New App -> From scratch -> name it **Saarthi**.
 2. Socket Mode -> enable -> app-level token (`xapp-`, scope `connections:write`).
 3. OAuth & Permissions -> bot scopes `commands`, `chat:write` -> Install -> bot token (`xoxb-`).
 4. Slash Commands -> create `/scale`.

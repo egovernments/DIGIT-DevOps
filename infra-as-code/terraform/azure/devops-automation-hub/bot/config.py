@@ -1,6 +1,6 @@
 import os
 
-BOT_NAME = os.environ.get("BOT_NAME", "Automation Bot")
+BOT_NAME = os.environ.get("BOT_NAME", "Saarthi")
 ALERT_CHANNEL = os.environ.get("ALERT_CHANNEL", "#devops-automation")
 ALLOWLIST = {u.strip() for u in os.environ.get("ALLOWLIST", "").split(",") if u.strip()}
 DATA_DIR = os.environ.get("DATA_DIR", "/opt/automation-hub/data")

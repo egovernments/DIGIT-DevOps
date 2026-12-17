@@ -26,7 +26,7 @@ def _sched_state(name, kind):
         return "⏸️", "paused", s["next_run"]
     if ov and ov.get("type") == "reschedule":
         return "🟠", "moved", ov.get("when")
-    return "⚪", "off", s["next_run"]
+    return "🔴", "off", s["next_run"]
 
 
 def _buttons(value):
@@ -111,22 +111,15 @@ def list_blocks():
     rows = []
     for name in azure_ops.CLUSTERS:
         try:
-            _, dword, dnext = _sched_state(name, "down")
-            _, uword, unext = _sched_state(name, "up")
-            rows.append([name, dword, actions.fmt_tbl(dnext), uword, actions.fmt_tbl(unext)])
+            dg, _, dnext = _sched_state(name, "down")
+            ug, _, unext = _sched_state(name, "up")
+            rows.append((name, dg, actions.fmt_tbl(dnext), ug, actions.fmt_tbl(unext)))
         except Exception as exc:  # noqa: BLE001
-            rows.append([name, "err", str(exc)[:16], "", ""])
-    cwid = max([len("CLUSTER")] + [len(r[0]) for r in rows])
-    swid = max([6] + [len(r[1]) for r in rows] + [len(r[3]) for r in rows])
-    twid = max([12] + [len(r[2]) for r in rows] + [len(r[4]) for r in rows])
-
-    def line(c, ds, dt, us, ut):
-        return f"{c.ljust(cwid)}   {ds.ljust(swid)} {dt.ljust(twid)}   {us.ljust(swid)} {ut}".rstrip()
-
-    head = f"{'CLUSTER'.ljust(cwid)}   {'SCALE-DOWN'.ljust(swid + 1 + twid)}   SCALE-UP"
-    table = "```\n" + head + "\n" + "\n".join(line(*r) for r in rows) + "\n```"
+            rows.append((name, "⚠️", str(exc)[:24], "", ""))
+    w = max(len(r[0]) for r in rows)
+    lines = [f"`{name.ljust(w)}`   ↓ {dg} {dn}    ↑ {ug} {un}" for name, dg, dn, ug, un in rows]
     return [
         _header("Clusters"),
-        _context("Next run · IST · status: on · paused · moved · off"),
-        _section(table),
+        _context("Next run · IST · ↓ scale-down · ↑ scale-up · 🟢 on · 🔴 off · ⏸️ paused · 🟠 moved"),
+        _section("\n".join(lines)),
     ]

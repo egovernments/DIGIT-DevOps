@@ -72,8 +72,13 @@ def confirm_reschedule(cluster, kind, when_iso, reason):
         f"New one-off: *{actions.fmt(when)}*  (runbook Action = {action})",
         f"Regular schedule resumes: *{actions.fmt(reenable)}*",
         f"Then next regular run: *{actions.fmt(following)}*",
-        f"Reason: {reason}",
     ]
+    existing = store.get(cluster, kind)
+    if existing and existing.get("type") == "pause":
+        lines.append(f"_Replaces the current pause (would have resumed {actions.fmt_short(existing['reenable_at'])})_")
+    elif existing and existing.get("type") == "reschedule":
+        lines.append(f"_Replaces the current reschedule (to {actions.fmt_short(existing.get('when'))})_")
+    lines.append(f"Reason: {reason}")
     value = json.dumps({"action": "reschedule", "cluster": cluster, "kind": kind,
                         "when": when_iso, "reason": reason})
     return [_section("\n".join(lines)), _buttons(value)]

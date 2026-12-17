@@ -4,10 +4,20 @@ BOT_NAME = os.environ.get("BOT_NAME", "Saarthi")
 ALERT_CHANNEL = os.environ.get("ALERT_CHANNEL", "#devops-automation")
 ALLOWLIST = {u.strip() for u in os.environ.get("ALLOWLIST", "").split(",") if u.strip()}
 DATA_DIR = os.environ.get("DATA_DIR", "/opt/automation-hub/data")
-CLUSTERS_FILE = os.environ.get("CLUSTERS_FILE", os.path.join(os.path.dirname(__file__), "clusters.yaml"))
+
+# config/clusters.yaml lives beside the app/ package (one dir up from this file).
+_APP_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CLUSTERS_FILE = os.environ.get("CLUSTERS_FILE", os.path.join(_APP_ROOT, "config", "clusters.yaml"))
+
 MAX_PAUSE_DAYS = int(os.environ.get("MAX_PAUSE_DAYS", "14"))
+MAX_RESCHEDULE_DAYS = int(os.environ.get("MAX_RESCHEDULE_DAYS", "14"))
 TZ = os.environ.get("TZ", "Asia/Kolkata")
 KEY_VAULT_NAME = os.environ.get("KEY_VAULT_NAME")
+
+# Azure rejects a OneTime schedule less than ~5 min out; keep a margin.
+ONEOFF_MIN_LEAD_MIN = int(os.environ.get("ONEOFF_MIN_LEAD_MIN", "6"))
+# How long after the moved/held slot to re-enable the regular schedule.
+REENABLE_BUFFER_MIN = int(os.environ.get("REENABLE_BUFFER_MIN", "5"))
 
 
 def secret(env_name, kv_key):

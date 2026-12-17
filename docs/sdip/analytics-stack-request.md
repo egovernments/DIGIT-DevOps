@@ -21,12 +21,12 @@ rendered with `helm template` yet (no Helm on the author's machine); please lint
 ## What we need from DevOps
 
 1. **ClickHouse.** May SDIP use the existing `clickhouse` namespace instance
-   (ClickStack, 25.7)? If yes: a database `sdip` plus users `sdip_rw`,
-   `sdip_read` and `sdip_nl_sql` (read-only, 10 s / 10k rows / 2 GB limits). If it
+   (ClickStack, 25.7)? If yes: run `docs/sdip/clickhouse-accounts.sql`
+   (database `sdip`, users `sdip_rw`, `sdip_read`, `sdip_nl_sql`). If it
    is reserved for logs, please advise on a separate ClickHouse for SDIP.
-2. **PostgreSQL.** One database `sdip_analytics` with a read-write and a
-   read-only user, on the Azure server SDIP already uses or on
-   `backbone-3-0` PostgreSQL 18, whichever you prefer.
+2. **PostgreSQL.** Database `sdip_analytics` on `backbone-3-0` PostgreSQL 18
+   (in-cluster, so SDIP can port-forward to load data): run
+   `docs/sdip/postgres-accounts.sql`.
 3. **Secrets** (SOPS, namespace `sdip`), keys only; values to be agreed privately:
    - `sdip-trino-catalogs`: `SDIP_PG_URL`, `SDIP_PG_USER`, `SDIP_PG_PASSWORD`,
      `CLICKHOUSE_URL`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`; later, when the
@@ -34,8 +34,8 @@ rendered with `helm template` yet (no Helm on the author's machine); please lint
      `MSSQL_USER`, `MSSQL_PASSWORD`, `ORACLE_APP_USER`, `ORACLE_APP_USER_PASSWORD`.
      Read-only users only, never `sa`/`SYSTEM`.
    - `sdip-lenspack`: `ANALYTICS_DB_URL`, `LENSPACK_ADMIN_PASSWORD`
-   - `sdip-mssql`: `MSSQL_SA_PASSWORD`
-   - `sdip-oracle`: `ORACLE_PASSWORD`, `APP_USER_PASSWORD`
+   - `sdip-mssql`: `MSSQL_SA_PASSWORD`, `MSSQL_LOADER_PASSWORD`, `MSSQL_READER_PASSWORD`
+   - `sdip-oracle`: `ORACLE_PASSWORD`, `APP_USER_PASSWORD`, `ORACLE_READER_PASSWORD`
 4. **Lenspack image.** An image build for `Phase-2/lenspack` (like
    `sdip-backend`/`sdip-ui` in `build/build-config.yml`), e.g. `egovio/sdip-lenspack`.
 5. **Lenspack web address.** The UI shows it in a frame, so the browser must
@@ -48,6 +48,19 @@ rendered with `helm template` yet (no Helm on the author's machine); please lint
    `charts/argo-cd/unified-dev/sdip/sdip-app-set.yaml`.
 
 ## Built in
+
+- Accounts the charts create themselves (passwords from the Secrets):
+  - SQL Server: database `sdip`, `sdip_loader` (read-write) and `sdip_reader`
+    (read-only, for Trino), by a PostSync Job that is safe to re-run.
+  - Oracle: `sdip` (read-write owner, made by the image) and `sdip_reader`
+    (read-only on schema `sdip`), on first database creation.
+- Ready-to-run scripts for the shared databases, to be run once by DevOps:
+  `docs/sdip/clickhouse-accounts.sql` (sdip_rw, sdip_read, sdip_nl_sql) and
+  `docs/sdip/postgres-accounts.sql` (sdip_analytics_rw, sdip_analytics_ro).
+- SDIP developers load synthetic data from laptops through `kubectl port-forward`
+  (read-only cluster role is enough), so the analytics PostgreSQL should be
+  **in the cluster** (backbone-3-0 PostgreSQL 18): the Azure server cannot be
+  port-forwarded.
 
 - NetworkPolicies: Trino accepts only sdip-backend and sdip-lenspack; SQL Server and
   Oracle accept only Trino; Lenspack accepts only the nginx ingress controller

@@ -1,0 +1,19 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+# Run by the image once, when the database is first created on the empty disk.
+# APP_USER (sdip) is created by the image itself and owns the data (read-write).
+# This adds sdip_reader, read-only on the sdip schema, for Trino.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-initdb
+data:
+  10-reader.sh: |
+    #!/bin/bash
+    set -e
+    sqlplus -s / as sysdba <<SQL
+    WHENEVER SQLERROR EXIT FAILURE
+    ALTER SESSION SET CONTAINER = FREEPDB1;
+    CREATE USER sdip_reader IDENTIFIED BY "${ORACLE_READER_PASSWORD}";
+    GRANT CREATE SESSION TO sdip_reader;
+    GRANT READ ANY TABLE ON SCHEMA ${APP_USER} TO sdip_reader;
+    SQL

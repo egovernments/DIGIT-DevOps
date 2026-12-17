@@ -36,7 +36,9 @@ spec:
           {{- with $cfg.envFromSecret }}
           envFrom: [ { secretRef: { name: {{ . | quote }} } } ]
           {{- end }}
-          volumeMounts: [ { name: data, mountPath: {{ $cfg.dataPath }} } ]
+          volumeMounts:
+            - { name: data,   mountPath: {{ $cfg.dataPath }} }
+            - { name: initdb, mountPath: /container-entrypoint-initdb.d }
           # First start creates the database on the empty disk (minutes); liveness
           # only begins after this succeeds.
           startupProbe:   { tcpSocket: { port: db }, periodSeconds: 10, failureThreshold: {{ $cfg.startupFailureThreshold }} }
@@ -47,6 +49,8 @@ spec:
           {{- end }}
           livenessProbe:  { tcpSocket: { port: db }, periodSeconds: 30 }
           resources: {{ toYaml $cfg.resources | nindent 12 }}
+      volumes:
+        - { name: initdb, configMap: { name: {{ .Release.Name }}-initdb, defaultMode: 0755 } }
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:

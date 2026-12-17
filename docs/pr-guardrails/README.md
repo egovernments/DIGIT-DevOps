@@ -60,6 +60,8 @@ landed where it did, plus the resource change of every service it touches.
 - **Stricter branches**: on `uat-saas` and `unified-sandbox` (customer UAT and the public
   try.digit.org) every config value change is reviewed; only onboarding, resources within limits and
   probes are self-service.
+- **Fork PRs**: a PR from a fork is never merged by the bot. Even when every change is
+  self-service, it goes to a DevOps code owner. Push your branch to this repo to get ✅.
 
 ### Blocked ⛔ and how to fix it
 
@@ -71,8 +73,11 @@ landed where it did, plus the resource change of every service it touches.
 | `resources` | A request is larger than its limit, a value is not a quantity, or `-Xmx` is not below `memory_limits`. |
 | `tag` | `latest`/`master`/`main`/`develop` move; pin a build tag such as `master-1a2b3c4`. |
 
-If you believe the block is wrong, ask DevOps. A DevOps code owner can add the
+If you believe the block is wrong, ask DevOps. A DevOps owner can add the
 `env-guard/override` (`chart-guard/override`) label, which turns the block into a normal DevOps review.
+Only the owners on the catch-all `*` line of the target branch's CODEOWNERS count (master's `*` line
+if the branch has none); per-file owners and teams cannot override. An override never makes a PR ✅:
+a person still reviews and merges it.
 
 ### Recipes
 

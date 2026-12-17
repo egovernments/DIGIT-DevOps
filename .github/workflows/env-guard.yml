@@ -84,6 +84,8 @@ jobs:
       - name: Judge
         id: judge
         env:
+          # true when the PR branch lives outside this repo (a fork, or a deleted fork)
+          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -93,7 +95,14 @@ jobs:
             --branch "$BASE_REF" --base HEAD --head "$HEAD_SHA" \
             ${base7d:+--base-7d "$base7d"} --online \
             --json result.json --md comment.md
-          echo "verdict=$(jq -r .verdict result.json)" >> "$GITHUB_OUTPUT"
+          verdict="$(jq -r .verdict result.json)"
+          # Fork PRs never auto-merge: a self-service verdict goes to a DevOps code owner instead.
+          if [ "$FORK" = "true" ] && [ "$verdict" = "auto" ]; then
+            verdict=devops
+            sed -i -e '2s/.*/### 👀 env-guard: Needs DevOps review/' \
+                   -e '4s/.*/This PR comes from a fork, so a DevOps code owner reviews it. The changes themselves are self-service./' comment.md
+          fi
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
           echo "mode=$(jq -r .mode result.json)" >> "$GITHUB_OUTPUT"
           cat comment.md >> "$GITHUB_STEP_SUMMARY"
 
@@ -105,8 +114,14 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          # Honoured only when the label was added by someone CODEOWNERS on the base branch names.
-          owners="$(grep -ohE '@[A-Za-z0-9-]+' repo/CODEOWNERS repo/.github/CODEOWNERS 2>/dev/null | tr -d @ | sort -u)"
+          # Honoured only for the catch-all `*` owners in CODEOWNERS on the base branch (DevOps),
+          # not for per-file owners. Falls back to master's `*` line if the base branch has none.
+          # Teams (@org/team) are not honoured, only named users.
+          star_owners() { grep -hE '^[[:space:]]*\*[[:space:]]' | grep -oE '@[A-Za-z0-9-]+(/[A-Za-z0-9_.-]+)?' | grep -v / | tr -d @ | sort -u || true; }
+          owners="$({ cat repo/CODEOWNERS repo/.github/CODEOWNERS repo/docs/CODEOWNERS 2>/dev/null || true; } | star_owners)"
+          if [ -z "$owners" ]; then
+            owners="$(for f in CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS; do git -C repo show "origin/master:$f" 2>/dev/null; done | star_owners)"
+          fi
           who="$(gh api --paginate "repos/$REPO/issues/$PR/events" \
                   --jq '[.[] | select(.event=="labeled" and .label.name=="env-guard/override")] | last | .actor.login // empty')"
           if [ -n "$who" ] && grep -qxiF "$who" <<<"$owners"; then

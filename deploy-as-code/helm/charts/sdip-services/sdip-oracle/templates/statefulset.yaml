@@ -36,6 +36,15 @@ spec:
         - name: oracle
           image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
           imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          # The image's entrypoint, after releasing the shared memory of an
+          # instance that died in an earlier run of this container: the pod
+          # keeps its IPC namespace across container restarts, so without this
+          # one crash leaves every restart failing with ORA-01081. On a clean
+          # start "shutdown abort" only reports that Oracle is not running.
+          command:
+            - /bin/bash
+            - -c
+            - echo "shutdown abort" | sqlplus -s -L / as sysdba >/dev/null 2>&1 || true; exec container-entrypoint.sh
           env:
             - name: TZ
               value: UTC

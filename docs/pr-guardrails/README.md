@@ -141,7 +141,7 @@ already in the comment, so the review is quick.
 ### How it works
 
 ```
-PR opened/updated ──► env-guard workflow (pull_request_target, copy from the PR's base branch)
+PR opened/updated ──► env-guard workflow (pull_request_target, always the copy on master)
                         │ guard code + policy: checked out from unified-dev (env-guard) / master (chart-guard)
                         │ PR head: fetched as git data only, parsed with yaml.SafeLoader, never executed
                         ▼
@@ -159,10 +159,10 @@ PR opened/updated ──► env-guard workflow (pull_request_target, copy from t
 | `.github/env-guard/policy.yaml` | Per-branch rules, limits, protected services, sensitive keys, mode. **Single copy on unified-dev**, read by all five branches. |
 | `.github/env-guard/test_guard.py`, `backtest.py` | 36 unit tests; replay of merged PRs. |
 | `.github/env-guard/rulesets/env-guard.json` | Ruleset that requires the `env-guard` status (Kargo + admins bypass, like the image.tag guards). |
-| `.github/workflows/env-guard.yml` | Same file on each of the five branches. |
+| `.github/workflows/env-guard.yml` **on master** | One workflow for all five branches. GitHub always runs a `pull_request_target` workflow from the default branch, so a copy on an env branch would never fire. |
 | helm-charts `.github/chart-guard/`, `.github/workflows/chart-guard.yaml` | Same design for charts. |
 
-**Security model.** `pull_request_target` runs the workflow file from the base branch, so a PR
+**Security model.** `pull_request_target` runs the workflow file from master (the default branch), so a PR
 cannot change the workflow or the rules that judge it; `.github/**` is never self-service. The
 PR's files are read with `git show` and parsed with the safe loader; no script, chart, plugin or
 hook from the PR runs. Actions are pinned to commit SHAs. The bot token is a dedicated GitHub App
@@ -199,7 +199,7 @@ python3 .github/env-guard/backtest.py --branch unified-dev --prs prs.json --csv 
 
 | When | Step | Who |
 |---|---|---|
-| Thu 17 Dec | Merge the guard PRs on all five branches + helm-charts (report mode). | DevOps |
+| Thu 17 – Fri 18 Dec | Merge the guard code on unified-dev (#6355), the workflow on master (#6362) and helm-charts #334 (report mode). Confirm the first live comment; if no run appears, an org owner must allow `pull_request_target` in the Actions event policy (blocked by default in public repos since 2 Dec 2026). | DevOps |
 | Fri 18 Dec | Close the gaps below (token, CODEOWNERS, digit-lts code-owner review). Create the App. | Repo admin |
 | Fri 18 – Tue 22 Dec | Watch report-mode verdicts on live PRs. Anything marked ✅ that you would not have merged → tighten `policy.yaml`, add a test. | DevOps |
 | Tue 22 Dec | Apply the rulesets/protection below. `mode: enforce` for **unified-dev, unified-qa, helm-charts**. | DevOps + admin |

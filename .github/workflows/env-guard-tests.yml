@@ -1,0 +1,27 @@
+name: env-guard tests
+
+# Unit tests for the env-guard engine and policy. No secrets, read-only token.
+on:
+  pull_request:
+    branches: [unified-dev]
+    paths: [".github/env-guard/**", ".github/workflows/env-guard*.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - run: pip install --disable-pip-version-check -q 'pyyaml==6.0.2' 'pytest==8.3.4'
+      - name: Policy parses
+        run: python3 -c "import yaml; p = yaml.safe_load(open('.github/env-guard/policy.yaml')); assert {'unified-dev','unified-qa','uat-saas','digit-lts','unified-sandbox'} <= set(p['branches'])"
+      - name: Unit tests
+        run: python3 -m pytest .github/env-guard -q

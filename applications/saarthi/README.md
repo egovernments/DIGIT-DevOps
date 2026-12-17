@@ -21,13 +21,22 @@ Each cluster's Automation Account runs a `*-nodepool-scaler` runbook on two sche
 
 See `.env.example`. With `KEY_VAULT_NAME` set, the Slack bot/app tokens are read from Key Vault (`slack-bot-token`, `slack-app-token`) using the VM identity, so no Slack secrets live on the box.
 
+## Build (CI)
+
+The image is built by the central reusable engine, not on the VM. `build/build-config.yml` maps `saarthi` -> `applications/saarthi`, and `.github/workflows/code-build-saarthi.yaml` calls `reusable-build.yaml@reusable-build-v1` on push to `master` (or manual dispatch), pushing multi-arch `egovio/saarthi:<branch>-<sha>` with a Trivy gate and cosign signing.
+
 ## Run
 
+The VM pulls the CI image (no local build). Set the tag in `.env`:
+
 ```bash
-cp .env.example .env     # set ALLOWLIST, KEY_VAULT_NAME, BOT_NAME
-docker compose up -d --build
+cp .env.example .env     # set ALLOWLIST, KEY_VAULT_NAME, BOT_NAME, SAARTHI_TAG
+docker compose pull
+docker compose up -d
 docker compose logs -f
 ```
+
+`SAARTHI_TAG` is the tag the CI build published (e.g. `master-ab12cd3`); update it and re-run `pull && up -d` to deploy a new build.
 
 Requires the hub VM's managed identity to hold `automation-runbook-operator` on the five Automation Accounts (provisioned in `infra-as-code/terraform/azure/devops-automation-hub`) and `Key Vault Secrets User` on the vault.
 

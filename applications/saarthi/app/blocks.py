@@ -115,11 +115,17 @@ def list_blocks():
             ug, _, unext = _sched_state(name, "up")
             rows.append((name, dg, actions.fmt_tbl(dnext), ug, actions.fmt_tbl(unext)))
         except Exception as exc:  # noqa: BLE001
-            rows.append((name, "⚠️", str(exc)[:24], "", ""))
-    w = max(len(r[0]) for r in rows)
-    lines = [f"`{name.ljust(w)}`   ↓ {dg} {dn}    ↑ {ug} {un}" for name, dg, dn, ug, un in rows]
+            rows.append((name, "⚠️", str(exc)[:24], "⚠️", ""))
+    w = max([len("CLUSTER")] + [len(r[0]) for r in rows])
+    tw = max([12] + [len(r[2]) for r in rows] + [len(r[4]) for r in rows])
+    head = f"{'CLUSTER'.ljust(w)}     SCALE-DOWN{' ' * (tw - 2)}SCALE-UP"
+    body = "\n".join(
+        f"{name.ljust(w)}   {dg} {dn.ljust(tw)}   {ug} {un}"
+        for name, dg, dn, ug, un in rows
+    )
+    table = f"```\n{head}\n{body}\n```"
     return [
         _header("Clusters"),
-        _context("Next run · IST · ↓ scale-down · ↑ scale-up · 🟢 on · 🔴 off · ⏸️ paused · 🟠 moved"),
-        _section("\n".join(lines)),
+        _context("Times IST · 🟢 on · 🔴 off · ⏸️ paused · 🟠 moved"),
+        _section(table),
     ]

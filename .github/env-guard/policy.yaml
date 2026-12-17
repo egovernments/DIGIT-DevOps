@@ -1,0 +1,203 @@
+# env-guard policy for the DIGIT-DevOps environment branches.
+# Engine: guard.py (same folder). Docs: docs/pr-guardrails/README.md.
+#
+# Only this copy, on unified-dev, is read: every env branch's workflow checks the guard out
+# from unified-dev. A change here is itself a DevOps-reviewed PR (.github/** is never
+# self-service), and it applies to all branches once merged.
+#
+# File rules: first match wins. Handlers:
+#   env_values      one top-level block per service (DIGIT env files)
+#   kargo_project   charts/kargo/config/projects/<project>.yaml  (kargo.services[])
+#   kargo_pipelines kargo-pipelines chart values (unified-sandbox)
+#   appset_list     ApplicationSet whose services come from a list generator
+#   secrets         SOPS file: always DevOps; fails if anything is plaintext
+#   devops          always DevOps review (also the default for any unmatched path)
+version: 1
+
+defaults:
+  mode: report                     # report: comment + labels only. enforce: bot approves and merges `auto` PRs
+  onboarding: auto                 # devs may add their own services when they follow an existing pattern
+  config_changes: devops           # value changes to existing keys (env vars, flags)
+  kargo_hand_edit: redirect        # tag/chart-version edits of Kargo-promoted services: redirect = block with "promote in Kargo"
+  replicas_max: 2
+  limits:
+    max_files: 25
+    max_services: 10
+  resources:
+    max_increase: {memory: 512Mi, cpu: 200m}        # per PR per service, requests and limits, × replicas
+    max_increase_7d: {memory: 1Gi, cpu: 400m}        # cumulative per service over 7 days
+    max_decrease_ratio: 0.5                          # dropping a limit by more than half needs review
+    ceiling: {memory_limit: 2Gi, cpu_limit: "1"}     # per pod
+    new_service: {memory_limit: 1Gi, cpu_limit: "1", replicas: 1}
+    chart_defaults: {cpu_requests: 50m, memory_requests: 256Mi, cpu_limits: 300m, memory_limits: 512Mi}
+  # Chart-structure keys of the DIGIT common chart. A service may only use structure some other
+  # service in the same file already uses ("nothing new"); its own app settings are free.
+  structural_keys: [namespace, replicas, httpPort, appType, ingress, image, affinity, initContainers, healthChecks,
+    lifecycle, cpu_requests, memory_requests, cpu_limits, memory_limits, heap, resources, env, extraEnv, dbEnv,
+    extraInitContainers, extraContainers, extraVolumes, extraVolumeMounts, additionalLabels, podSecurityContext,
+    securityContext, service, serviceMonitor, cron, persistence, hpa, autoscaling, nodeSelector, tolerations,
+    serviceAccount, podAnnotations, java-args, central-instance-enabled, db-schema-names]
+  reserved_top_keys: [global, cluster-configs, deployment, egov-config, kargo]
+  # Platform, backbone, monitoring, analytics, security and third-party (open-source) services.
+  # Adding or changing any of them always needs DevOps.
+  protected_services:
+    - kong*
+    - keycloak*
+    - vault*
+    - openbao*
+    - oauth2-proxy*
+    - ingress*
+    - nginx*
+    - gateway
+    - zuul
+    - cert-manager*
+    - external-dns*
+    - cluster-configs
+    - postgres*
+    - pgadmin*
+    - pgbouncer*
+    - cnpg*
+    - cloudnative-pg*
+    - redis*
+    - valkey*
+    - kafka*
+    - zookeeper*
+    - debezium*
+    - kafka-connect*
+    - connect*
+    - minio*
+    - seaweedfs*
+    - elasticsearch*
+    - es-*
+    - kibana*
+    - logstash*
+    - fluent*
+    - jaeger*
+    - prometheus*
+    - grafana*
+    - alertmanager*
+    - loki*
+    - tempo*
+    - otel*
+    - opentelemetry*
+    - kube-state-metrics*
+    - node-exporter*
+    - superset*
+    - clickhouse*
+    - metabase*
+    - matomo*
+    - posthog*
+    - jupyterhub*
+    - novu*
+    - kyverno*
+    - kubescape*
+    - trivy*
+    - threatmapper*
+    - falco*
+    - argo*
+    - kargo*
+    - cert-*
+    - velero*
+    - playground*
+    - walt*
+    - inji*
+    - esignet*
+    - mimoto*
+    - softhsm*
+    - artifactory*
+    - config-server*
+  protected_namespaces: [backbone*, monitoring, security, kube-*, argocd, kargo*, cert-manager, ingress-nginx, analytics, playground, kyverno, kubescape, platform, inji, cnpg-system]
+  # Any change to an existing service under a matching key path needs DevOps:
+  # exposure (ingress, Kong, hosts, CORS), auth (OTP, Keycloak, roles), secrets,
+  # data (DB, Kafka, storage, retention) and privilege.
+  sensitive_key_pattern: >-
+    (otp|auth|keycloak|oauth|sso|login|captcha|whitelist|allowlist|open-?endpoints|mixed-?mode|cors|csp|
+    password|secret|token|credential|api-?key|encrypt|signing|cert|ssl|tls|
+    ingress|annotation|kong|zuul|gateway|route|domain|
+    role|rbac|serviceaccount|privileged|securitycontext|capabilit|hostnetwork|hostpath|hostport|
+    service\.type|nodeport|loadbalancer|
+    persistence|storage|volume|pvc|retention|backup|
+    db-(url|host|user|username|password|name|port|ssl)|datasource|flyway|
+    hpa|autoscal|maxreplicas|nodeselector|toleration|affinity|priority|
+    debug|java-args|java-debug|extracontainers|extrainitcontainers|extravolume|lifecycle|^namespace)
+  # The same idea for a brand-new service block, minus the keys every onboarding sets
+  # (localization-host, keycloak-client-secret.name, ingress.enabled/zuul/gateway, db migration).
+  new_service_sensitive_pattern: >-
+    (annotation|whitelist|allowlist|open-?endpoints|mixed-?mode|cors|privileged|securitycontext|capabilit|
+    hostnetwork|hostpath|hostport|serviceaccount|service\.type|nodeport|loadbalancer|
+    persistence|storage|volume|pvc|hpa|autoscal|maxreplicas|nodeselector|toleration|priority|
+    password|token|api-?key|java-debug|debug|extracontainers|extrainitcontainers|extravolume|lifecycle|^namespace)
+  kargo_service_mutable_keys: [allowTags, extraAllowTags, freightCreationPolicy, imageSelectionStrategy, discoveryLimit, interval, cacheByTag, dbMigration]
+  protected_projects: [backbone-3-0, unified-security, utilities-3-0, analytics, backbone, security, unified-sandbox-backbone, unified-sandbox-security]
+  chart_indexes:
+    - https://helm.digit.org/digit3/core
+    - https://helm.digit.org/digit3/hcm
+    - https://helm.digit.org/digit3/lpms
+    - https://helm.digit.org/digit3/studio
+    - https://helm.digit.org/digit3/health
+    - https://helm.digit.org/digit3/crest
+    - https://helm.digit.org/digit3/utilities
+    - https://helm.digit.org/digit3/cms
+
+# Shared file rules for the unified-dev / unified-qa layout (YAML anchors keep them in one place).
+_unified_files: &unified_files
+  - {pattern: "deploy-as-code/helm/environments/**/*-secrets.yaml", handler: secrets}
+  - {pattern: "deploy-as-code/helm/environments/security/**", handler: devops, reason: "Security tooling env file."}
+  - {pattern: "deploy-as-code/helm/environments/{unified-dev,unified-qa,unified-uat}.yaml", handler: env_values}
+  - {pattern: "deploy-as-code/helm/environments/*.yaml", handler: env_values}
+  - {pattern: "deploy-as-code/helm/environments/digit-3.0/*.yaml", handler: env_values}
+  - {pattern: "deploy-as-code/helm/charts/kargo/config/projects/{backbone-3-0,unified-security,utilities-3-0}.yaml", handler: devops, reason: "Backbone / security / utilities Kargo project."}
+  - {pattern: "deploy-as-code/helm/charts/kargo/config/projects/*.yaml", handler: kargo_project}
+  - {pattern: "deploy-as-code/helm/charts/argo-cd/*/{egov,health,urban,care,sdip,studio}/*-app-set-*.yaml", handler: appset_list}
+
+branches:
+  unified-dev:
+    mode: report
+    config_changes: auto
+    kargo_config_globs: ["deploy-as-code/helm/charts/kargo/config/projects/*.yaml"]
+    files: *unified_files
+
+  unified-qa:
+    mode: report
+    config_changes: auto
+    kargo_config_globs: ["deploy-as-code/helm/charts/kargo/config/projects/*.yaml"]
+    files: *unified_files
+
+  uat-saas:
+    mode: report
+    replicas_max: 3
+    resources:
+      ceiling: {memory_limit: 4Gi, cpu_limit: "2"}
+    kargo_owned: [deploy-as-code/helm/environments/uat-saas.yaml]   # image.tag guard ruleset
+    files:
+      - {pattern: "deploy-as-code/helm/environments/**/*-secrets.yaml", handler: secrets}
+      - {pattern: "deploy-as-code/helm/environments/{uat-saas,lpms-uat}.yaml", handler: env_values}
+      - {pattern: "deploy-as-code/helm/charts/argo-cd/egov/uat-saas-egov-appset-*.yaml", handler: appset_list}
+      - {pattern: "deploy-as-code/helm/charts/argo-cd/lpms/lpms-app-set-lpms.yaml", handler: appset_list}
+
+  digit-lts:
+    mode: report
+    config_changes: auto
+    replicas_max: 3
+    resources:
+      ceiling: {memory_limit: 4Gi, cpu_limit: "2"}
+    kargo_config_globs: ["deploy-as-code/helm/charts/kargo/config/projects/*.yaml"]
+    kargo_owned: [deploy-as-code/helm/environments/test-lts.yaml]  # image.tag guard ruleset
+    files:
+      - {pattern: "deploy-as-code/helm/environments/**/*-secrets.yaml", handler: secrets}
+      - {pattern: "deploy-as-code/helm/environments/postgresql-lts.yaml", handler: devops, reason: "Database cluster."}
+      - {pattern: "deploy-as-code/helm/environments/{test-lts,crest-lts,digit-studio-lts,lpms-lts}.yaml", handler: env_values}
+      - {pattern: "deploy-as-code/helm/charts/kargo/config/projects/analytics.yaml", handler: devops, reason: "Analytics Kargo project."}
+      - {pattern: "deploy-as-code/helm/charts/kargo/config/projects/*.yaml", handler: kargo_project}
+      - {pattern: "deploy-as-code/helm/charts/argo-cd/egov/egov-app-set-backbone.yaml", handler: devops, reason: "Backbone ApplicationSet."}
+      - {pattern: "deploy-as-code/helm/charts/argo-cd/{egov,crest,lpms,studio}/*-app-set-*.yaml", handler: appset_list}
+
+  unified-sandbox:
+    mode: report
+    kargo_hand_edit: devops        # README allows editing chart-version by hand here
+    replicas_max: 2
+    kargo_config_globs: ["kargo/*.yaml"]
+    files:
+      - {pattern: "environments/*-secrets.yaml", handler: secrets}
+      - {pattern: "environments/*.yaml", handler: env_values}
+      - {pattern: "kargo/*.yaml", handler: kargo_pipelines}

@@ -213,12 +213,13 @@ cluster-configs:
         security.protocol: PLAINTEXT
 
     ## Passwords for the SDIP analytics stack (sdip-clickhouse, sdip-sqlserver,
-    ## sdip-oracle, sdip-trino, sdip-analytics). The seven passwords --
+    ## sdip-oracle, sdip-trino, sdip-analytics). The eight passwords --
     ## clickhousePassword, clickhouseReadUserPassword,
     ## clickhouseNlSqlUserPassword, mssqlSaPassword (8+ chars, upper, lower,
-    ## digit, symbol), oraclePassword, oracleAppUserPassword and
-    ## lenspackAdminPassword (12+ chars) -- go in unified-sdip-dev-secrets.yaml
-    ## and never here. The Secret is not rendered until all seven are set.
+    ## digit, symbol), oraclePassword, oracleAppUserPassword,
+    ## lenspackAdminPassword (12+ chars) and trinoPassword (Trino sign-in for
+    ## user sdip) -- go in unified-sdip-dev-secrets.yaml and never here. The
+    ## Secret is not rendered until all eight are set.
     sdip-analytics-stack:
       namespace: [ sdip ]
       name: sdip-analytics-stack
@@ -460,6 +461,9 @@ sdip-ui:
 ## The data stack from sdip-local-stack: ClickHouse configured like the SDIP
 ## server, SQL Server and Oracle as Trino sources, Trino over all three, and
 ## sdip-analytics (Lenspack) over ClickHouse. All ClusterIP, no Ingress.
+## Nothing in SDIP calls these services yet (no backend settings, and the UI's
+## AI Analytics tab exists only in the Vite dev server). Trino requires a
+## password and is read-only; the cluster does not enforce NetworkPolicy.
 ## Passwords: cluster-configs.secrets.sdip-analytics-stack above.
 ## Memory limits total about 11 GiB (4 + 2 + 2 + 2 + 1).
 
@@ -471,12 +475,15 @@ sdip-clickhouse:
 sdip-sqlserver:
   image:
     repository: mcr.microsoft.com/mssql/server
-    tag: "2022-latest"
+    # What 2022-latest pointed to on 2026-12-17 (same digest). Pinned so a
+    # restart cannot pick up a new cumulative update.
+    tag: "2022-CU28-GDR1-ubuntu-22.04"
 
 sdip-oracle:
   image:
     repository: gvenzl/oracle-free
-    tag: "23-slim-faststart"
+    # What 23-slim-faststart pointed to on 2026-12-17 (same digest).
+    tag: "23.26.4-slim-faststart"
 
 sdip-trino:
   image:
@@ -486,9 +493,8 @@ sdip-trino:
 sdip-analytics:
   # Built from Phase-2/lenspack by the SDIP build pipeline (image-name
   # sdip-analytics) and promoted by Kargo like sdip-backend and sdip-ui.
-  # replicas stays 0 until the first dev-<sha> image is built and promoted;
-  # set it to 1 in that promotion.
+  # Nothing is rendered while the tag is "unconfigured"; the first Kargo
+  # promotion of a dev-<sha> image creates it at 1 replica.
   image:
     repository: egovio/sdip-analytics
     tag: "unconfigured"
-  replicas: 0

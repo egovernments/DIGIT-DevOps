@@ -18,22 +18,45 @@ spec:
         app.kubernetes.io/name: {{ .Chart.Name }}
         app.kubernetes.io/instance: {{ .Release.Name }}
       annotations:
-        checksum/catalog: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       automountServiceAccountToken: false
       {{- with $cfg.imagePullSecrets }}
       imagePullSecrets:
 {{ toYaml . | indent 8 }}
       {{- end }}
+      initContainers:
+        # Hashes TRINO_PASSWORD into the file authenticator's password file,
+        # using the JDK in the Trino image.
+        - name: password-file
+          image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
+          imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          command: ["java", "/opt/sdip/PasswordFile.java", "/auth/password.db"]
+          env:
+            - name: TRINO_USER
+              value: {{ $cfg.trinoUser | quote }}
+            - name: TRINO_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: TRINO_PASSWORD } }
+          volumeMounts:
+            - { name: etc, mountPath: /opt/sdip/PasswordFile.java, subPath: PasswordFile.java, readOnly: true }
+            - { name: auth, mountPath: /auth }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
       containers:
         - name: trino
           image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
           imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          # The image's CMD, with a fresh internal-communication secret per pod.
+          command:
+            - /bin/bash
+            - -c
+            - export TRINO_SHARED_SECRET="$(head -c 48 /dev/urandom | base64 -w0)"; exec /usr/lib/trino/bin/launcher run --etc-dir /etc/trino
           env:
             - name: ORACLE_APP_USER
               value: {{ $cfg.oracleAppUser | quote }}
-            - name: CLICKHOUSE_PASSWORD
-              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: CLICKHOUSE_PASSWORD } }
+            - name: CLICKHOUSE_READ_USER_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: CLICKHOUSE_READ_USER_PASSWORD } }
             - name: MSSQL_SA_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: MSSQL_SA_PASSWORD } }
             - name: ORACLE_APP_USER_PASSWORD
@@ -54,6 +77,11 @@ spec:
             failureThreshold: 6
           volumeMounts:
             - { name: catalog, mountPath: /etc/trino/catalog, readOnly: true }
+            - { name: etc, mountPath: /etc/trino/config.properties, subPath: config.properties, readOnly: true }
+            - { name: etc, mountPath: /etc/trino/password-authenticator.properties, subPath: password-authenticator.properties, readOnly: true }
+            - { name: etc, mountPath: /etc/trino/access-control.properties, subPath: access-control.properties, readOnly: true }
+            - { name: etc, mountPath: /etc/trino/rules.json, subPath: rules.json, readOnly: true }
+            - { name: auth, mountPath: /auth, readOnly: true }
           {{- with $cfg.resources }}
           resources:
 {{ toYaml . | indent 12 }}
@@ -61,3 +89,7 @@ spec:
       volumes:
         - name: catalog
           configMap: { name: {{ .Release.Name }}-catalog }
+        - name: etc
+          configMap: { name: {{ .Release.Name }}-etc }
+        - name: auth
+          emptyDir: { medium: Memory, sizeLimit: 1Mi }

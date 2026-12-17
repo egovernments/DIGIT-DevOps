@@ -11,6 +11,8 @@
 | `/scale status` | Lists active pauses and when each auto-resumes |
 | `/scale list` | Lists clusters and their next scale-down |
 
+Each function is also registered as its own slash command so it shows on a separate, prefilling line in Slack's `/` autocomplete: `/scale-pause`, `/scale-resume`, `/scale-status`, `/scale-list` (same handlers, the leading subcommand is implied). `/scale <sub>` still works.
+
 Pause and resume are gated by `ALLOWLIST` (Slack user IDs) and a confirm button. Every action is written to `data/audit.jsonl` and echoed to the channel. Pauses are persisted to `data/pauses.json`, so auto-resume survives a restart.
 
 ## How "pause" works
@@ -45,6 +47,6 @@ Requires the hub VM's managed identity to hold `automation-runbook-operator` on 
 1. api.slack.com/apps -> Create New App -> From scratch -> name it **Saarthi**.
 2. Socket Mode -> enable -> app-level token (`xapp-`, scope `connections:write`).
 3. OAuth & Permissions -> bot scopes `commands`, `chat:write` -> Install -> bot token (`xoxb-`).
-4. Slash Commands -> create `/scale`.
+4. Slash Commands -> create `/scale` and the per-function commands `/scale-pause`, `/scale-resume`, `/scale-status`, `/scale-list` (Socket Mode needs no request URL; set a usage hint on each so it prefills).
 5. Interactivity -> on (delivered over Socket Mode; no request URL needed).
 6. Put `xoxb-` and `xapp-` in Key Vault as `slack-bot-token` / `slack-app-token`.

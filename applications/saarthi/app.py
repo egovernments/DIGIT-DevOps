@@ -205,7 +205,18 @@ def reload_pending():
 
 def handle_scale(ack, respond, command):
     ack()
-    parts = (command.get("text") or "").strip().split()
+    _route((command.get("text") or "").strip().split(), command, respond)
+
+
+def _sub_command(sub):
+    # Handler for the per-function commands (/scale-pause, /scale-resume, ...).
+    def handler(ack, respond, command):
+        ack()
+        _route([sub] + (command.get("text") or "").strip().split(), command, respond)
+    return handler
+
+
+def _route(parts, command, respond):
     if not parts:
         respond(HELP)
         return
@@ -270,6 +281,9 @@ def main():
     global _app
     _app = App(token=config.slack_bot_token(), request_verification_enabled=False)
     _app.command("/scale")(handle_scale)
+    for _name, _sub in (("/scale-pause", "pause"), ("/scale-resume", "resume"),
+                        ("/scale-status", "status"), ("/scale-list", "list")):
+        _app.command(_name)(_sub_command(_sub))
     _app.action("scale_confirm")(on_confirm)
     _app.action("scale_cancel")(on_cancel)
     _scheduler.start()

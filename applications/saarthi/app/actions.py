@@ -41,6 +41,16 @@ def fmt_short(dt):
     return dt.astimezone(_IST).strftime("%a %d %b, %H:%M")
 
 
+def fmt_tbl(dt):
+    if dt is None:
+        return "-"
+    if isinstance(dt, str):
+        dt = datetime.datetime.fromisoformat(dt)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=datetime.timezone.utc)
+    return dt.astimezone(_IST).strftime("%d %b %H:%M")
+
+
 def _job_id(cluster, kind):
     return f"finish:{cluster}|{kind}"
 

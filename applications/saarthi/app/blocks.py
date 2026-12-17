@@ -108,19 +108,25 @@ def status_blocks():
 
 
 def list_blocks():
-    blocks = [_header("Clusters"), _context("Next run in IST · 🟢 on · ⏸️ paused · 🟠 moved · ⚪ off")]
+    rows = []
     for name in azure_ops.CLUSTERS:
         try:
-            dg, dw, dn = _sched_state(name, "down")
-            ug, uw, un = _sched_state(name, "up")
-            blocks.append({
-                "type": "section",
-                "text": {"type": "mrkdwn", "text": f"*`{name}`*"},
-                "fields": [
-                    {"type": "mrkdwn", "text": f"*Scale-down*  {dg} {dw}\n{actions.fmt_short(dn)}"},
-                    {"type": "mrkdwn", "text": f"*Scale-up*  {ug} {uw}\n{actions.fmt_short(un)}"},
-                ],
-            })
+            _, dword, dnext = _sched_state(name, "down")
+            _, uword, unext = _sched_state(name, "up")
+            rows.append([name, dword, actions.fmt_tbl(dnext), uword, actions.fmt_tbl(unext)])
         except Exception as exc:  # noqa: BLE001
-            blocks.append(_section(f"⚠️ `{name}` — error reading schedules: {exc}"))
-    return blocks
+            rows.append([name, "err", str(exc)[:16], "", ""])
+    cwid = max([len("CLUSTER")] + [len(r[0]) for r in rows])
+    swid = max([6] + [len(r[1]) for r in rows] + [len(r[3]) for r in rows])
+    twid = max([12] + [len(r[2]) for r in rows] + [len(r[4]) for r in rows])
+
+    def line(c, ds, dt, us, ut):
+        return f"{c.ljust(cwid)}   {ds.ljust(swid)} {dt.ljust(twid)}   {us.ljust(swid)} {ut}".rstrip()
+
+    head = f"{'CLUSTER'.ljust(cwid)}   {'SCALE-DOWN'.ljust(swid + 1 + twid)}   SCALE-UP"
+    table = "```\n" + head + "\n" + "\n".join(line(*r) for r in rows) + "\n```"
+    return [
+        _header("Clusters"),
+        _context("Next run · IST · status: on · paused · moved · off"),
+        _section(table),
+    ]

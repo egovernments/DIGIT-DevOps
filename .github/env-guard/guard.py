@@ -47,6 +47,11 @@ SECRET_VALUE_RES = [
     re.compile(r"AccountKey=[A-Za-z0-9+/=]{40,}"),
     re.compile(r"sk-[A-Za-z0-9]{32,}"),
 ]
+# Where a service names a Kubernetes Secret it reads (env, envFrom, volumes, image pulls).
+SECRET_REF_RE = re.compile(
+    r"(?:^|\.)(?:secretKeyRef\.name|secretRef\.name|secret\.secretName|existingSecret|secretName"
+    r"|imagePullSecrets\.\[[^\]]*\]\.name)$")
+CLUSTER_CONFIGS_VALUES = "deploy-as-code/helm/charts/cluster-configs/values.yaml"
 SECRET_KEY_RE = re.compile(r"(password|passwd|secret|token|api[-_]?key|private[-_]?key|client[-_]?secret)$", re.I)
 
 
@@ -267,6 +272,8 @@ class Guard:
         for f, svcs in self._discover_kargo_owned().items():
             self.kargo_owned.setdefault(f, set()).update(svcs)
         self._indexes = {}
+        self._dup = {}            # handler -> {name: {files}} on the base branch
+        self._secret_defaults = None
 
     # ---- policy helpers
     def handler_for(self, path):
@@ -409,11 +416,107 @@ class Guard:
                 self.r.add("devops", "protected", path, f"`{key}` is platform / backbone / monitoring / analytics / open-source: DevOps reviews it.")
                 continue
             self._secret_like_values(path, f"{key}.", old, new)
+            self._secret_refs(path, key, old, new, b)
             if old is None:
+                self._duplicate(path, "env_values", key, "env file")
                 self._new_service(path, key, new, siblings)
             else:
                 self._changed_service(path, key, old, new, siblings, "*" in owned or key in owned)
             self._resources(path, key, old, new)
+
+    # ---- duplicates: a service that already runs somewhere else on this branch
+    def _names_in(self, handler, path):
+        doc, err = self.repo.load(self.base, path)
+        if err or doc is None:
+            return set()
+        if handler == "env_values":
+            reserved = set(self.p.get("reserved_top_keys", []))
+            return {k for k, v in doc.items() if k not in reserved and isinstance(v, dict)} if isinstance(doc, dict) else set()
+        if handler == "appset_list":
+            names = set()
+            for lst in _pop_list_elements(doc)[0]:
+                names |= {x.get("name") if isinstance(x, dict) else x for x in lst}
+            return names
+        if handler == "kargo_project":
+            return {s.get("name") if isinstance(s, dict) else s for s in ((doc.get("kargo") or {}).get("services") or [])}
+        if handler == "kargo_pipelines":
+            names = set()
+            for proj in ((doc.get("kargo-pipelines") or {}).get("projects") or {}).values():
+                names |= {s.get("name") if isinstance(s, dict) else s for s in ((proj or {}).get("services") or [])}
+            return names
+        return set()
+
+    def _duplicate(self, path, handler, name, kind):
+        """A new service whose name already runs from another file of the same kind on this branch
+        (another product, namespace or project): a second copy shares or clashes on databases,
+        Kafka topics, routes and cost. DevOps decides. Returns True when flagged."""
+        if handler not in self._dup:
+            idx = {}
+            for f in self.repo.git("ls-tree", "-r", "--name-only", self.base).splitlines():
+                if self.handler_for(f).get("handler") == handler:
+                    for n in self._names_in(handler, f):
+                        idx.setdefault(n, set()).add(f)
+            self._dup[handler] = idx
+        others = sorted(f for f in self._dup[handler].get(name, ()) if f != path)
+        if not others:
+            return False
+        where = ", ".join(f"`{f.rsplit('/', 1)[-1]}`" for f in others[:3]) + (" …" if len(others) > 3 else "")
+        self.r.add("devops", "duplicate", path,
+                   f"`{name}` already runs from {where} on this branch. A second copy can clash on database "
+                   f"tables, Kafka topics and routes, and doubles its cost. If you only need to call it, use the "
+                   f"existing one through `egov-service-host`; DevOps reviews a second {kind} entry.")
+        return True
+
+    # ---- Secrets a service reads must exist in its own namespace, in this environment
+    def _secret_defaults_map(self):
+        if self._secret_defaults is None:
+            doc, _ = self.repo.load(self.head, CLUSTER_CONFIGS_VALUES)
+            self._secret_defaults = (((doc or {}).get("cluster-configs") or {}).get("secrets") or {}) if isinstance(doc, dict) else {}
+        return self._secret_defaults
+
+    def _secrets_created(self, envdoc):
+        """{Secret name: namespaces or None} that cluster-configs creates for this env file:
+        the chart defaults, merged with the file's `cluster-configs.secrets` (null removes one)."""
+        merged = {k: dict(v) if isinstance(v, dict) else v for k, v in self._secret_defaults_map().items()}
+        for k, v in (((envdoc.get("cluster-configs") or {}).get("secrets")) or {}).items():
+            if v is None:
+                merged[k] = None
+            elif isinstance(v, dict):
+                merged[k] = {**(merged.get(k) or {}), **v}
+            else:
+                merged[k] = v
+        out = {}
+        for k, v in merged.items():
+            if v is None:
+                continue
+            v = v if isinstance(v, dict) else {}
+            ns = v.get("namespace")
+            out[v.get("name") or k] = [ns] if isinstance(ns, str) else (list(ns) if ns else None)
+        return out
+
+    def _secret_refs(self, path, svc, old, new, envdoc):
+        refs_old = {(".".join(p), v) for p, v in walk(old) if isinstance(v, str)} if old is not None else set()
+        ns = (new.get("namespace") if isinstance(new, dict) else None) or ((envdoc.get("global") or {}).get("namespace"))
+        created = None
+        seen = set()
+        for p, v in walk(new):
+            raw = ".".join(p)
+            if not isinstance(v, str) or not SECRET_REF_RE.search(raw) or (raw, v) in refs_old or v in seen:
+                continue
+            seen.add(v)
+            if v == svc or v.startswith("{{"):
+                continue  # the service's own Secret, or templated by the chart
+            created = created if created is not None else self._secrets_created(envdoc)
+            fix = (f" Secret names and namespaces differ per environment, so reference a Secret this environment "
+                   f"creates for your namespace. To reuse the same values, ask DevOps to replicate it: "
+                   f"`cluster-configs.secrets.<name>` with `namespace: [{ns or '<your namespace>'}]` in this file and "
+                   f"the values in its `-secrets.yaml`.")
+            if v not in created:
+                why = "is turned off (`null`) in this file" if v in (((envdoc.get("cluster-configs") or {}).get("secrets")) or {}) \
+                    else "is not created by this environment's cluster-configs"
+                self.r.add("devops", "secret-ref", path, f"`{svc}` reads Secret `{v}`, which {why}; it would have to be made by hand.{fix}")
+            elif ns and created[v] and ns not in created[v]:
+                self.r.add("devops", "secret-ref", path, f"`{svc}` (namespace `{ns}`) reads Secret `{v}`, which this environment creates only in {', '.join(f'`{n}`' for n in created[v])}.{fix}")
 
     def _sibling_paths(self, doc, reserved):
         paths = set()
@@ -487,6 +590,14 @@ class Guard:
 
     def _reserved_block(self, path, key, old, new, a, b):
         if key == "cluster-configs":
+            so = ((old or {}).get("secrets") or {}) if isinstance(old, dict) else {}
+            sn = ((new or {}).get("secrets") or {}) if isinstance(new, dict) else {}
+            changed = sorted(k for k in set(so) | set(sn) if (k in so) != (k in sn) or so.get(k) != sn.get(k))
+            for name in changed:
+                self._cluster_secret(path, name, so.get(name), sn.get(name), b)
+            strip = lambda d: {**d, "secrets": {k: v for k, v in ((d or {}).get("secrets") or {}).items() if k not in changed}} \
+                if isinstance(d, dict) else d
+            old, new = strip(old), strip(new)
             for op, p, ov, nv in ydiff(old, new):
                 rel = ".".join(p)
                 m = re.fullmatch(r"configmaps\.(?:egov-config|egov-service-host)\.data\.([A-Za-z0-9-]+)", rel)
@@ -499,6 +610,70 @@ class Guard:
             self._deployment_apps(path, old or {}, new or {})
             return
         self.r.add("devops", "global", path, f"Changes `{key}`, which applies to every service in this file.")
+
+    def _env_namespaces(self, envdoc):
+        """Namespaces this env file deploys to: `global.namespace` and per-service `namespace`."""
+        out = {(envdoc.get("global") or {}).get("namespace")}
+        out |= {v.get("namespace") for v in envdoc.values() if isinstance(v, dict) and isinstance(v.get("namespace"), str)}
+        return {n for n in out if isinstance(n, str)}
+
+    def _cluster_secret(self, path, name, old, new, envdoc):
+        """`cluster-configs.secrets.<name>`: turning a Secret on, off, or into another namespace of this
+        environment is self-service; its values and wrong references are not."""
+        where = f"`cluster-configs.secrets.{name}`"
+        meta = {"name", "namespace"}
+        o = old if isinstance(old, dict) else {}
+        if new is None:
+            readers = {s for s, blk in envdoc.items() if isinstance(blk, dict)
+                       for p, v in walk(expand(blk)) if v == name and SECRET_REF_RE.search(".".join(p))}
+            if readers:
+                self.r.add("devops", "secret-ref", path, f"Turns off {where}, but {', '.join(f'`{x}`' for x in sorted(readers))} still read it.")
+            else:
+                self.r.add("auto", "cluster-secret", path, f"Turns off {where}; nothing in this file reads it.")
+            return
+        if not isinstance(new, dict) or set(new) - meta or set(o) - meta:
+            self.r.add("devops", "cluster-configs", path, f"Changes {where} values: DevOps reviews Secret contents.")
+            return
+        default = (self._secret_defaults_map().get(name) or {})
+        default_name = default.get("name", name) if isinstance(default, dict) else name
+        if new.get("name", default_name) not in (name, default_name):
+            self.r.add("devops", "secret-ref", path, f"{where} renames the Secret to `{new.get('name')}`; services and other environments look for `{default_name}`.")
+            return
+        want = default.get("namespace") if isinstance(default, dict) else None
+        got = new.get("namespace")
+        if want is not None and got is not None and isinstance(want, str) != isinstance(got, str):
+            self.r.add("devops", "secret-ref", path,
+                       f"{where}.namespace is a {'list' if isinstance(got, list) else 'single value'}, but this Secret's "
+                       f"template expects a {'single value' if isinstance(want, str) else 'list'} (chart default `{want}`).")
+            return
+        ns_new = got or []
+        ns_new = [ns_new] if isinstance(ns_new, str) else list(ns_new)
+        ns_old = o.get("namespace") or []
+        ns_old = [ns_old] if isinstance(ns_old, str) else list(ns_old)
+        added = [n for n in ns_new if n not in ns_old]
+        mine = self._env_namespaces(envdoc)
+        bad = [n for n in added if n not in mine or name_matches(n, self.p.get("protected_namespaces"))]
+        if bad:
+            self.r.add("devops", "secret-ref", path,
+                       f"{where} creates the Secret in {', '.join(f'`{n}`' for n in bad)}, which this env file does not deploy to "
+                       f"(it uses {', '.join(f'`{n}`' for n in sorted(mine)) or 'no namespace'}).")
+            return
+        if [n for n in ns_old if n not in ns_new]:
+            self.r.add("devops", "secret-ref", path, f"{where} drops namespace(s) {', '.join(f'`{n}`' for n in ns_old if n not in ns_new)}; services there may still read it.")
+            return
+        secrets_file = path[:-len(".yaml")] + "-secrets.yaml"
+        sdoc, _ = self.repo.load(self.head, secrets_file)
+        has_values = isinstance(sdoc, dict) and isinstance(((sdoc.get("cluster-configs") or {}).get("secrets") or {}).get(name), dict)
+        if not has_values:
+            self.r.add("devops", "secret-ref", path,
+                       f"{where} is switched on for {', '.join(f'`{n}`' for n in added) or 'its namespaces'}, but "
+                       f"`{secrets_file.rsplit('/', 1)[-1]}` has no `{name}` values, so cluster-configs renders no Secret. "
+                       f"Add the values (DevOps, SOPS) in the same PR, or the service keeps reading a Secret made by hand.")
+            return
+        src = secrets_file.rsplit('/', 1)[-1]
+        self.r.add("auto", "cluster-secret", path,
+                   f"Creates Secret `{name}` in {', '.join(f'`{n}`' for n in added)} from values already in `{src}`." if added
+                   else f"Reshapes {where} (same namespaces, values in `{src}`).")
 
     def _host_entry_ok(self, key, value):
         m = re.fullmatch(r"https?://([a-z0-9-]+)\.([a-z0-9-]+)(?:\.svc(?:\.cluster\.local)?)?:\d+/?", str(value))
@@ -705,6 +880,8 @@ class Guard:
                     lvl = self.cfg_level() if rel in mutable and op != "del" else "devops"
                     self.r.add(lvl, "kargo-service", path, f"{op} `{name}.{rel}`")
                 continue
+            if self._duplicate(path, self.handler_for(path)["handler"], name, "Kargo project"):
+                continue
             if self.p.get("onboarding") != "auto":
                 self.r.add("devops", "onboarding", path, f"New Kargo service `{name}`: onboarding on this branch is DevOps-reviewed.")
                 continue
@@ -746,6 +923,8 @@ class Guard:
                     self.r.add("devops", "new-pattern", path, f"List element `{nm}` has keys other elements do not.")
                 elif self.protected_svc(str(nm)):
                     self.r.add("devops", "protected", path, f"`{nm}` is platform/backbone/monitoring/analytics/open-source.")
+                elif self._duplicate(path, "appset_list", nm, "ApplicationSet"):
+                    pass
                 elif self.p.get("onboarding") != "auto":
                     self.r.add("devops", "onboarding", path, f"Adds `{nm}`: onboarding on this branch is DevOps-reviewed.")
                 else:
@@ -817,31 +996,73 @@ HEAD = {
     "devops": "Needs DevOps review",
     "fail": "Blocked: fix the errors below",
 }
+DOC = "https://github.com/egovernments/DIGIT-DevOps/blob/unified-dev/docs/pr-guardrails/README.md"
+# One line per rule: what the author does about it. Shown once per rule under the findings.
+FIX = {
+    "use-kargo": "Promote the Freight in Kargo instead of editing the tag, then close this PR.",
+    "yaml": "Fix the YAML syntax at the line shown, then push again.",
+    "secret": "Remove the value, rotate it if it was ever pushed, and add it to the SOPS `-secrets.yaml` file.",
+    "sops": "Encrypt the file with `sops` before pushing.",
+    "resources": "Keep each request at or below its limit, and `-Xmx` below `memory_limits`.",
+    "tag": "Pin an immutable build tag such as `master-1a2b3c4`.",
+    "secret-ref": "Reference a Secret created for your namespace in this environment, or ask DevOps to replicate it.",
+    "duplicate": "Reuse the running service, or explain in the PR why a second copy is needed.",
+    "new-pattern": "Copy the keys an existing service in the same file uses, or ask DevOps to add the new pattern.",
+    "size": "Split the PR into smaller ones.",
+}
+NEXT = {
+    ("auto", "enforce"): "**What happens next:** nothing for you to do. The bot approves and merges once the other checks pass.",
+    ("auto", "report"): "**What happens next:** every change is self-service. While this branch is in report mode, a DevOps owner still merges it.",
+    ("devops", "enforce"): "**What happens next:** a DevOps code owner reviews the 👀 items. Nothing to fix unless they ask.",
+    ("devops", "report"): "**What happens next:** a DevOps code owner reviews the 👀 items. Nothing to fix unless they ask.",
+    ("fail", "enforce"): "**What happens next:** fix the ⛔ items and push again; this check stays red until then.",
+    ("fail", "report"): "**What happens next:** fix the ⛔ items and push again. Report mode: nothing is blocked yet, but DevOps will ask for the fix.",
+}
 
 
-def report_md(res: Result, branch: str, mode: str) -> str:
+def _table(findings):
+    out = ["| | Rule | File | Detail |", "|---|---|---|---|"]
+    for f in findings[:60]:
+        out.append(f"| {ICON[f.level]} | {f.rule} | `{f.file.rsplit('/', 1)[-1]}` | {f.msg.replace('|', '/')} |")
+    if len(findings) > 60:
+        out.append(f"| | | | …{len(findings) - 60} more |")
+    return out
+
+
+def report_md(res: Result, branch: str, mode: str, tool: str = "env-guard") -> str:
     v = res.verdict
-    lines = ["<!-- env-guard -->", f"### {ICON[v]} env-guard: {HEAD[v]}", ""]
-    if v == "auto":
-        lines.append("Merges automatically once required checks pass." if mode == "enforce"
-                     else "_Report-only mode on this branch: a DevOps owner still merges._")
-    elif v == "devops":
-        lines.append("A DevOps code owner reviews the items marked 👀. Everything else is fine.")
-    else:
-        lines.append("Fix the ⛔ items and push again. DevOps can override with the `env-guard/override` label.")
-    lines += ["", f"Branch `{branch}` · mode `{mode}`", ""]
-    order = sorted(res.findings, key=lambda f: -ORDER[f.level])
-    lines += ["| | Rule | File | Detail |", "|---|---|---|---|"]
-    for f in order[:60]:
-        lines.append(f"| {ICON[f.level]} | {f.rule} | `{f.file}` | {f.msg.replace('|', '/')} |")
-    if len(order) > 60:
-        lines.append(f"| | | | …{len(order) - 60} more |")
+    # Lines 1-4 are a fixed layout: the workflow rewrites line 2 and 4 for fork PRs.
+    lines = [f"<!-- {tool} -->", f"### {ICON[v]} {tool}: {HEAD[v]}", "", NEXT[(v, mode if mode == "enforce" else "report")], ""]
+    files = sorted({f.file for f in res.findings if f.file != "-"})
+    meta = f"Branch `{branch}` · mode `{mode}` · {len(files)} file(s)"
+    if res.services:
+        svcs = sorted(map(str, res.services))
+        meta += " · services " + ", ".join(f"`{x}`" for x in svcs[:8]) + (" …" if len(svcs) > 8 else "")
+    lines += [meta, ""]
+    hard = [f for f in res.findings if f.level == "fail"]
+    review = [f for f in res.findings if f.level == "devops"]
+    ok = [f for f in res.findings if f.level == "auto"]
+    if hard:
+        lines += [f"#### ⛔ Must fix ({len(hard)})", ""] + _table(hard) + [""]
+    if review:
+        lines += [f"#### 👀 Needs a DevOps decision ({len(review)})", ""] + _table(review) + [""]
+    todo = [r for r in dict.fromkeys(f.rule for f in hard + review) if r in FIX]
+    if todo:
+        lines += ["**What you can do**", ""] + [f"- `{r}`: {FIX[r]}" for r in todo] + [""]
+    if ok:
+        body = ["", *_table(ok), ""]
+        if hard or review:
+            lines += [f"<details><summary>✅ Self-service changes ({len(ok)})</summary>", *body, "</details>", ""]
+        else:
+            lines += [f"#### ✅ Self-service changes ({len(ok)})", *body]
     if res.resource_rows:
-        lines += ["", "**Resource change (× replicas)**", "",
+        lines += ["**Resource change (× replicas)**", "",
                   "| Service | Mem request | CPU request | Mem limit | CPU limit |", "|---|---|---|---|---|"]
         for s, mr, cr, ml, cl in res.resource_rows:
             lines.append(f"| `{s}` | {fmt_mem(mr)} | {fmt_cpu(cr)} | {fmt_mem(ml)} | {fmt_cpu(cl)} |")
-    lines += ["", "How this works: `docs/pr-guardrails/README.md` on the `unified-dev` branch."]
+        lines.append("")
+    lines += ["---", f"<sub>The bot re-checks on every push. Rules, recipes and how to fix: [PR guardrails guide]({DOC}). "
+              f"Verdict looks wrong? Ask DevOps: a DevOps owner can add `{tool}/override` to a blocked PR.</sub>"]
     return "\n".join(lines)
 
 

@@ -1,0 +1,343 @@
+{
+ "prometheusRules": {
+  "groups": [
+   {
+    "name": "sherlog.sherlog.sherlog",
+    "rules": [
+     {
+      "alert": "Watchdog",
+      "expr": "vector(1)",
+      "labels": {
+       "severity": "none",
+       "component": "sherlog",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      },
+      "annotations": {
+       "summary": "Always firing. Proves that Prometheus, the rules and Alertmanager work end to end.",
+       "description": "Route it to a dead man's switch (notify.deadman_url); never to people."
+      }
+     },
+     {
+      "alert": "TargetDown",
+      "expr": "up == 0",
+      "for": "10m",
+      "labels": {
+       "severity": "warning",
+       "component": "sherlog",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      },
+      "annotations": {
+       "summary": "Prometheus cannot scrape {{ $labels.job }} on {{ $labels.instance }}.",
+       "description": "The {{ $labels.job }} target on {{ $labels.instance }} has been down for 10 minutes; its alerts cannot fire while it is.",
+       "runbook_url": "https://runbooks.prometheus-operator.dev/runbooks/general/targetdown/"
+      }
+     }
+    ]
+   },
+   {
+    "name": "sherlog.blackbox.blackbox-exporter.rules",
+    "rules": [
+     {
+      "alert": "BlackboxProbeFailed",
+      "annotations": {
+       "dashboard_url": "https://grafana.com/d/blackbox-exporter-j4da/blackbox-exporter?var-instance={{ $labels.instance }}",
+       "description": "The probe failed for the instance {{ $labels.instance }}.",
+       "summary": "Probe has failed for the past 1m interval.",
+       "runbook_url": "https://github.com/adinhodovic/blackbox-exporter-mixin"
+      },
+      "expr": "probe_success{job=\"blackbox-exporter\"} == 0\n",
+      "for": "1m",
+      "labels": {
+       "severity": "critical",
+       "component": "blackbox",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "BlackboxLowUptime30d",
+      "annotations": {
+       "dashboard_url": "https://grafana.com/d/blackbox-exporter-j4da/blackbox-exporter?var-instance={{ $labels.instance }}",
+       "description": "The probe has a lower uptime than 99.9% the last 30 days for the instance {{ $labels.instance }}.",
+       "summary": "Probe uptime is lower than 99.9% for the last 30 days.",
+       "runbook_url": "https://github.com/adinhodovic/blackbox-exporter-mixin"
+      },
+      "expr": "avg_over_time(probe_success{job=\"blackbox-exporter\"}[30d]) * 100 < 99.900000000000006\n",
+      "labels": {
+       "severity": "info",
+       "component": "blackbox",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "BlackboxSslCertificateWillExpireSoon",
+      "annotations": {
+       "dashboard_url": "https://grafana.com/d/blackbox-exporter-j4da/blackbox-exporter?var-instance={{ $labels.instance }}",
+       "description": "The SSL certificate of the instance {{ $labels.instance }} is expiring within 21 days.\nActual time left: {{ $value | humanizeDuration }}.\n",
+       "summary": "SSL certificate will expire soon.",
+       "runbook_url": "https://github.com/adinhodovic/blackbox-exporter-mixin"
+      },
+      "expr": "probe_ssl_earliest_cert_expiry{job=\"blackbox-exporter\"} - time() < 21 * 24 * 3600\nand\nprobe_ssl_earliest_cert_expiry{job=\"blackbox-exporter\"} - time() > 0\n",
+      "labels": {
+       "severity": "warning",
+       "component": "blackbox",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "BlackboxSslCertificateExpired",
+      "annotations": {
+       "dashboard_url": "https://grafana.com/d/blackbox-exporter-j4da/blackbox-exporter?var-instance={{ $labels.instance }}",
+       "description": "The SSL certificate of the instance {{ $labels.instance }} has expired.\nActual time left: {{ $value | humanizeDuration }}.\n",
+       "summary": "SSL certificate has expired.",
+       "runbook_url": "https://github.com/adinhodovic/blackbox-exporter-mixin"
+      },
+      "expr": "probe_ssl_earliest_cert_expiry{job=\"blackbox-exporter\"} - time() < 0\n",
+      "labels": {
+       "severity": "warning",
+       "component": "blackbox",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     }
+    ]
+   },
+   {
+    "name": "sherlog.blackbox.contract",
+    "rules": [
+     {
+      "alert": "SherlogMetricsMissing",
+      "expr": "absent(probe_success)",
+      "for": "15m",
+      "labels": {
+       "severity": "warning",
+       "component": "blackbox",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      },
+      "annotations": {
+       "summary": "No blackbox metrics in Prometheus: the blackbox alerts cannot fire.",
+       "description": "Expected from prometheus/blackbox_exporter. Missing: probe_success.",
+       "runbook_url": "https://github.com/adinhodovic/blackbox-exporter-mixin"
+      }
+     }
+    ]
+   },
+   {
+    "name": "sherlog.otelcol.otelcol",
+    "rules": [
+     {
+      "alert": "ReceiverDroppedSpans",
+      "annotations": {
+       "description": "The {{ $labels.receiver }} receiver is dropping spans at a rate of {{ humanize $value }} per second.",
+       "runbook_url": "https://opentelemetry.io/docs/collector/internal-telemetry/#receive-failures",
+       "summary": "Receiver is dropping spans."
+      },
+      "expr": "rate(otelcol_receiver_refused_spans_total[5m]) > 0\n",
+      "for": "2m",
+      "labels": {
+       "severity": "critical",
+       "component": "otelcol",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "ReceiverDroppedMetrics",
+      "annotations": {
+       "description": "The {{ $labels.receiver }} receiver is dropping metrics at a rate of {{ humanize $value }} per second.",
+       "runbook_url": "https://opentelemetry.io/docs/collector/internal-telemetry/#receive-failures",
+       "summary": "Receiver is dropping metrics."
+      },
+      "expr": "rate(otelcol_receiver_refused_metric_points_total[5m]) > 0\n",
+      "for": "2m",
+      "labels": {
+       "severity": "critical",
+       "component": "otelcol",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "ReceiverDroppedLogs",
+      "annotations": {
+       "description": "The {{ $labels.receiver }} is dropping logs at a rate of {{ humanize $value }} per second.",
+       "runbook_url": "https://opentelemetry.io/docs/collector/internal-telemetry/#receive-failures",
+       "summary": "Receiver is dropping logs."
+      },
+      "expr": "rate(otelcol_receiver_refused_log_records_total[5m]) > 0\n",
+      "for": "5m",
+      "labels": {
+       "severity": "critical",
+       "component": "otelcol",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "ExporterDroppedSpans",
+      "annotations": {
+       "description": "The {{ $labels.exporter }} exporter is dropping spans at a rate of {{ humanize $value }} per second.",
+       "runbook_url": "https://opentelemetry.io/docs/collector/internal-telemetry/#send-failures",
+       "summary": "Exporter is dropping spans."
+      },
+      "expr": "rate(otelcol_exporter_send_failed_spans_total[5m]) > 0\n",
+      "for": "2m",
+      "labels": {
+       "severity": "critical",
+       "component": "otelcol",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "ExporterDroppedMetrics",
+      "annotations": {
+       "description": "The {{ $labels.exporter }} exporter is dropping metrics at a rate of {{ humanize $value }} per second.",
+       "runbook_url": "https://opentelemetry.io/docs/collector/internal-telemetry/#send-failures",
+       "summary": "Exporter is dropping metrics."
+      },
+      "expr": "rate(otelcol_exporter_send_failed_metric_points_total[5m]) > 0\n",
+      "for": "2m",
+      "labels": {
+       "severity": "critical",
+       "component": "otelcol",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "ExporterDroppedLogs",
+      "annotations": {
+       "description": "The {{ $labels.exporter }} is dropping logs at a rate of {{ humanize $value }} per second.",
+       "runbook_url": "https://opentelemetry.io/docs/collector/internal-telemetry/#send-failures",
+       "summary": "Exporter is dropping logs."
+      },
+      "expr": "rate(otelcol_exporter_send_failed_log_records_total[5m]) > 0\n",
+      "for": "5m",
+      "labels": {
+       "severity": "critical",
+       "component": "otelcol",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "ExporterQueueSize",
+      "annotations": {
+       "description": "The {{ $labels.exporter }} queue has reached a size of {{ $value }}.",
+       "runbook_url": "https://opentelemetry.io/docs/collector/internal-telemetry/#queue-length",
+       "summary": "Exporter queue is filling up."
+      },
+      "expr": "otelcol_exporter_queue_size > otelcol_exporter_queue_capacity * 0.8\n",
+      "for": "1m",
+      "labels": {
+       "severity": "warning",
+       "component": "otelcol",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "SendQueueFailedSpans",
+      "annotations": {
+       "description": "The {{ $labels.exporter }} sending queue failed to accept {{ $value }} spans.",
+       "runbook_url": "https://opentelemetry.io/docs/collector/internal-telemetry/#queue-length",
+       "summary": "Exporter send queue failed to accept spans."
+      },
+      "expr": "rate(otelcol_exporter_enqueue_failed_spans_total[5m]) > 0\n",
+      "for": "1m",
+      "labels": {
+       "severity": "warning",
+       "component": "otelcol",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "SendQueueFailedMetricPoints",
+      "annotations": {
+       "description": "The {{ $labels.exporter }} sending queue failed to accept {{ $value }} metric points.",
+       "runbook_url": "https://opentelemetry.io/docs/collector/internal-telemetry/#queue-length",
+       "summary": "Exporter send queue failed to accept metric points."
+      },
+      "expr": "rate(otelcol_exporter_enqueue_failed_metric_points_total[5m]) > 0\n",
+      "for": "1m",
+      "labels": {
+       "severity": "warning",
+       "component": "otelcol",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     },
+     {
+      "alert": "SendQueueFailedLogRecords",
+      "annotations": {
+       "description": "The {{ $labels.exporter }} sending queue failed to accept {{ $value }} log records.",
+       "runbook_url": "https://opentelemetry.io/docs/collector/internal-telemetry/#queue-length",
+       "summary": "Exporter send queue failed to accept log records."
+      },
+      "expr": "rate(otelcol_exporter_enqueue_failed_log_records_total[5m]) > 0\n",
+      "for": "1m",
+      "labels": {
+       "severity": "warning",
+       "component": "otelcol",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      }
+     }
+    ]
+   },
+   {
+    "name": "sherlog.otelcol.contract",
+    "rules": [
+     {
+      "alert": "SherlogMetricsMissing",
+      "expr": "absent({__name__=~\"otelcol_process_uptime.*\"})",
+      "for": "15m",
+      "labels": {
+       "severity": "warning",
+       "component": "otelcol",
+       "sherlog": "true",
+       "namespace": "sherlog"
+      },
+      "annotations": {
+       "summary": "No otelcol metrics in Prometheus: the otelcol alerts cannot fire.",
+       "description": "Expected from the collector's own telemetry (service.telemetry.metrics), scraped by Prometheus. Missing: {__name__=~\"otelcol_process_uptime.*\"}.",
+       "runbook_url": "https://github.com/grafana/jsonnet-libs/tree/master/opentelemetry-collector-mixin"
+      }
+     }
+    ]
+   }
+  ]
+ },
+ "lokiRules": {
+  "rules": "groups:\n- name: sherlog.logs\n  rules:\n  - alert: LogErrors\n    expr: sum by (app) (count_over_time({app=~\".+\", app!~\"loki|promtail|jaeger\", namespace=~\"egov|health|studio|urban|care|sdip|core-3-0|hcm-3-0|studio-3-0|utilities-3-0|lpms-3-0\"}\n      |~ \" ERROR |\\\"level\\\":\\\"ERROR\\\"\" [1h])) > 5\n    for: 5m\n    labels:\n      severity: warning\n      sherlog: 'true'\n      component: logs\n      namespace: sherlog\n    annotations:\n      summary: '{{ $labels.app }} is logging errors'\n      runbook_url: https://grafana.com/docs/loki/latest/alert/\n"
+ },
+ "alertmanagerConfig": {
+  "spec": {
+   "severityMatch": "critical|warning",
+   "inhibitRules": []
+  }
+ },
+ "alertmanager": {
+  "config": "route:\n  receiver: 'null'\n  group_by:\n  - alertname\n  - component\n  group_wait: 30s\n  group_interval: 5m\n  repeat_interval: 12h\n  routes:\n  - receiver: 'null'\n    matchers:\n    - alertname=\"Watchdog\"\n    group_wait: 0s\n    group_interval: 1m\n    repeat_interval: 5m\n  - receiver: sherlog\n    matchers:\n    - severity=~\"critical|warning\"\n    group_by:\n    - '...'\n    group_wait: 10s\n    group_interval: 1m\n    repeat_interval: 4h\n    continue: true\nreceivers:\n- name: 'null'\n- name: sherlog\n  webhook_configs:\n  - url: http://sherlog-trigger:8080/alerts\n    send_resolved: true\ninhibit_rules:\n- source_matchers:\n  - severity=\"critical\"\n  target_matchers:\n  - severity=~\"warning|info\"\n  equal:\n  - namespace\n  - alertname\n- source_matchers:\n  - severity=\"warning\"\n  target_matchers:\n  - severity=\"info\"\n  equal:\n  - namespace\n  - alertname\n"
+ },
+ "investigate": {
+  "severities": [
+   "critical",
+   "warning"
+  ],
+  "skipServices": [
+   "loki",
+   "promtail",
+   "jaeger",
+   "redis-exporter",
+   "kube-proxy"
+  ]
+ }
+}

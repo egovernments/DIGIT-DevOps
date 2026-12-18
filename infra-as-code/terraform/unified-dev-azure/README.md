@@ -124,7 +124,7 @@ Key outputs include:
 |---|---|---|---|---|
 | `systempool` | System, tainted `CriticalAddonsOnly` | `Standard_D2as_v5`, autoscale 1–2 | stays up | kube-system, Kargo, ingress-nginx, ARC controller + listeners |
 | `runners` | User, tainted `dedicated=ci-runners` | `Standard_D4as_v5`, autoscale 0–4 | stays up (0 nodes when idle) | ARC runner pods only |
-| `mainpool` | User | `Standard_D4as_v5` | stopped | DIGIT workloads, Argo CD |
+| `mainpool` | User | `Standard_D4s_v3` (move to `Standard_D4as_v5` in a planned window: rotates and drains the pool) | stopped | DIGIT workloads, Argo CD |
 | `mainpoolv5` | User (not in this Terraform) | `Standard_D4s_v5`, autoscale 2–6 | stopped | DIGIT workloads |
 | `securitypool` | User, tainted `dedicated=security` | `Standard_D4as_v5` | stopped | Deepfence ThreatMapper |
 

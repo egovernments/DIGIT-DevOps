@@ -131,8 +131,8 @@ variable "system_max_count" {
 }
 
 variable "main_vm_size" {
-  description = "VM size for the main User node pool that runs workloads. AMD (D4as_v5): same 4 vCPU / 16 GiB as D4s_v3 at a lower price."
-  default     = "Standard_D4as_v5" # 4 vCPU, 16 GiB (AMD EPYC)
+  description = "VM size for the main User node pool that runs workloads. Changing it rotates the pool through tempmainpool and drains all its nodes (Elasticsearch PDBs pace it), so only change it in a planned window. Standard_D4as_v5 (AMD) is the same 4 vCPU / 16 GiB at a lower price."
+  default     = "Standard_D4s_v3" # 4 vCPU, 16 GiB (live)
 }
 
 variable "node_count" {
@@ -176,8 +176,8 @@ variable "db_sku_name" {
 }
 
 variable "db_storage_mb" {
-  description = "Allocated storage size in MB for the PostgreSQL Flexible Server"
-  default     = "65536"
+  description = "Allocated storage size in MB for the PostgreSQL Flexible Server. Must match the live server: storage can only grow, so a smaller value makes Terraform DELETE and recreate the server (data loss)."
+  default     = "131072" # live value (grown from 65536 out of band)
 }
 
 variable "db_backup_retention_days" {

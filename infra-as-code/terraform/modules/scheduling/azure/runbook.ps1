@@ -1,55 +1,60 @@
 <#
 .SYNOPSIS
-    Stop or start the whole AKS cluster on a schedule (night down / morning up).
+    Night down / morning up for the AKS cluster: stop and start the listed User
+    node pools (default), or the whole cluster when no pools are listed.
 
 .DESCRIPTION
     Called by two schedules:
       - night:   Action = Stop
       - morning: Action = Start
 
-    WHY CLUSTER STOP/START INSTEAD OF SCALING THE NODE POOL TO 0
-    ------------------------------------------------------------
-    This runbook used to call
-        Update-AzAksNodePool -NodeCount 0
-    which cordons and drains every node in the pool. Draining evicts pods, and
-    eviction is refused when it would violate a PodDisruptionBudget. backbone has
-    two PDBs -- elasticsearch-master-pdb and elasticsearch-data-pdb -- each with
-    maxUnavailable=1 over 3 replicas, so desiredHealthy=2. Evicting one master
-    leaves it Pending while its Azure managed disk detaches and reattaches, which
-    drops currentHealthy to 2, which makes disruptionsAllowed 0, which makes the
-    next master eviction in the same pass fail with 429 Too Many Requests. With
-    $ErrorActionPreference = "Stop" that aborts the entire run. That is what
-    killed the 2026-08-21T15:30 job, after which the nightly scale-down stopped
-    working entirely.
+    NODE-POOL MODE (NodePools = "mainpool,mainpoolv5,securitypool")
+    ----------------------------------------------------------------
+    Only the listed pools are stopped. The control plane, the System pool
+    (kube-system + Kargo, ingress-nginx, ARC controller/listeners) and the ARC
+    runners pool keep running, so Kargo and GitHub Actions work 24/7.
 
-    A PDB can never allow the last nodes in a pool to be drained -- that is
-    precisely what a PDB is for. So draining is the wrong mechanism here.
-    Loosening the PDB would be worse: 3 Elasticsearch masters need 2 healthy for
-    quorum, and allowing 2 to go down at once turns the cluster red.
+    A pool is STOPPED -- its VMs are deallocated, as with a cluster stop -- by
+    PUTting the agent pool back with properties.powerState.code = "Stopped"
+    (what `az aks nodepool stop` does). It is never scaled or drained to 0.
 
-    Stop-AzAksCluster deallocates the node VMs instead of evicting pods, so no
-    eviction is attempted and no PDB is consulted. It also stops the control
-    plane and the System pool, so it saves more than scaling the User pool alone.
-    Managed disks, PVCs and all cluster state are preserved across the cycle, and
-    Start-AzAksCluster brings the pools back at their previous node counts --
-    which is why this no longer needs NodePoolName or NodeCount.
+    A pool with the cluster autoscaler on (mainpoolv5) has to be stopped with the
+    autoscaler off. The runbook records min-max in the pool tag
+    "schedule-autoscale", turns the autoscaler off, stops the pool, and in the
+    morning starts it and restores the autoscaler from the tag.
+
+    WHY NOT DRAIN / SCALE TO 0
+    --------------------------
+    The original runbook called Update-AzAksNodePool -NodeCount 0, which cordons
+    and drains every node. Draining evicts pods, and eviction is refused when it
+    would violate a PodDisruptionBudget. backbone has elasticsearch-master-pdb and
+    elasticsearch-data-pdb (maxUnavailable=1 over 3 replicas). The second master
+    eviction in a pass fails with 429, which killed the 2026-08-21T15:30 job.
+    Stopping deallocates VMs without evicting pods, so no PDB is consulted.
+    Managed disks, PVCs and cluster state are preserved; a started pool comes
+    back at its previous node count.
+
+    WHOLE-CLUSTER MODE (NodePools empty)
+    ------------------------------------
+    Stop-AzAksCluster / Start-AzAksCluster, the previous behaviour.
 
 .NOTES
-    Auth uses the Automation Account's system-assigned managed identity, which
-    holds "Azure Kubernetes Service Contributor Role" on the cluster. That role
-    grants Microsoft.ContainerService/managedClusters/*, which already covers
-    both stop/action and start/action -- no extra role assignment is needed.
+    Auth: the Automation Account's system-assigned managed identity, which holds
+    "Azure Kubernetes Service Contributor Role" on the cluster (covers
+    managedClusters/* incl. agentPools write, stop and start) and Network
+    Contributor on the AKS subnet (subnets/join, re-checked on agent pool writes).
 
-    Automation lowercases parameter names, so the job schedule passes
-    subscriptionid / resourcegroup / clustername / action. PowerShell parameter
-    binding is case-insensitive, so these bind to the parameters below.
+    Automation lowercases parameter names, so the job schedules pass
+    subscriptionid / resourcegroup / clustername / action / nodepools. PowerShell
+    parameter binding is case-insensitive, so these bind to the parameters below.
 #>
 
 param(
     [Parameter(Mandatory = $true)][string]$SubscriptionId,
     [Parameter(Mandatory = $true)][string]$ResourceGroup,
     [Parameter(Mandatory = $true)][string]$ClusterName,
-    [Parameter(Mandatory = $true)][ValidateSet("Start", "Stop")][string]$Action
+    [Parameter(Mandatory = $true)][ValidateSet("Start", "Stop")][string]$Action,
+    [string]$NodePools = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -57,17 +62,22 @@ $ErrorActionPreference = "Stop"
 # A runbook is non-interactive, so leaving this at the default would block.
 $ConfirmPreference = "None"
 
+$ApiVersion = "2024-09-01"
+$AutoscaleTag = "schedule-autoscale"
+$PoolTimeoutMinutes = 30
+
 Write-Output "Connecting with managed identity..."
 Disable-AzContextAutosave -Scope Process | Out-Null
 Connect-AzAccount -Identity | Out-Null
 Set-AzContext -Subscription $SubscriptionId | Out-Null
 Write-Output "Subscription: $SubscriptionId"
 Write-Output "Action:       $Action"
+Write-Output "Node pools:   $(if ($NodePools) { $NodePools } else { '(none: whole cluster)' })"
 
 $cluster = Get-AzAksCluster -ResourceGroupName $ResourceGroup -Name $ClusterName
 $power = $cluster.PowerState.Code
 $state = $cluster.ProvisioningState
-Write-Output "BEFORE: power=$power provisioning=$state"
+Write-Output "Cluster BEFORE: power=$power provisioning=$state"
 
 # Azure rejects stop/start while another long-running operation is in flight,
 # and the resulting failure is opaque. Fail early with something readable.
@@ -75,31 +85,142 @@ if ($state -ne "Succeeded") {
     throw "Cluster '$ClusterName' is in provisioning state '$state', not 'Succeeded'. Refusing to $Action -- another operation is probably still running. No change made."
 }
 
-# Idempotency. Schedules can double-fire, and a missed night run must not turn
-# the morning run into a no-op or vice versa.
-if ($Action -eq "Stop" -and $power -eq "Stopped") {
-    Write-Output "Cluster is already Stopped. Nothing to do."
+# ---------------------------------------------------------------------------
+# Whole-cluster mode (previous behaviour)
+# ---------------------------------------------------------------------------
+if ([string]::IsNullOrWhiteSpace($NodePools)) {
+    # Idempotency: schedules can double-fire.
+    if ($Action -eq "Stop" -and $power -eq "Stopped") { Write-Output "Cluster is already Stopped. Nothing to do."; return }
+    if ($Action -eq "Start" -and $power -eq "Running") { Write-Output "Cluster is already Running. Nothing to do."; return }
+
+    if ($Action -eq "Stop") {
+        Write-Output "Stopping cluster (deallocates all node VMs and the control plane; no pod eviction)..."
+        Stop-AzAksCluster -ResourceGroupName $ResourceGroup -Name $ClusterName | Out-Null
+    }
+    else {
+        Write-Output "Starting cluster (node pools return to their previous counts)..."
+        Start-AzAksCluster -ResourceGroupName $ResourceGroup -Name $ClusterName | Out-Null
+    }
+    $after = Get-AzAksCluster -ResourceGroupName $ResourceGroup -Name $ClusterName
+    Write-Output "Cluster AFTER: power=$($after.PowerState.Code) provisioning=$($after.ProvisioningState)"
+    Write-Output "Done."
     return
 }
-if ($Action -eq "Start" -and $power -eq "Running") {
-    Write-Output "Cluster is already Running. Nothing to do."
-    return
+
+# ---------------------------------------------------------------------------
+# Node-pool mode
+# ---------------------------------------------------------------------------
+# Pool operations need a running cluster. A cluster left Stopped by the old
+# whole-cluster schedule is started first (on Start only).
+if ($power -ne "Running") {
+    if ($Action -eq "Start") {
+        Write-Output "Cluster is $power; starting the cluster first..."
+        Start-AzAksCluster -ResourceGroupName $ResourceGroup -Name $ClusterName | Out-Null
+    }
+    else {
+        Write-Output "Cluster is $power, so every pool is already down. Nothing to do."
+        return
+    }
 }
 
-if ($Action -eq "Stop") {
-    Write-Output "Stopping cluster (deallocates all node VMs and the control plane; no pod eviction, so PDBs are not involved)..."
-    Stop-AzAksCluster -ResourceGroupName $ResourceGroup -Name $ClusterName | Out-Null
-}
-else {
-    Write-Output "Starting cluster (node pools return to their previous counts)..."
-    Start-AzAksCluster -ResourceGroupName $ResourceGroup -Name $ClusterName | Out-Null
+$basePath = "/subscriptions/$SubscriptionId/resourceGroups/$ResourceGroup/providers/Microsoft.ContainerService/managedClusters/$ClusterName/agentPools"
+
+# Set a property on a JSON-derived object whether or not it already exists
+# (e.g. minCount/maxCount are absent while the autoscaler is off).
+function Set-Prop($Obj, [string]$Name, $Value) {
+    $Obj | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force
 }
 
-$after = Get-AzAksCluster -ResourceGroupName $ResourceGroup -Name $ClusterName
-Write-Output "AFTER: power=$($after.PowerState.Code) provisioning=$($after.ProvisioningState)"
+function Get-Pool([string]$Name) {
+    $r = Invoke-AzRestMethod -Method GET -Path "$basePath/$($Name)?api-version=$ApiVersion"
+    if ($r.StatusCode -ne 200) { throw "GET agent pool '$Name' failed: HTTP $($r.StatusCode) $($r.Content)" }
+    return ($r.Content | ConvertFrom-Json -Depth 50)
+}
 
-# A start returns before workloads are ready. Pods, and Argo CD reconciliation,
-# continue for several more minutes after this runbook reports success.
+# PUT the pool's properties back with the given changes applied (the same
+# read-modify-write `az aks nodepool stop/start/update` does), then wait.
+function Set-Pool([string]$Name, [scriptblock]$Change, [string]$What) {
+    $props = (Get-Pool $Name).properties
+    foreach ($ro in "provisioningState", "currentOrchestratorVersion", "nodeImageVersion") {
+        $props.PSObject.Properties.Remove($ro)
+    }
+    & $Change $props
+    $body = @{ properties = $props } | ConvertTo-Json -Depth 50
+    Write-Output "  $($Name): $What..."
+    $r = Invoke-AzRestMethod -Method PUT -Path "$basePath/$($Name)?api-version=$ApiVersion" -Payload $body
+    if ($r.StatusCode -notin 200, 201, 202) { throw "PUT agent pool '$Name' ($What) failed: HTTP $($r.StatusCode) $($r.Content)" }
+
+    $deadline = (Get-Date).AddMinutes($PoolTimeoutMinutes)
+    do {
+        Start-Sleep -Seconds 20
+        $p = (Get-Pool $Name).properties
+        if ($p.provisioningState -eq "Failed") { throw "Agent pool '$Name' went to Failed during: $What" }
+    } while ($p.provisioningState -ne "Succeeded" -and (Get-Date) -lt $deadline)
+    if ($p.provisioningState -ne "Succeeded") { throw "Agent pool '$Name' still '$($p.provisioningState)' after $PoolTimeoutMinutes min: $What" }
+    Write-Output "  $($Name): done (power=$($p.powerState.code) count=$($p.count) autoscale=$($p.enableAutoScaling))"
+}
+
+function Stop-Pool([string]$Name) {
+    $p = (Get-Pool $Name).properties
+    if ($p.mode -eq "System") { throw "Agent pool '$Name' is a System pool; System pools cannot be stopped. Remove it from the schedule." }
+    if ($p.powerState.code -eq "Stopped") { Write-Output "  $($Name): already Stopped."; return }
+
+    if ($p.enableAutoScaling) {
+        $range = "$($p.minCount)-$($p.maxCount)"
+        Set-Pool $Name {
+            param($x)
+            if (-not $x.tags) { Set-Prop $x "tags" ([pscustomobject]@{}) }
+            Set-Prop $x.tags $AutoscaleTag $range
+            Set-Prop $x "enableAutoScaling" $false
+            Set-Prop $x "minCount" $null
+            Set-Prop $x "maxCount" $null
+        } "autoscaler off (saved min-max $range)"
+    }
+    Set-Pool $Name { param($x) Set-Prop $x "powerState" ([pscustomobject]@{ code = "Stopped" }) } "stop (deallocate VMs, no drain)"
+}
+
+function Start-Pool([string]$Name) {
+    $p = (Get-Pool $Name).properties
+    if ($p.powerState.code -ne "Running") {
+        Set-Pool $Name { param($x) Set-Prop $x "powerState" ([pscustomobject]@{ code = "Running" }) } "start (previous node count)"
+    }
+    else {
+        Write-Output "  $($Name): already Running."
+    }
+
+    $p = (Get-Pool $Name).properties
+    $range = if ($p.tags) { $p.tags.$AutoscaleTag } else { $null }
+    if ($range) {
+        $min, $max = $range.Split("-") | ForEach-Object { [int]$_ }
+        Set-Pool $Name {
+            param($x)
+            Set-Prop $x "enableAutoScaling" $true
+            Set-Prop $x "minCount" $min
+            Set-Prop $x "maxCount" $max
+            if ($x.count -lt $min) { Set-Prop $x "count" $min }
+            if ($x.count -gt $max) { Set-Prop $x "count" $max }
+            $x.tags.PSObject.Properties.Remove($AutoscaleTag)
+        } "autoscaler back on ($min-$max)"
+    }
+}
+
+# One pool failing must not leave the others in the wrong state: carry on, then
+# fail the job at the end so the failure is visible in the Automation job list.
+$failed = @()
+foreach ($pool in ($NodePools -split "," | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+    Write-Output "Pool '$pool': $Action"
+    try {
+        if ($Action -eq "Stop") { Stop-Pool $pool } else { Start-Pool $pool }
+    }
+    catch {
+        Write-Error -ErrorAction Continue "Pool '$pool': $($_.Exception.Message)"
+        $failed += $pool
+    }
+}
+
+if ($failed.Count -gt 0) {
+    throw "$Action failed for pool(s): $($failed -join ', '). The other pools were processed."
+}
 if ($Action -eq "Start") {
     Write-Output "Note: nodes are provisioning. Workloads need several more minutes to become Ready."
 }

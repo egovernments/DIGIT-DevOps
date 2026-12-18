@@ -80,6 +80,43 @@ def _user_level(user, full):
     return level
 
 
+_TEAM_CACHE = {}
+
+
+def _in_team(user, org_team):
+    """True when the signed-in user is an active member of org/team-slug, read
+    SERVER-SIDE via the GitHub App token. Cached per (user, team)."""
+    if not user or not org_team or "/" not in org_team:
+        return False
+    org, slug = org_team.split("/", 1)
+    key = (user, org_team)
+    now = time.time()
+    hit = _TEAM_CACHE.get(key)
+    if hit and hit[0] > now:
+        return hit[1]
+    member = False
+    try:
+        r = requests.get(
+            f"{settings.GITHUB_API}/orgs/{org}/teams/{slug}/memberships/{user}",
+            headers=github._headers(), timeout=8)
+        member = bool(r.ok and (r.json() or {}).get("state") == "active")
+    except (requests.RequestException, ValueError):
+        member = False
+    _TEAM_CACHE[key] = (now + settings.GITHUB_CACHE_TTL, member)
+    return member
+
+
+def can_suppress(request):
+    """(can_suppress, user): True only for an explicit allowed login or a member
+    of SUPPRESS_ALLOWED_TEAM. Gates risk-acceptance across the estate."""
+    user = _oauth_user(request)
+    if not user:
+        return False, user
+    if user in settings.SUPPRESS_ALLOWED_USERS:
+        return True, user
+    return _in_team(user, settings.SUPPRESS_ALLOWED_TEAM), user
+
+
 def can_build(request, org, repo):
     """(can_build, user, level): True only when dispatch is globally enabled AND
     the signed-in user has write+ access to this repo (checked server-side via the

@@ -202,6 +202,10 @@
         '<b style="color:'+b.col+'">'+s.secured+'%</b></div>'+
         '<div class="m-tip-r"><span class="m-tip-k">Open findings</span><b>'+s.total+'</b></div>'+
         (s.nsvc?'<div class="m-tip-r"><span class="m-tip-k">Services</span><b>'+s.nsvc+'</b></div>':'');
+    }, function(ser){
+      var f=ser[0], l=ser[ser.length-1];
+      return 'Security posture line chart, '+ser.length+' points from '+f.day+' to '+l.day+
+        '. Latest secured '+l.secured+' percent. Use arrow keys to read values.';
     });
   }
 
@@ -237,33 +241,53 @@
       SEV.forEach(function(sv){ rows+='<div class="m-tip-r"><span class="m-tip-k"><i class="dotmark '+sv.cls+'"></i>'+sv.name+'</span><b>'+s[sv.k]+'</b></div>'; });
       return '<div class="m-tip-h">'+esc(s.day)+'</div>'+rows+
         '<div class="m-tip-r m-tip-tot"><span class="m-tip-k">Total</span><b>'+s.total+'</b></div>';
+    }, function(ser){
+      var l=ser[ser.length-1];
+      return 'Open findings by severity, stacked area, '+ser.length+' points. Latest total '+l.total+
+        ' findings ('+l.c+' critical, '+l.h+' high, '+l.m+' medium, '+l.l+' low). Use arrow keys to read values.';
     });
   }
 
   function niceMax(v){ if(v<=5) return 5; var p=Math.pow(10,Math.floor(Math.log(v)/Math.LN10)); var f=v/p; var nf=f<=1?1:f<=2?2:f<=5?5:10; return nf*p; }
   function fmtK(v){ return v>=1000?(v/1000).toFixed(v>=10000?0:1)+'k':''+v; }
 
-  // ---- shared hover ----
-  function hookHover(plotId,svgId,tipId,crossId,series,fmt){
+  // ---- shared hover + keyboard access ----
+  function hookHover(plotId,svgId,tipId,crossId,series,fmt,summary){
     var plot=document.getElementById(plotId), svg=document.getElementById(svgId),
         tip=document.getElementById(tipId), cross=document.getElementById(crossId), n=series.length;
+    var live=plot.querySelector('.m-live');
+    if(!live){ live=document.createElement('span'); live.className='m-live sr-only';
+      live.setAttribute('aria-live','polite'); plot.appendChild(live); }
+    plot.setAttribute('role','img'); plot.setAttribute('tabindex','0');
+    plot.setAttribute('aria-label', summary ? summary(series) : '');
+    function showAt(i){
+      i=Math.max(0,Math.min(n-1,i)); plot._ki=i;
+      var px=sx(i,n);
+      cross.setAttribute('x1',px); cross.setAttribute('x2',px); cross.hidden=false;
+      tip.innerHTML=fmt(series[i]); tip.hidden=false;
+      var r=svg.getBoundingClientRect(), left=(px/W)*r.width, tw=tip.offsetWidth;
+      tip.style.left=Math.max(6,Math.min(r.width-tw-6,left-tw/2))+'px';
+      return i;
+    }
     function move(ev){
       var r=svg.getBoundingClientRect();
       var cx=(ev.touches?ev.touches[0].clientX:ev.clientX)-r.left;
       var rel=(cx/r.width)*W;
-      var i=Math.round((rel-PL)/((W-PL-PR)/(Math.max(1,n-1))));
-      i=Math.max(0,Math.min(n-1,i));
-      var px=sx(i,n);
-      cross.setAttribute('x1',px); cross.setAttribute('x2',px); cross.hidden=false;
-      tip.innerHTML=fmt(series[i]); tip.hidden=false;
-      var left=(px/W)*r.width;
-      var tw=tip.offsetWidth;
-      left=Math.max(6,Math.min(r.width-tw-6,left-tw/2));
-      tip.style.left=left+'px';
+      showAt(Math.round((rel-PL)/((W-PL-PR)/(Math.max(1,n-1)))));
     }
     function leave(){ cross.hidden=true; tip.hidden=true; }
     plot.onmousemove=move; plot.onmouseleave=leave;
     plot.ontouchstart=move; plot.ontouchmove=move; plot.ontouchend=leave;
+    plot.onfocus=function(){ var i=showAt(plot._ki==null?n-1:plot._ki); live.textContent=tip.textContent; };
+    plot.onblur=leave;
+    plot.onkeydown=function(e){
+      if(e.key==='ArrowLeft'||e.key==='ArrowRight'){ e.preventDefault();
+        var i=showAt((plot._ki==null?n-1:plot._ki)+(e.key==='ArrowRight'?1:-1));
+        live.textContent=tip.textContent; }
+      else if(e.key==='Home'){ e.preventDefault(); showAt(0); live.textContent=tip.textContent; }
+      else if(e.key==='End'){ e.preventDefault(); showAt(n-1); live.textContent=tip.textContent; }
+      else if(e.key==='Escape'){ leave(); plot.blur(); }
+    };
   }
 
   // ---- KPIs ----

@@ -7,9 +7,35 @@
   <link rel="icon" type="image/png" href="{% static 'scanner/favicon.png' %}">
   <script>try{var t=localStorage.getItem('sd-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t);}catch(e){}</script>
   <link rel="stylesheet" href="{% static 'scanner/app.css' %}?v=20261214a">
-
+  <link rel="stylesheet" href="{% static 'scanner/fx.css' %}?v=20261218a">
+  <link rel="stylesheet" href="{% static 'scanner/fx-v2.css' %}?v=20261218i">
+  <style>
+  .cmdk-overlay{position:fixed;inset:0;z-index:200;display:none;align-items:flex-start;justify-content:center;
+    padding:12vh 16px 16px;background:rgba(8,10,18,.55);backdrop-filter:blur(3px)}
+  .cmdk-overlay.open{display:flex}
+  .cmdk{width:100%;max-width:560px;background:var(--bg-elev);border:1px solid var(--line);
+    border-radius:16px;box-shadow:0 24px 70px rgba(0,0,0,.4);overflow:hidden}
+  .cmdk-in{display:flex;align-items:center;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
+  .cmdk-in svg{flex:none;color:var(--fg-faint)}
+  .cmdk-in input{flex:1;min-width:0;border:0;background:transparent;color:var(--fg);font-size:15px;outline:none}
+  .cmdk-in kbd{font:inherit;font-size:11px;color:var(--fg-faint);border:1px solid var(--line);
+    border-radius:6px;padding:2px 6px}
+  .cmdk-body{max-height:52vh;overflow-y:auto;padding:6px}
+  .cmdk-grp{padding:8px 10px 4px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--fg-faint)}
+  .cmdk-row{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:10px;cursor:pointer;
+    color:var(--fg);text-decoration:none}
+  .cmdk-row .cmdk-ic{flex:none;width:22px;height:22px;display:grid;place-items:center;border-radius:6px;
+    background:var(--accent-dim);color:var(--accent-ink);font-size:11px;font-weight:700}
+  .cmdk-row .cmdk-main{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cmdk-row .cmdk-sub{color:var(--fg-faint);font-size:12px;flex:none}
+  .cmdk-row.sel,.cmdk-row:hover{background:var(--row-hover)}
+  .cmdk-empty{padding:26px 14px;text-align:center;color:var(--fg-faint);font-size:13px}
+  .cmdk-hint{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--fg-faint)}
+  .cmdk-hint kbd{font:inherit;font-size:11px;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+  </style>
+  {% block extrahead %}{% endblock %}
 </head>
-<body>
+<body class="{% block bodyclass %}skin-v2{% endblock %}">
 <div class="layout">
   <aside class="sidebar">
     <a class="brand" href="{% url 'overview' %}">
@@ -19,6 +45,10 @@
         <div class="sub">vulnerability dashboard</div>
       </span>
     </a>
+    <button type="button" class="nav-item cmdk-trigger" onclick="__openCmdk()" style="width:100%;text-align:left;background:transparent;border:0;cursor:pointer;justify-content:space-between">
+      <span class="cmdk-hint"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</span>
+      <span class="cmdk-hint"><kbd>⌘</kbd><kbd>K</kbd></span>
+    </button>
     <a class="nav-item {% if not active_org %}active{% endif %}" href="{% url 'overview' %}">
       <span>All repositories</span>
     </a>
@@ -80,6 +110,81 @@
   </main>
 </div>
 
+<div class="cmdk-overlay" id="cmdk" role="dialog" aria-modal="true" aria-label="Search">
+  <div class="cmdk">
+    <div class="cmdk-in">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+      <input id="cmdk-input" type="text" placeholder="Search repos, services, CVEs..." autocomplete="off" spellcheck="false" aria-label="Search" aria-controls="cmdk-body">
+      <kbd>esc</kbd>
+    </div>
+    <div class="cmdk-body" id="cmdk-body" role="listbox"></div>
+  </div>
+</div>
+<script>
+(function(){
+  var SEARCH_URL="{% url 'search_api' %}";
+  var overlay=document.getElementById('cmdk'), input=document.getElementById('cmdk-input'),
+      body=document.getElementById('cmdk-body'), items=[], sel=0, t=null, seq=0;
+  function open(){ overlay.classList.add('open'); input.value=''; render(null); input.focus(); }
+  function close(){ overlay.classList.remove('open'); items=[]; sel=0; }
+  function isOpen(){ return overlay.classList.contains('open'); }
+  function esc(s){ return (s==null?'':String(s)).replace(/[&<>"]/g,function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  function render(data){
+    items=[];
+    if(!data){ body.innerHTML='<div class="cmdk-empty">Type to search across the estate</div>'; return; }
+    var html='';
+    function group(label,rows,ic,sub){
+      if(!rows||!rows.length) return;
+      html+='<div class="cmdk-grp">'+label+'</div>';
+      rows.forEach(function(r){
+        var idx=items.length; items.push(r.url);
+        html+='<a class="cmdk-row" data-i="'+idx+'" href="'+esc(r.url)+'">'+
+          '<span class="cmdk-ic">'+ic+'</span>'+
+          '<span class="cmdk-main">'+esc(r.name||r.id)+'</span>'+
+          '<span class="cmdk-sub">'+esc(sub(r))+'</span></a>';
+      });
+    }
+    group('Repositories',data.repos,'R',function(r){return r.org;});
+    group('Services',data.services,'S',function(r){return r.org+'/'+r.repo;});
+    group('CVEs',data.cves,'!',function(){return 'blast radius';});
+    if(!items.length){ body.innerHTML='<div class="cmdk-empty">No matches</div>'; return; }
+    body.innerHTML=html; sel=0; mark();
+    Array.prototype.forEach.call(body.querySelectorAll('.cmdk-row'),function(el){
+      el.addEventListener('mousemove',function(){ sel=+el.getAttribute('data-i'); mark(); });
+    });
+  }
+  function mark(){
+    var rows=body.querySelectorAll('.cmdk-row');
+    Array.prototype.forEach.call(rows,function(el,i){ el.classList.toggle('sel',i===sel); });
+    if(rows[sel]) rows[sel].scrollIntoView({block:'nearest'});
+  }
+  function go(){ if(items[sel]) window.location.href=items[sel]; }
+  input.addEventListener('input',function(){
+    var q=input.value.trim(); clearTimeout(t);
+    if(!q){ render(null); return; }
+    var my=++seq;
+    t=setTimeout(function(){
+      fetch(SEARCH_URL+'?q='+encodeURIComponent(q))
+        .then(function(r){return r.json();})
+        .then(function(d){ if(my===seq) render(d); })
+        .catch(function(){ if(my===seq) body.innerHTML='<div class="cmdk-empty">Search unavailable</div>'; });
+    },160);
+  });
+  document.addEventListener('keydown',function(e){
+    var k=e.key;
+    if((e.metaKey||e.ctrlKey)&&(k==='k'||k==='K')){ e.preventDefault(); isOpen()?close():open(); return; }
+    if(!isOpen()) return;
+    if(k==='Escape'){ e.preventDefault(); close(); }
+    else if(k==='ArrowDown'){ e.preventDefault(); if(items.length){ sel=(sel+1)%items.length; mark(); } }
+    else if(k==='ArrowUp'){ e.preventDefault(); if(items.length){ sel=(sel-1+items.length)%items.length; mark(); } }
+    else if(k==='Enter'){ e.preventDefault(); go(); }
+  });
+  overlay.addEventListener('mousedown',function(e){ if(e.target===overlay) close(); });
+  window.__openCmdk=open;
+})();
+</script>
+
 <div class="theme-toggle">
   <button type="button" class="iconbtn-toggle" onclick="__toggleTheme()" title="Toggle theme" aria-label="Toggle light or dark theme">
     <svg class="ti-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2M12 20v2M4.2 4.2l1.5 1.5M18.3 18.3l1.5 1.5M2 12h2M20 12h2M4.2 19.8l1.5-1.5M18.3 5.7l1.5-1.5"/></svg>
@@ -96,5 +201,6 @@
     var cur=root.getAttribute('data-theme')||sys(); __setTheme(cur==='dark'?'light':'dark'); };
 })();
 </script>
+<script src="{% static 'scanner/fx.js' %}?v=20261218e" defer></script>
 </body>
 </html>

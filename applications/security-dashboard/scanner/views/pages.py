@@ -3,6 +3,8 @@ from datetime import timedelta
 from django.conf import settings
 from django.db.models import Case, Count, IntegerField, Max, Q, When
 from django.shortcuts import get_object_or_404, redirect, render
+from django.http import JsonResponse
+from django.urls import reverse
 from django.utils import timezone
 
 import json
@@ -15,7 +17,7 @@ from ..scoring import service_verdict
 from ..scoring import estate_metrics, repo_metrics
 from ..models import (ClusterPosture, ConfigControl, Finding, ImageVuln,
                      Organization, PolicyFinding, PolicyScan,
-                     Repository, Scan, Service)
+                     Repository, Scan, Service, Suppression)
 from ..scoring import score_obj, security_percent, band
 from ..scoring import counts_by, counts_for, fixable_by
 from ..scoring import service_series, sparkline, trend_delta
@@ -115,6 +117,167 @@ def overview(request):
     ctx = {"rows": rows, "orgs": _orgs(), "active_org": "", "show_org": True}
     ctx.update(_estate_ctx(repos, rows))
     return render(request, "scanner/overview.html", ctx)
+
+
+def search_api(request):
+    """Lightweight global search for the command palette (repos, services, CVEs)."""
+    q = (request.GET.get("q") or "").strip()
+    out = {"repos": [], "services": [], "cves": []}
+    if not q:
+        return JsonResponse(out)
+    ql = q.lower()
+    for r in Repository.objects.select_related("organization"):
+        if ql in r.name.lower():
+            out["repos"].append({
+                "name": r.name, "org": r.organization.name, "status": r.status,
+                "url": reverse("repo", args=[r.organization.name, r.name]),
+            })
+        if len(out["repos"]) >= 8:
+            break
+    for s in Service.objects.select_related("repository", "repository__organization"):
+        if ql in s.name.lower():
+            out["services"].append({
+                "name": s.name, "repo": s.repository.name,
+                "org": s.repository.organization.name,
+                "url": reverse("service", args=[
+                    s.repository.organization.name, s.repository.name, s.name]),
+            })
+        if len(out["services"]) >= 8:
+            break
+    vids = (Finding.objects.filter(vuln_id__icontains=q)
+            .values_list("vuln_id", flat=True).distinct()[:8])
+    for vid in vids:
+        out["cves"].append({"id": vid, "url": reverse("cve_groups") + "?q=" + vid})
+    return JsonResponse(out)
+
+
+def _active_suppressions():
+    """Map of vuln_id -> Suppression for currently-active risk acceptances."""
+    now = timezone.now()
+    out = {}
+    for s in Suppression.objects.all():
+        if s.expires_at is None or s.expires_at > now:
+            out[s.vuln_id] = s
+    return out
+
+
+def suppress_cve(request):
+    """Accept the risk for a CVE (POST), or reinstate it (POST action=reinstate)."""
+    if request.method != "POST":
+        return redirect("cve_groups")
+    allowed, _user = build_mod.can_suppress(request)
+    if not allowed:
+        return redirect(request.POST.get("next") or reverse("cve_groups"))
+    vuln_id = (request.POST.get("vuln_id") or "").strip()
+    action = request.POST.get("action", "accept")
+    nxt = request.POST.get("next") or reverse("cve_groups")
+    if not vuln_id:
+        return redirect(nxt)
+    if action == "reinstate":
+        Suppression.objects.filter(vuln_id=vuln_id).delete()
+        return redirect(nxt)
+    reason = (request.POST.get("reason") or "").strip()
+    if not reason:
+        return redirect(nxt)
+    days = request.POST.get("expiry_days", "")
+    expires = None
+    try:
+        d = int(days)
+        if d > 0:
+            expires = timezone.now() + timedelta(days=d)
+    except (TypeError, ValueError):
+        expires = None
+    who = build_mod._oauth_user(request) or "dashboard"
+    Suppression.objects.update_or_create(
+        vuln_id=vuln_id,
+        defaults={"reason": reason[:2000], "accepted_by": who[:160], "expires_at": expires},
+    )
+    return redirect(nxt)
+
+
+def cve_groups(request):
+    """CVE blast-radius: one row per vulnerability, aggregated across the estate."""
+    branch, branches = _pick_estate_branch(request)
+    base = Finding.objects.filter(scan__branch=branch).select_related(
+        "scan", "scan__service", "scan__service__repository",
+        "scan__service__repository__organization")
+    sev = request.GET.get("severity", "").upper()
+    q = (request.GET.get("q") or "").strip()
+    if sev in SEV_KEYS:
+        base = base.filter(severity=sev)
+    if q:
+        base = base.filter(Q(vuln_id__icontains=q) | Q(pkg__icontains=q) | Q(title__icontains=q))
+
+    rank = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+    groups = {}
+    for f in base:
+        svc = f.scan.service
+        repo = svc.repository
+        g = groups.get(f.vuln_id)
+        if g is None:
+            g = groups[f.vuln_id] = {
+                "vuln_id": f.vuln_id, "severity": f.severity, "title": f.title,
+                "url": f.url, "pkgs": set(), "fixed": set(), "services": {},
+                "repos": set(), "kinds": set(), "occ": 0,
+            }
+        if rank.get(f.severity, 9) < rank.get(g["severity"], 9):
+            g["severity"] = f.severity
+        if f.pkg:
+            g["pkgs"].add(f.pkg)
+        if f.fixed:
+            g["fixed"].add(f.fixed)
+        g["repos"].add(repo.name)
+        g["kinds"].add(f.scan.kind)
+        g["services"][(repo.organization.name, repo.name, svc.name)] = True
+        g["occ"] += 1
+        if not g["title"] and f.title:
+            g["title"] = f.title
+        if not g["url"] and f.url:
+            g["url"] = f.url
+
+    supp = _active_suppressions()
+    rows = []
+    for g in groups.values():
+        svcs = sorted(
+            [{"org": k[0], "repo": k[1], "svc": k[2]} for k in g["services"]],
+            key=lambda x: (x["repo"].lower(), x["svc"].lower()))
+        s = supp.get(g["vuln_id"])
+        rows.append({
+            "vuln_id": g["vuln_id"], "severity": g["severity"], "title": g["title"],
+            "url": g["url"], "pkgs": sorted(g["pkgs"]), "fixed": sorted(g["fixed"]),
+            "n_services": len(g["services"]), "n_repos": len(g["repos"]),
+            "kinds": sorted(g["kinds"]), "occ": g["occ"], "services": svcs,
+            "fixable": bool(g["fixed"]),
+            "suppressed": s is not None,
+            "supp_reason": s.reason if s else "",
+            "supp_by": s.accepted_by if s else "",
+            "supp_expires": s.expires_at if s else None,
+        })
+    # suppressed CVEs sink to the bottom; otherwise by severity then blast radius
+    rows.sort(key=lambda r: (r["suppressed"], rank.get(r["severity"], 9),
+                             -r["n_services"], r["vuln_id"]))
+
+    active = [r for r in rows if not r["suppressed"]]
+    summary = {
+        "cves": len(rows),
+        "fixable": sum(1 for r in active if r["fixable"]),
+        "crit_high": sum(1 for r in active if r["severity"] in ("CRITICAL", "HIGH")),
+        "widest": max((r["n_services"] for r in rows), default=0),
+        "suppressed": sum(1 for r in rows if r["suppressed"]),
+    }
+    widest = summary["widest"] or 1
+    for r in rows:
+        r["bar"] = round(100 * r["n_services"] / widest)
+    can_supp, supp_user = build_mod.can_suppress(request)
+    ctx = {
+        "orgs": _orgs(), "active_org": "", "active_nav": "findings",
+        "rows": rows, "summary": summary, "branch": branch, "branches": branches,
+        "active_sev": sev if sev in SEV_KEYS else "", "q": request.GET.get("q", ""),
+        "full_path": request.get_full_path(),
+        "can_suppress": can_supp, "supp_user": supp_user,
+        "supp_team": settings.SUPPRESS_ALLOWED_TEAM,
+    }
+    return render(request, "scanner/cve_groups.html", ctx)
 
 
 def org_view(request, org):

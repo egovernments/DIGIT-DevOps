@@ -230,3 +230,24 @@ class Finding(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["severity"])]
+
+
+class Suppression(models.Model):
+    """A risk-acceptance for a CVE: it stays visible but is flagged as accepted."""
+    vuln_id = models.CharField(max_length=120, unique=True)
+    reason = models.TextField()
+    accepted_by = models.CharField(max_length=160, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["vuln_id"]
+        indexes = [models.Index(fields=["vuln_id"])]
+
+    def is_active(self, now=None):
+        from django.utils import timezone
+        now = now or timezone.now()
+        return self.expires_at is None or self.expires_at > now
+
+    def __str__(self):
+        return f"suppress {self.vuln_id}"

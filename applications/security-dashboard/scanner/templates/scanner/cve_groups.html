@@ -1,0 +1,180 @@
+{% extends "scanner/base.html" %}
+{% block title %}CVE blast radius · Security Dashboard{% endblock %}
+{% block content %}
+<div class="breadcrumb"><a href="{% url 'overview' %}">Home</a><span>/</span><a href="{% url 'findings' %}">findings</a><span>/</span>cve blast radius</div>
+
+<div class="page-head">
+  <div>
+    <h1 class="page-title">CVE blast radius</h1>
+    <p class="page-desc">Every unique vulnerability on <code>{{ branch }}</code>, ranked by how many services it hits &mdash; fix the widest first.{% if not can_suppress %} Risk acceptance is limited to the <code>{{ supp_team }}</code> team.{% endif %}</p>
+  </div>
+  {% include "scanner/_branchswitch.html" %}
+</div>
+
+<div class="fv-toggle">
+  <a href="{% url 'findings' %}?branch={{ branch }}">Finding list</a>
+  <a class="on" href="{% url 'cve_groups' %}?branch={{ branch }}">By CVE</a>
+</div>
+
+<div class="stat-row stat-row-4">
+  <div class="stat"><div class="n">{{ summary.cves }}</div><div class="l">Unique CVEs</div></div>
+  <div class="stat high"><div class="n">{{ summary.crit_high }}</div><div class="l">Critical + High <span class="l-note">· active</span></div></div>
+  <div class="stat"><div class="n">{{ summary.fixable }}</div><div class="l">Fixable</div></div>
+  {% if summary.suppressed %}
+  <div class="stat"><div class="n">{{ summary.suppressed }}</div><div class="l">Risk accepted</div></div>
+  {% else %}
+  <div class="stat"><div class="n">{{ summary.widest }}</div><div class="l">Widest blast · services</div></div>
+  {% endif %}
+</div>
+
+<form class="find-bar" method="get">
+  <input type="hidden" name="branch" value="{{ branch }}">
+  <div class="find-group">
+    <label>Severity</label>
+    <select name="severity">
+      <option value="">All</option>
+      <option value="CRITICAL" {% if active_sev == "CRITICAL" %}selected{% endif %}>Critical</option>
+      <option value="HIGH" {% if active_sev == "HIGH" %}selected{% endif %}>High</option>
+      <option value="MEDIUM" {% if active_sev == "MEDIUM" %}selected{% endif %}>Medium</option>
+      <option value="LOW" {% if active_sev == "LOW" %}selected{% endif %}>Low</option>
+    </select>
+  </div>
+  <div class="find-search">
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+    <input type="text" name="q" value="{{ q }}" placeholder="CVE, package or title…" autocomplete="off">
+  </div>
+  <button type="submit" class="run-btn find-apply">Apply</button>
+</form>
+
+<style>
+  .cve-list{display:flex;flex-direction:column;gap:12px;margin-top:4px}
+  .cve-card{background:var(--v2-card,var(--bg-elev));border:1px solid var(--v2-card-br,var(--line));border-radius:16px;
+    box-shadow:var(--v2-card-sh,var(--card-shadow));padding:16px 18px;border-left:3px solid var(--line)}
+  .cve-card.sev-CRITICAL{border-left-color:var(--crit)} .cve-card.sev-HIGH{border-left-color:var(--high)}
+  .cve-card.sev-MEDIUM{border-left-color:var(--med)} .cve-card.sev-LOW{border-left-color:var(--low)}
+  .cve-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .cve-id{font-family:var(--mono);font-weight:600;font-size:14px;color:var(--accent-ink);text-decoration:none}
+  .cve-id:hover{text-decoration:underline}
+  .cve-blast{font-size:13px;color:var(--fg-dim)} .cve-blast b{color:var(--fg)}
+  .cve-fix{margin-left:auto;font-size:12px;font-weight:600;color:var(--low);background:color-mix(in srgb,var(--low) 16%,transparent);
+    padding:3px 10px;border-radius:999px;font-family:var(--mono)}
+  .cve-nofix{margin-left:auto;font-size:12px;color:var(--fg-faint)}
+  .cve-title{font-size:13px;color:var(--fg-dim);margin:8px 0 10px;max-width:70ch}
+  .cve-bar{height:6px;border-radius:4px;background:var(--track);overflow:hidden;margin:4px 0 10px;max-width:420px}
+  .cve-bar i{display:block;height:100%;border-radius:4px;background:linear-gradient(90deg,var(--accent),var(--accent-ink))}
+  .cve-pkgs{display:flex;gap:6px;flex-wrap:wrap} .cve-pkgs code{font-size:11.5px;background:var(--bg-elev-2);
+    border:1px solid var(--line);border-radius:6px;padding:2px 8px;font-family:var(--mono);color:var(--fg-dim)}
+  .cve-svcs{margin-top:10px} .cve-svcs summary{cursor:pointer;font-size:12.5px;color:var(--accent-ink);
+    list-style:none;display:inline-flex;align-items:center;gap:6px;user-select:none}
+  .cve-svcs summary::-webkit-details-marker{display:none}
+  .cve-svcs summary::before{content:"▸";font-size:10px;transition:transform .15s}
+  .cve-svcs[open] summary::before{transform:rotate(90deg)}
+  .cve-svc-list{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .cve-svc-list a{font-size:12px;background:var(--bg-elev-2);border:1px solid var(--line);border-radius:8px;
+    padding:4px 10px;color:var(--fg-dim);text-decoration:none;transition:transform .15s,color .15s}
+  .cve-svc-list a:hover{transform:translateY(-2px);color:var(--accent-ink)}
+  .fv-toggle{display:inline-flex;gap:2px;background:var(--bg-elev-2);border:1px solid var(--line);
+    border-radius:999px;padding:3px;margin:0 0 16px}
+  .fv-toggle a{font-size:12.5px;padding:6px 16px;border-radius:999px;color:var(--fg-dim);text-decoration:none}
+  .fv-toggle a.on{background:var(--accent);color:#fff;font-weight:600}
+  .l-note{color:var(--fg-faint);font-weight:400}
+  .cve-card.is-suppressed{opacity:.72;border-left-color:var(--fg-faint)!important;background:var(--bg-elev-2)}
+  .cve-card.is-suppressed .cve-bar i{background:var(--fg-faint)}
+  .cve-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;
+    border-top:1px solid var(--line);padding-top:11px}
+  .cve-accept{margin-left:auto}
+  .cve-accept>summary{cursor:pointer;list-style:none;font-size:12px;font-weight:600;color:var(--fg-dim);
+    border:1px solid var(--line);border-radius:999px;padding:5px 13px;user-select:none;transition:border-color .15s,color .15s}
+  .cve-accept>summary::-webkit-details-marker{display:none}
+  .cve-accept>summary:hover{color:var(--accent-ink);border-color:var(--accent)}
+  .accept-form{margin-top:10px;background:var(--bg-elev);border:1px solid var(--line);border-radius:12px;
+    padding:12px;display:flex;flex-direction:column;gap:9px;max-width:460px;margin-left:auto}
+  .accept-form label{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--fg-faint)}
+  .accept-form textarea{width:100%;min-height:52px;resize:vertical;background:var(--bg-elev-2);border:1px solid var(--line);
+    border-radius:8px;padding:8px 10px;color:var(--fg);font:inherit;font-size:13px;box-sizing:border-box}
+  .accept-form .af-row{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .accept-form select{background:var(--bg-elev-2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+  .af-note{font-size:11.5px;color:var(--fg-faint)}
+  .supp-banner{display:flex;align-items:flex-start;gap:10px;background:color-mix(in srgb,var(--med) 10%,transparent);
+    border:1px solid color-mix(in srgb,var(--med) 30%,transparent);border-radius:10px;padding:9px 12px;margin-top:10px;font-size:12.5px}
+  .supp-banner .sb-ic{flex:none;color:var(--med)} .supp-banner b{color:var(--fg)}
+  .supp-tag{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--med);
+    background:color-mix(in srgb,var(--med) 16%,transparent);padding:3px 9px;border-radius:999px}
+  .btn-sm{font-size:12px;font-weight:600;border-radius:999px;padding:6px 14px;border:1px solid var(--line);
+    background:transparent;color:var(--fg-dim);cursor:pointer;transition:border-color .15s,color .15s}
+  .btn-sm:hover{color:var(--accent-ink);border-color:var(--accent)}
+  .btn-accept{background:var(--cta-btn,var(--accent));color:#fff;border:0}
+</style>
+
+<div class="cve-list">
+  {% for r in rows %}
+  <div class="cve-card sev-{{ r.severity }}{% if r.suppressed %} is-suppressed{% endif %}">
+    <div class="cve-top">
+      <span class="sev-tag {{ r.severity }}">{{ r.severity }}</span>
+      {% if r.url %}<a class="cve-id" href="{{ r.url }}" target="_blank" rel="noopener">{{ r.vuln_id }}</a>{% else %}<span class="cve-id">{{ r.vuln_id }}</span>{% endif %}
+      {% if r.suppressed %}<span class="supp-tag">risk accepted</span>{% endif %}
+      <span class="cve-blast">affects <b>{{ r.n_services }}</b> service{{ r.n_services|pluralize }} across <b>{{ r.n_repos }}</b> repo{{ r.n_repos|pluralize }}</span>
+      {% if r.fixable %}<span class="cve-fix">fix → {{ r.fixed|join:", " }}</span>{% else %}<span class="cve-nofix">no fix available</span>{% endif %}
+    </div>
+    {% if r.title %}<div class="cve-title">{{ r.title }}</div>{% endif %}
+    <div class="cve-bar"><i style="width:{{ r.bar }}%"></i></div>
+    <div class="cve-pkgs">{% for p in r.pkgs %}<code>{{ p }}</code>{% endfor %}</div>
+    <details class="cve-svcs">
+      <summary>show {{ r.n_services }} affected service{{ r.n_services|pluralize }}</summary>
+      <div class="cve-svc-list">
+        {% for s in r.services %}
+        <a href="{% url 'service' s.org s.repo s.svc %}?branch={{ branch }}">{{ s.repo }} · {{ s.svc }}</a>
+        {% endfor %}
+      </div>
+    </details>
+    {% if r.suppressed %}
+    <div class="supp-banner">
+      <svg class="sb-ic" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5l7.5 3v5.5c0 4.5-3.1 7.6-7.5 9-4.4-1.4-7.5-4.5-7.5-9V5.5z"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+      <div>
+        <div>{{ r.supp_reason }}</div>
+        <div class="af-note" style="margin-top:3px">Accepted by <b>{{ r.supp_by|default:"dashboard" }}</b>{% if r.supp_expires %} · expires {{ r.supp_expires|date:"j M Y" }}{% else %} · no expiry{% endif %}</div>
+      </div>
+    </div>
+    {% if can_suppress %}
+    <div class="cve-actions">
+      <form method="post" action="{% url 'suppress_cve' %}">
+        {% csrf_token %}
+        <input type="hidden" name="vuln_id" value="{{ r.vuln_id }}">
+        <input type="hidden" name="action" value="reinstate">
+        <input type="hidden" name="next" value="{{ full_path }}">
+        <button type="submit" class="btn-sm">Reinstate</button>
+      </form>
+    </div>
+    {% endif %}
+    {% elif can_suppress %}
+    <div class="cve-actions">
+      <details class="cve-accept">
+        <summary>Accept risk</summary>
+        <form class="accept-form" method="post" action="{% url 'suppress_cve' %}">
+          {% csrf_token %}
+          <input type="hidden" name="vuln_id" value="{{ r.vuln_id }}">
+          <input type="hidden" name="next" value="{{ full_path }}">
+          <label for="r-{{ forloop.counter }}">Justification</label>
+          <textarea id="r-{{ forloop.counter }}" name="reason" required placeholder="Why is this risk acceptable? (not exploitable, compensating control, false positive…)"></textarea>
+          <div class="af-row">
+            <label style="margin:0">Expires
+              <select name="expiry_days">
+                <option value="30">in 30 days</option>
+                <option value="90" selected>in 90 days</option>
+                <option value="180">in 180 days</option>
+                <option value="">never</option>
+              </select>
+            </label>
+            <button type="submit" class="btn-sm btn-accept">Accept risk</button>
+          </div>
+          <div class="af-note">Stays visible and keeps counting toward the gate — this only records the decision.</div>
+        </form>
+      </details>
+    </div>
+    {% endif %}
+  </div>
+  {% empty %}
+  <div class="card"><div class="pick-note" style="padding:20px">No vulnerabilities match these filters on <code>{{ branch }}</code>.</div></div>
+  {% endfor %}
+</div>
+{% endblock %}

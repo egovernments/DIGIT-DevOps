@@ -1,0 +1,82 @@
+/* ============================================================
+   fx.css — high-craft micro-interaction layer (additive)
+   Builds on app.css. All motion respects prefers-reduced-motion.
+   ============================================================ */
+@property --pct { syntax: "<number>"; inherits: false; initial-value: 0; }
+
+:root { --fx-ease: cubic-bezier(.22,.61,.36,1); --fx-spring: cubic-bezier(.34,1.56,.64,1); }
+
+/* ---- 1. Staggered content rise on first paint ---- */
+.fx-rise { opacity: 0; transform: translateY(12px); }
+.fx-in   { animation: fxRise .62s var(--fx-ease) both; animation-delay: calc(var(--i, 0) * 60ms); }
+@keyframes fxRise { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+
+/* ---- 2. Ring gauge: sweep the conic fill from 0 up to target ---- */
+.ring { transition: --pct 1.15s var(--fx-ease); }
+.ring.fx-arm { --pct: 0; }
+
+/* ---- 3. Score bars: wipe fill in ---- */
+.score .score-fill { transition: width 1s var(--fx-ease); }
+
+/* ---- 4. Odometer: tabular, no layout shift while counting ---- */
+.fx-odo { font-variant-numeric: tabular-nums; }
+
+/* ---- 5. Pill-glide indicator for segmented controls ---- */
+.fx-seg { position: relative; }
+.fx-seg .fx-slider {
+  position: absolute; z-index: 0; top: 3px; left: 0; height: calc(100% - 6px);
+  border-radius: 7px; background: linear-gradient(135deg,#3b82f6,#8b5cf6);
+  box-shadow: 0 2px 9px rgba(91,96,246,.4);
+  /* front edge leads, back edge catches up */
+  transition: transform .34s var(--fx-ease), width .42s var(--fx-ease);
+  will-change: transform, width;
+}
+.fx-seg > .seg, .fx-seg > .seg.active { position: relative; z-index: 1; background: transparent !important; box-shadow: none !important; }
+.fx-seg > .seg.active { color: #fff; }
+
+/* ---- 6. Origin-aware menu: grow from the control ---- */
+.combo-pop, .branch-dd-pop { transform-origin: top center; animation: fxPop .19s var(--fx-spring) both; }
+.branch-dd-pop { transform-origin: top right; }
+@keyframes fxPop { from { opacity: 0; transform: scale(.9) translateY(-6px); } to { opacity: 1; transform: none; } }
+
+/* ---- 7. Magnetic buttons ---- */
+.fx-mag { transition: transform .25s var(--fx-spring), filter .15s, box-shadow .2s; will-change: transform; }
+
+/* ---- 8. Lift on hover (cards + rows) ---- */
+.fx-lift { transition: transform .18s var(--fx-ease), box-shadow .18s var(--fx-ease), border-color .18s; }
+.fx-lift:hover { transform: translateY(-3px); }
+table.grid tbody tr { transition: background .15s, box-shadow .2s, transform .15s; }
+table.grid tbody tr:hover { position: relative; z-index: 1;
+  box-shadow: 0 6px 20px rgba(0,0,0,.22); transform: translateY(-1px); }
+:root[data-theme="light"] table.grid tbody tr:hover,
+.is-light table.grid tbody tr:hover { box-shadow: 0 6px 18px rgba(20,30,50,.10); }
+
+/* ---- 9. Text-decode hero (keeps width stable) ---- */
+.fx-decode { white-space: pre-wrap; }
+.fx-decode .fx-ch.scrambling { color: var(--accent); opacity: .85; }
+
+/* ---- 10. Checkmark draw on passed verdicts ---- */
+.verdict.passed .fx-tick { width: 13px; height: 13px; margin-right: 1px; display: inline-block; vertical-align: -2px; }
+.verdict.passed .fx-tick path { stroke: currentColor; stroke-width: 2.4; fill: none;
+  stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 20; stroke-dashoffset: 20; animation: fxTick .5s .15s var(--fx-ease) forwards; }
+.verdict.passed .fx-tick + ::before, .verdict.passed.has-tick::before { display: none; }
+@keyframes fxTick { to { stroke-dashoffset: 0; } }
+
+/* ---- Dark-mode ink wipe via View Transitions ---- */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-old(root) { z-index: 1; } ::view-transition-new(root) { z-index: 9999; }
+@keyframes fxInkWipe { from { clip-path: circle(0% at var(--fx-x,100%) var(--fx-y,100%)); }
+                       to   { clip-path: circle(150% at var(--fx-x,100%) var(--fx-y,100%)); } }
+html.fx-inking::view-transition-new(root) { animation: fxInkWipe .55s var(--fx-ease); }
+
+/* toggle press feedback */
+.iconbtn-toggle:active { transform: scale(.9); }
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-rise, .fx-in { animation: none !important; opacity: 1 !important; transform: none !important; }
+  .ring, .score .score-fill, .fx-mag, .fx-lift, .fx-seg .fx-slider { transition: none !important; }
+  .combo-pop, .branch-dd-pop { animation: none !important; }
+  .verdict.passed .fx-tick path { animation: none; stroke-dashoffset: 0; }
+  html.fx-inking::view-transition-new(root) { animation: none; }
+}

@@ -116,18 +116,23 @@ variable "postgres_address_prefixes" {
 
 # ---- Node pools ----
 variable "system_vm_size" {
-  description = "VM size for the small always-on System node pool (default_node_pool)"
-  default     = "Standard_B2s" # 2 vCPU, 4 GiB
+  description = "VM size for the always-on System node pool (default_node_pool). Hosts kube-system plus Kargo, ingress-nginx and the ARC controller/listeners 24/7. AMD for price/perf."
+  default     = "Standard_D2as_v5" # 2 vCPU, 8 GiB (AMD EPYC)
 }
 
-variable "system_node_count" {
-  description = "Number of nodes in the always-on System node pool"
+variable "system_min_count" {
+  description = "Minimum (and initial) node count of the autoscaled System pool"
   default     = 1
 }
 
+variable "system_max_count" {
+  description = "Maximum node count of the autoscaled System pool"
+  default     = 2
+}
+
 variable "main_vm_size" {
-  description = "VM size for the main User node pool that runs workloads"
-  default     = "Standard_D4s_v3" # 4 vCPU, 16 GiB
+  description = "VM size for the main User node pool that runs workloads. AMD (D4as_v5): same 4 vCPU / 16 GiB as D4s_v3 at a lower price."
+  default     = "Standard_D4as_v5" # 4 vCPU, 16 GiB (AMD EPYC)
 }
 
 variable "node_count" {
@@ -135,14 +140,19 @@ variable "node_count" {
   default     = 8
 }
 
-variable "jenkins_vm_size" {
-  description = "VM size for the dedicated Jenkins node pool (matches the m6a.xlarge egov-jenkins nodegroup on EKS: 4 vCPU / 16 GiB)"
-  default     = "Standard_D4s_v3"
+variable "runners_vm_size" {
+  description = "VM size for the ARC runner pool (3 runners of 1 CPU / 1 GiB request per node)"
+  default     = "Standard_D4as_v5" # 4 vCPU, 16 GiB (AMD EPYC)
 }
 
-variable "jenkins_node_count" {
-  description = "Number of nodes in the dedicated Jenkins pool. 0 disables the pool entirely."
-  default     = 2
+variable "runners_max_count" {
+  description = "Maximum nodes of the scale-from-zero ARC runner pool. 0 disables the pool."
+  default     = 4
+}
+
+variable "runners_os_disk_size_gb" {
+  description = "OS disk size (GB) of runner nodes; dind image layers and build contexts live here"
+  default     = 128
 }
 
 variable "security_vm_size" {
@@ -176,6 +186,12 @@ variable "db_backup_retention_days" {
 }
 
 # ---- Scheduling (stop the cluster at night / start it in the morning) ----
+variable "scheduled_node_pools" {
+  description = "User node pools the schedule stops at night and starts in the morning. The System and runners pools stay up 24/7. Empty list = stop/start the whole cluster instead."
+  type        = list(string)
+  default     = ["mainpool", "mainpoolv5", "securitypool"]
+}
+
 variable "scheduling" {
   description = "When true, create Azure Automation + runbook + schedules to stop the AKS cluster at night and start it in the morning. Cluster stop/start is used rather than draining the node pool to 0, because draining cannot satisfy the Elasticsearch PDBs."
   type        = bool

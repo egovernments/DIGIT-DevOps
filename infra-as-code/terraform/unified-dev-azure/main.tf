@@ -102,28 +102,33 @@ module "kubernetes" {
   os_disk_size_gb    = var.os_disk_size_gb
   kubernetes_version = var.kubernetes_version
 
-  # Small always-on System pool (default_node_pool)
-  system_vm_size    = var.system_vm_size
-  system_node_count = var.system_node_count
+  # Always-on System pool (default_node_pool), tainted CriticalAddonsOnly. Also
+  # hosts the 24/7 CI/CD control plane: Kargo, ingress-nginx, ARC controller/listeners.
+  system_vm_size   = var.system_vm_size
+  system_min_count = var.system_min_count
+  system_max_count = var.system_max_count
 
-  # Main User pool that runs workloads and is scaled by the schedule
+  # Main User pool that runs workloads; stopped at night by the schedule
   main_vm_size    = var.main_vm_size
   main_node_count = var.node_count
 
-  # Dedicated Jenkins pool, tainted dedicated=egov-jenkins:NoSchedule
-  jenkins_vm_size    = var.jenkins_vm_size
-  jenkins_node_count = var.jenkins_node_count
+  # ARC runner pods only, autoscaled 0..max, tainted dedicated=ci-runners:NoSchedule
+  runners_vm_size         = var.runners_vm_size
+  runners_max_count       = var.runners_max_count
+  runners_os_disk_size_gb = var.runners_os_disk_size_gb
 
   # Dedicated security pool for the vulnerability dashboards, tainted dedicated=security:NoSchedule
   security_vm_size    = var.security_vm_size
   security_node_count = var.security_node_count
 }
 
-# Optional: Azure Automation + runbook + schedules to stop the AKS cluster at
-# night and start it again in the morning. Cluster stop/start is used rather
-# than draining the main node pool to 0: draining evicts pods, and eviction can
-# never satisfy the Elasticsearch PDBs (3 masters, maxUnavailable 1), which is
-# what broke the nightly job on 2026-08-21.
+# Optional: Azure Automation + runbook + schedules that stop the workload node
+# pools at night and start them in the morning, leaving the cluster, the System
+# pool (Kargo, ingress-nginx, ARC controller) and the runners pool up 24/7.
+# Pools are STOPPED (VMs deallocated), never drained/scaled to 0: draining evicts
+# pods, and eviction can never satisfy the Elasticsearch PDBs (3 masters,
+# maxUnavailable 1), which is what broke the nightly job on 2026-08-21.
+# Set scheduled_node_pools = [] to go back to whole-cluster stop/start.
 # Created only when var.scheduling = true.
 module "scheduling" {
   count  = var.scheduling ? 1 : 0
@@ -136,7 +141,7 @@ module "scheduling" {
 
   aks_cluster_id   = module.kubernetes.aks_cluster_id
   aks_cluster_name = module.kubernetes.aks_cluster_name
-  node_pool_name   = module.kubernetes.main_node_pool_name
+  node_pool_names  = var.scheduled_node_pools
   aks_subnet_id    = azurerm_subnet.aks.id
 
   desired_count       = var.node_count

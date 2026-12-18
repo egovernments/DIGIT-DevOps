@@ -6,6 +6,8 @@ locals {
   first_run_date   = formatdate("YYYY-MM-DD", timeadd(timestamp(), "24h"))
   scale_up_start   = "${local.first_run_date}T${var.scale_up_time}:00${var.schedule_utc_offset}"
   scale_down_start = "${local.first_run_date}T${var.scale_down_time}:00${var.schedule_utc_offset}"
+
+  nodepools_param = length(var.node_pool_names) > 0 ? { nodepools = join(",", var.node_pool_names) } : {}
 }
 
 resource "azurerm_automation_account" "this" {
@@ -72,7 +74,7 @@ resource "azurerm_automation_runbook" "scaler" {
   log_verbose             = true
   log_progress            = true
   runbook_type            = "PowerShell72" # 5.1 sandbox: managed-identity login broken since 2026-11-24
-  description             = "Stop the AKS cluster at night and start it in the morning. Cluster stop/start is used instead of draining the node pool to 0, because draining cannot satisfy the Elasticsearch PDBs."
+  description             = "Stop the listed AKS node pools (or the whole cluster when none are listed) at night and start them in the morning. Pools are stopped (VMs deallocated), never drained, because draining cannot satisfy the Elasticsearch PDBs."
 
   content = file("${path.module}/runbook.ps1")
 
@@ -89,7 +91,7 @@ resource "azurerm_automation_schedule" "scale_up" {
   week_days               = var.schedule_week_days
   timezone                = var.schedule_timezone
   start_time              = local.scale_up_start
-  description             = "Start the AKS cluster (weekday mornings). Node pools return to their previous counts."
+  description             = "Start the scheduled node pools, or the whole cluster (weekday mornings). Pools return to their previous counts."
 
   # start_time is recomputed each plan (uses timestamp()); only the time-of-day
   # matters after creation, so ignore drift to avoid perpetual diffs / recreation.
@@ -105,16 +107,14 @@ resource "azurerm_automation_job_schedule" "scale_up" {
   schedule_name           = azurerm_automation_schedule.scale_up.name
 
   # NOTE: Automation lowercases parameter names, so the keys here are lowercase.
-  # nodepoolname/nodecount are deliberately gone: the runbook now stops and starts
-  # the whole cluster rather than draining the node pool to 0, because draining can
-  # never satisfy the Elasticsearch PDBs. Start-AzAksCluster restores each pool at
-  # its previous node count, so no target count needs to be passed in.
-  parameters = {
+  # No node count is passed: a started pool (or cluster) returns at its previous
+  # count. nodepools is omitted when the list is empty -> whole-cluster mode.
+  parameters = merge({
     subscriptionid = var.subscription_id
     resourcegroup  = var.resource_group
     clustername    = var.aks_cluster_name
     action         = "Start"
-  }
+  }, local.nodepools_param)
 }
 
 # ---------------- Scale DOWN (night) ----------------
@@ -127,7 +127,7 @@ resource "azurerm_automation_schedule" "scale_down" {
   week_days               = var.schedule_week_days
   timezone                = var.schedule_timezone
   start_time              = local.scale_down_start
-  description             = "Stop the AKS cluster (weekday evenings; stays stopped over the weekend)."
+  description             = "Stop the scheduled node pools, or the whole cluster (weekday evenings; stays stopped over the weekend)."
 
   lifecycle {
     ignore_changes = [start_time]
@@ -140,10 +140,10 @@ resource "azurerm_automation_job_schedule" "scale_down" {
   runbook_name            = azurerm_automation_runbook.scaler.name
   schedule_name           = azurerm_automation_schedule.scale_down.name
 
-  parameters = {
+  parameters = merge({
     subscriptionid = var.subscription_id
     resourcegroup  = var.resource_group
     clustername    = var.aks_cluster_name
     action         = "Stop"
-  }
+  }, local.nodepools_param)
 }

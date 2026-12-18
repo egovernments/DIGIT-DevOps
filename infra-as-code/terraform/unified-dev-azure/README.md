@@ -37,7 +37,7 @@ Code/config changes made for the 1.34 → 1.35 upgrade:
 
 - `kubernetes_version` default set to `1.35` in `variables.tf`.
 - The version is applied on the `azurerm_kubernetes_cluster` resource via `kubernetes_version = var.kubernetes_version`, which upgrades the AKS control plane.
-- All node pools follow the control-plane version through `orchestrator_version = var.kubernetes_version` — the `systempool` (default node pool), the `mainpool` user pool, and the `jenkins` pool — so every node rolls to 1.35 after the control plane. The `systempool` pin was added in this upgrade so the system pool no longer lags behind. Expect the Ubuntu node image to migrate to Ubuntu 24.04 during the roll.
+- All node pools follow the control-plane version through `orchestrator_version = var.kubernetes_version` — the `systempool` (default node pool), the `mainpool` user pool, the `securitypool` and the `runners` pool — so every node rolls to 1.35 after the control plane. The `systempool` pin was added in this upgrade so the system pool no longer lags behind. Expect the Ubuntu node image to migrate to Ubuntu 24.04 during the roll.
 
 ## Upgrading from 1.34 to 1.35
 
@@ -117,3 +117,17 @@ Key outputs include:
 - `azurerm_postgresql_flexible_server`
 - `postgresql_flexible_server_database_name`
 - `db_user`
+
+## Node pools and the night schedule
+
+| Pool | Mode | Size | Night (21:00–08:30, weekends) | Runs |
+|---|---|---|---|---|
+| `systempool` | System, tainted `CriticalAddonsOnly` | `Standard_D2as_v5`, autoscale 1–2 | stays up | kube-system, Kargo, ingress-nginx, ARC controller + listeners |
+| `runners` | User, tainted `dedicated=ci-runners` | `Standard_D4as_v5`, autoscale 0–4 | stays up (0 nodes when idle) | ARC runner pods only |
+| `mainpool` | User | `Standard_D4as_v5` | stopped | DIGIT workloads, Argo CD |
+| `mainpoolv5` | User (not in this Terraform) | `Standard_D4s_v5`, autoscale 2–6 | stopped | DIGIT workloads |
+| `securitypool` | User, tainted `dedicated=security` | `Standard_D4as_v5` | stopped | Deepfence ThreatMapper |
+
+The Automation runbook (`modules/scheduling/azure/runbook.ps1`) stops and starts the pools in `scheduled_node_pools`. It stops a pool (VMs deallocated, as with a cluster stop) rather than draining it to 0, because the Elasticsearch PDBs make a drain fail. For an autoscaled pool it saves min–max in the pool tag `schedule-autoscale`, turns the autoscaler off, stops the pool, and restores the autoscaler after the morning start. `scheduled_node_pools = []` brings back whole-cluster stop/start.
+
+Kargo promotions into unified-dev itself (stages with `argocd-update` or the `deploy-state-check` verification) need Argo CD and the workloads, so they only complete in the day window.

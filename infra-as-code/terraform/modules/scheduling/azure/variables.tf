@@ -6,7 +6,12 @@ variable "subscription_id" {}
 # From the kubernetes module
 variable "aks_cluster_id" {}
 variable "aks_cluster_name" {}
-variable "node_pool_name" {}
+# User node pools to stop at night / start in the morning. Empty = stop/start the
+# whole cluster (previous behaviour).
+variable "node_pool_names" {
+  type    = list(string)
+  default = []
+}
 
 # Subnet the main node pool is attached to (needed for subnets/join permission)
 variable "aks_subnet_id" {}

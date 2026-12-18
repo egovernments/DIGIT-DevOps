@@ -23,7 +23,7 @@
      cacheByTag: true
      discoveryLimit: 20
      interval: 5m0s
-     # chartRepo: https://helm.digit.org/digit3/health   # only if not the project default
+     # chartRepo: https://helm.digit.org/digit3/hcm   # only if not the project default
      # allowTags: '^<branch-prefix>-.*[0-9a-f]{7,}$'       # only if its tags differ
    ```
 

@@ -199,12 +199,12 @@ The install gives you the **platform** (backbone, DIGIT core, monitoring). A tea
 
 ```yaml
 products:
-  health:
+  crest:
     helmfile: git::https://github.com/<org>/<repo>.git@deploy/helmfile.yaml.gotmpl?ref=v1.4.0   # your repo, pinned
-    # or keep it in egovernments/helm-charts: helmfile/digit3-one-click/products/health/ (the default path)
-    namespace: health              # optional, default egov
+    # or keep it in egovernments/helm-charts: helmfile/digit3-one-click/products/crest/ (the default path)
+    namespace: crest               # optional, default egov
     values:                        # what your helmfile gets as .Values
-      health-service-request: {chart-version: 3.0.1}
+      crest: {chart-version: 3.0.2}
 ```
 
 Commit. Only the **Products** job runs: the platform is not touched, and a failing product never fails the platform. (When you add a product in its **own namespace**, or change its namespace or `shared-secrets`, **Deploy** runs first: the platform creates the namespace and copies `egov-config` and the `db` Secret into it.)

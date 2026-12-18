@@ -1,0 +1,34 @@
+# Mock department source for Trino tests. SYNTHETIC DATA ONLY.
+# Developer edition: licensed for development/test, not production.
+image:
+  repository: mcr.microsoft.com/mssql/server
+  tag: "2022-CU27-ubuntu-22.04"
+  pullPolicy: IfNotPresent
+port: 1433
+startupFailureThreshold: 30
+dataPath: /var/opt/mssql
+podSecurityContext: { fsGroup: 10001 }
+env:
+  - { name: ACCEPT_EULA, value: "Y" }
+  - { name: MSSQL_PID,   value: Developer }
+  - { name: TZ,          value: UTC }
+# Secret keys: MSSQL_SA_PASSWORD, MSSQL_LOADER_PASSWORD, MSSQL_READER_PASSWORD
+# (each 8+ chars with upper, lower, digit, symbol; no single quotes).
+envFromSecret: sdip-mssql
+persistence: { size: 10Gi, storageClass: managed-csi }
+resources:
+  requests: { cpu: 250m, memory: 2Gi }   # 2 GB is SQL Server's minimum
+  limits:   { cpu: "1",  memory: 2560Mi }
+
+# Who may connect (pod label app.kubernetes.io/name, namespace sdip).
+networkPolicy:
+  enabled: true
+  allowFrom: [ sdip-trino, sdip-mssql-accounts ]
+  allowIngressController: ""
+
+# Database and logins created by templates/accounts-job.yaml.
+#   sdip_loader  read-write (db_owner)  - loading data from laptops
+#   sdip_reader  read-only              - Trino (MSSQL_USER=sdip_reader)
+accounts:
+  enabled: true
+  database: sdip

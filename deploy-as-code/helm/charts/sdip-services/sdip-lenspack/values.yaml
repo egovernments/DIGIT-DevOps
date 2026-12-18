@@ -1,0 +1,59 @@
+# Lenspack (Phase-2/lenspack in egovernments/SDIP). Internal only: no Ingress.
+# The image is not published yet -- build it from Phase-2/lenspack/Dockerfile.
+image:
+  repository: registry.invalid/sdip-lenspack
+  tag: "unconfigured"
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+httpPort: 8787
+
+# Synthetic data only on DEV. Reads the SDIP analytics database through the
+# URL in the Secret (Lenspack has no Trino connector yet).
+config:
+  lenspack.yaml: |
+    sources:
+      spine: { url: env:ANALYTICS_DB_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }
+    packs:
+      - { pack: /config/beneficiary.pack.yaml, source: spine, boards: /config/boards }
+    store: { kind: duckdb, path: /data/boards.duckdb }
+    state: /data/state
+    budget: { usdPerDay: 5 }
+# The pack (files/beneficiary.pack.yaml) and boards (files/boards/*.json) are
+# copied from Phase-2/lenspack/sdip in egovernments/SDIP and mounted at /config.
+# On DEV the pack's tables must hold synthetic data with the same columns.
+
+# Secret keys: ANALYTICS_DB_URL, LENSPACK_ADMIN_PASSWORD and, only after the
+# data owner approves sending results to an external model,
+# LENSPACK_LLM_PROVIDERS.
+envFromSecret: sdip-lenspack
+
+persistence:
+  size: 2Gi
+  storageClass: managed-csi
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits:   { cpu: "1",  memory: 1Gi }
+
+# The SDIP UI shows Lenspack in an iframe, so the browser must reach it.
+# Lenspack's sign-in page refuses to be framed (frame-ancestors 'none') and its
+# session cookie is Secure + SameSite=Strict, so:
+#   - serve it on the SDIP host itself, over https (tlsSecretName or the
+#     shared TLS ingress), never on a separate site;
+#   - users sign in once in a new tab (the SDIP tab links to it); the frame
+#     then works with the same cookie.
+# Off until the SDIP team confirms the path; serving under a sub-path is not
+# yet verified, and LENSPACK_UI base path may need setting.
+ingress:
+  enabled: false
+  className: nginx
+  host: sdip.unified-dev.digit.org
+  path: /lenspack
+  annotations: {}
+  tlsSecretName: ""
+
+# Who may connect (pod label app.kubernetes.io/name, namespace sdip).
+networkPolicy:
+  enabled: true
+  allowFrom: [ sdip-ui ]
+  allowIngressController: "backbone"   # namespace of the nginx ingress controller on unified-dev

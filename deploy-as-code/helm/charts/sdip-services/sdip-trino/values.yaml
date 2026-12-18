@@ -1,0 +1,55 @@
+# Trino, one coordinator that also runs work (fine for DEV). Internal only:
+# no Ingress, reached as http://sdip-trino.sdip:8080 from sdip-backend/lenspack.
+image:
+  repository: trinodb/trino
+  tag: "484"
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+httpPort: 8080
+
+# Catalog files rendered into a ConfigMap, mounted at /etc/trino/catalog.
+# Passwords are never written here: ${ENV:...} reads them from the Secret below.
+# Trino refuses to start if a rendered catalog names a missing key, so only
+# catalogs listed in enabledCatalogs are rendered. Turn on sqlserver/oracle
+# after sdip-mssql/sdip-oracle and their Secret keys exist.
+enabledCatalogs: [ sdip_pg, clickhouse ]
+catalogs:
+  sdip_pg: |
+    connector.name=postgresql
+    connection-url=${ENV:SDIP_PG_URL}
+    connection-user=${ENV:SDIP_PG_USER}
+    connection-password=${ENV:SDIP_PG_PASSWORD}
+  clickhouse: |
+    connector.name=clickhouse
+    connection-url=${ENV:CLICKHOUSE_URL}
+    connection-user=${ENV:CLICKHOUSE_USER}
+    connection-password=${ENV:CLICKHOUSE_PASSWORD}
+  sqlserver: |
+    connector.name=sqlserver
+    connection-url=jdbc:sqlserver://sdip-mssql.sdip:1433;encrypt=false;trustServerCertificate=true
+    connection-user=${ENV:MSSQL_USER}
+    connection-password=${ENV:MSSQL_PASSWORD}
+  oracle: |
+    connector.name=oracle
+    connection-url=jdbc:oracle:thin:@sdip-oracle.sdip:1521/FREEPDB1
+    connection-user=${ENV:ORACLE_APP_USER}
+    connection-password=${ENV:ORACLE_APP_USER_PASSWORD}
+
+# Secret (SOPS, rendered by cluster-configs) holding every ${ENV:...} key above.
+# Use read-only database users here (never sa / SYSTEM).
+envFromSecret: sdip-trino-catalogs
+
+# JVM heap ~70% of the memory limit.
+jvmMaxHeap: 2G
+queryMaxMemory: 1GB
+queryMaxMemoryPerNode: 512MB
+
+resources:
+  requests: { cpu: 250m, memory: 2Gi }
+  limits:   { cpu: "2",  memory: 3Gi }
+
+# Who may connect (pod label app.kubernetes.io/name, namespace sdip).
+networkPolicy:
+  enabled: true
+  allowFrom: [ sdip-backend, sdip-lenspack ]
+  allowIngressController: ""

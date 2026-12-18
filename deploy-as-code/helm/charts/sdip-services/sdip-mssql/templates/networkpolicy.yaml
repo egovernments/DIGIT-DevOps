@@ -1,0 +1,20 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+{{- if $cfg.networkPolicy.enabled }}
+# Only the listed SDIP workloads may connect; everything else in the cluster is refused.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: {{ .Chart.Name }}, app.kubernetes.io/instance: {{ .Release.Name }} }
+  policyTypes: [ Ingress ]
+  ingress:
+    - from:
+        {{- range $cfg.networkPolicy.allowFrom }}
+        - podSelector: { matchLabels: { app.kubernetes.io/name: {{ . }} } }
+        {{- end }}
+        {{- with $cfg.networkPolicy.allowIngressController }}
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ . }} } }
+        {{- end }}
+{{- end }}

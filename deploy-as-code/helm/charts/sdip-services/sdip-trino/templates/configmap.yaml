@@ -1,0 +1,33 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+data:
+  config.properties: |
+    coordinator=true
+    node-scheduler.include-coordinator=true
+    http-server.http.port={{ $cfg.httpPort }}
+    discovery.uri=http://localhost:{{ $cfg.httpPort }}
+    query.max-memory={{ $cfg.queryMaxMemory }}
+    query.max-memory-per-node={{ $cfg.queryMaxMemoryPerNode }}
+  jvm.config: |
+    -server
+    -Xmx{{ $cfg.jvmMaxHeap }}
+    -XX:+UseG1GC
+    -XX:+ExitOnOutOfMemoryError
+    -Djdk.attach.allowAttachSelf=true
+  node.properties: |
+    node.environment=sdip_dev
+    node.data-dir=/data/trino
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-catalog
+data:
+{{- range $name := $cfg.enabledCatalogs }}
+{{- $body := required (printf "catalogs.%s is not defined" $name) (get $cfg.catalogs $name) }}
+  {{ $name }}.properties: |
+{{ $body | indent 4 }}
+{{- end }}

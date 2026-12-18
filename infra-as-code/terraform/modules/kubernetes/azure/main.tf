@@ -61,15 +61,16 @@ resource "azurerm_kubernetes_cluster" "aks" {
 # This is the pool the scheduling runbook scales to 0 at night and back to the
 # desired count in the morning. It MUST be a User pool so it can reach 0 nodes.
 resource "azurerm_kubernetes_cluster_node_pool" "main" {
-  name                  = "mainpool"
-  kubernetes_cluster_id = azurerm_kubernetes_cluster.aks.id
-  mode                  = "User"
-  vm_size               = var.main_vm_size
-  node_count            = var.main_node_count
-  max_pods              = 100
-  vnet_subnet_id        = var.vnet_subnet_id
-  os_disk_size_gb       = var.os_disk_size_gb
-  orchestrator_version  = var.kubernetes_version
+  name                        = "mainpool"
+  kubernetes_cluster_id       = azurerm_kubernetes_cluster.aks.id
+  mode                        = "User"
+  vm_size                     = var.main_vm_size
+  node_count                  = var.main_node_count
+  max_pods                    = 100
+  vnet_subnet_id              = var.vnet_subnet_id
+  os_disk_size_gb             = var.os_disk_size_gb
+  orchestrator_version        = var.kubernetes_version
+  temporary_name_for_rotation = "tempmainpool"
 
   # Pinned to live so Terraform does not churn this block to null (see systempool).
   upgrade_settings {

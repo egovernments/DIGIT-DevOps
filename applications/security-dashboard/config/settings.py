@@ -183,6 +183,10 @@ BUILD_RUN_FILTER = _env("BUILD_RUN_FILTER", "Build")  # recent-runs name filter 
 BUILD_CONFIG_PATH = _env("BUILD_CONFIG_PATH", "build/build-config.yml")
 REGISTRY_NAMESPACE = _env("REGISTRY_NAMESPACE", "egovio")  # image preview: <ns>/<image>
 GITHUB_CACHE_TTL = int(_env("GITHUB_CACHE_TTL", "120"))  # seconds
+# Who may accept risk (suppress a CVE): members of this org team, plus any extra
+# logins. Team membership is read server-side via the GitHub App token.
+SUPPRESS_ALLOWED_TEAM = _env("SUPPRESS_ALLOWED_TEAM", "egovernments/egov-devops")  # org/team-slug
+SUPPRESS_ALLOWED_USERS = _csv("SUPPRESS_ALLOWED_USERS")  # extra GitHub logins
 # GitHub App (digit-devops-workflows) — installation token for stable server-side
 # GitHub access (reads + per-user access checks); never expires mid-session.
 # Falls back to GITHUB_TOKEN when unset. Private key via inline PEM or file path.

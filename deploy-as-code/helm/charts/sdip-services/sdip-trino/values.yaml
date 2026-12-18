@@ -1,0 +1,46 @@
+image:
+  repository: trinodb/trino
+  tag: "484"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# From the Secret rendered by cluster-configs: TRINO_PASSWORD (the sign-in
+# for trinoUser), TRINO_KEYSTORE_PASSWORD (the HTTPS keystore's, also used by
+# cert-manager in templates/certificates.yaml) and the catalog credentials CLICKHOUSE_READ_USER_PASSWORD,
+# MSSQL_SA_PASSWORD and ORACLE_APP_USER_PASSWORD, which the catalogs in
+# files/catalog read as ${ENV:...}.
+#
+# Access: every client signs in as trinoUser over HTTPS on 8443 and verifies
+# Trino's certificate with ca.crt from the Secret sdip-trino-tls (cert-manager,
+# see tls below); Trino ignores passwords on plain HTTP. files/etc/rules.json
+# makes every catalog read-only, so no Trino user can
+# write to, alter or drop anything in ClickHouse, SQL Server or Oracle. The
+# ClickHouse catalog (the shared server in namespace clickhouse) also signs in
+# as sdip_read_user, which can only read SDIP's databases. The cluster
+# does not enforce NetworkPolicy (AKS network-policy: none), so the password
+# is the boundary.
+passwordSecret: sdip-analytics-stack
+trinoUser: sdip
+oracleAppUser: sdip
+
+service:
+  type: ClusterIP
+  port: 8443
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 1Gi
+  limits:
+    cpu: "2"
+    memory: 2Gi
+
+# Trino's HTTPS certificate, issued by cert-manager from a CA kept in this
+# namespace (templates/certificates.yaml). Durations are cert-manager's Go
+# duration strings.
+tls:
+  caDuration: 87600h      # 10 years
+  caRenewBefore: 720h
+  duration: 2160h         # 90 days
+  renewBefore: 360h       # renewed 15 days before expiry, reloaded by Trino

@@ -1,0 +1,82 @@
+# Built by the SDIP build pipeline (build/build-config.yml, image-name
+# sdip-analytics) from Phase-2/lenspack; the image carries the SDIP pack and
+# boards in /app/sdip.
+#
+# While image.tag is "unconfigured" the chart renders nothing (no pod, no
+# volume), so Argo CD shows the app Healthy and the first Kargo promotion of a
+# real tag is what creates the Deployment, at `replicas`.
+image:
+  repository: registry.invalid/sdip-analytics
+  tag: "unconfigured"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+replicas: 1
+httpPort: 8787
+
+# Secret with LENSPACK_CLICKHOUSE_URL (sdip_read_user on the shared ClickHouse),
+# LENSPACK_ADMIN_PASSWORD and, for the chat, LLM_API_KEY (rendered by
+# cluster-configs).
+secret: sdip-analytics-stack
+
+service:
+  type: ClusterIP
+  port: 8787
+
+# Board store, sign-in hash and state (/data).
+persistence:
+  storageClass: managed-csi
+  size: 5Gi
+
+# The chat (LLM query builder). Off by default: it sends query results
+# (aggregates of citizen data) to the chosen provider, which needs the data
+# owner's approval (SDIP Phase-2/lenspack/SDIP-VENDOR.md). Only enabled: true
+# turns it on; any value other than true or false (e.g. a quoted "no") stops
+# the render. With enabled: false no provider is passed to Lenspack, whatever
+# the Secret holds.
+#
+#   provider  openai | anthropic | google | open-model
+#   model     empty: the provider's default (openai gpt-4.1-mini, google
+#             gemini-3.5-flash-lite, anthropic claude-haiku-5-5);
+#             required for open-model
+#   baseUrl   empty: the provider's own endpoint; required for open-model
+#             (an OpenAI-compatible URL ending in /v1: vLLM, Ollama, TGI, ...)
+#   useApiKey set to false only for an open-model endpoint without a key;
+#             otherwise the key is LLM_API_KEY in the Secret (llmApiKey in
+#             cluster-configs), mounted as a file
+#   pricing   US$ per million tokens, e.g. { input: 0.4, output: 1.6,
+#             cachedInput: 0.1 }, so budget.usdPerDay below can cap spend.
+#             Required, except for the Anthropic models Lenspack prices
+#             itself (claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5,
+#             and others listed in templates/_chat.tpl). For a free
+#             self-hosted open model, set { input: 0, output: 0 }.
+#
+# Set these under sdip-analytics.chat in the env file. Leave useApiKey and
+# pricing out of this file: the chart merges env values over these with
+# mergeOverwrite, which cannot override a value with false or empty.
+chat:
+  enabled: false
+  provider: openai
+  model: ""
+  baseUrl: ""
+
+# Lenspack server config. The chat's provider is passed separately
+# (LENSPACK_LLM_PROVIDERS, from chat above).
+config: |
+  sources:
+    spine: { url: env:CLICKHOUSE_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }
+  packs:
+    - { pack: /app/sdip/beneficiary.pack.yaml, source: spine, boards: /app/sdip/boards }
+  store: { kind: duckdb, path: /data/boards.duckdb }
+  auth: { kind: password, dir: /data/auth }
+  host: 0.0.0.0
+  state: /data/state
+  budget: { usdPerDay: 5 }
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi

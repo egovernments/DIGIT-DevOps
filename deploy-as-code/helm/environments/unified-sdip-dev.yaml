@@ -212,6 +212,22 @@ cluster-configs:
       kafka:
         security.protocol: PLAINTEXT
 
+    ## Passwords for the SDIP analytics stack (sdip-clickhouse-setup,
+    ## sdip-sqlserver, sdip-oracle, sdip-trino, sdip-analytics). The nine
+    ## passwords -- clickhouseAdminPassword (the shared ClickHouse's admin user,
+    ## see sdip-clickhouse-setup below), clickhouseReadUserPassword,
+    ## clickhouseNlSqlUserPassword, mssqlSaPassword (8+ chars, upper, lower,
+    ## digit, symbol), oraclePassword, oracleAppUserPassword,
+    ## lenspackAdminPassword (12+ chars), trinoPassword (Trino sign-in for
+    ## user sdip) and trinoKeystorePassword (sdip-trino's HTTPS keystore) -- go
+    ## in unified-sdip-dev-secrets.yaml and never here. The Secret is not
+    ## rendered until all nine are set. Optional: llmApiKey,
+    ## the API key for sdip-analytics' chat provider (see sdip-analytics.chat
+    ## below), same file.
+    sdip-analytics-stack:
+      namespace: [ sdip ]
+      name: sdip-analytics-stack
+
 sdip-backend:
   # Do not store credentials in this file.
   # Built by egovernments/SDIP .github/workflows/build.yaml; the tag is
@@ -450,3 +466,85 @@ sdip-ui:
     annotations:
       # HTTP-01; the host must already resolve or issuance fails and retries.
       cert-manager.io/cluster-issuer: letsencrypt-prod
+
+## ---- SDIP analytics stack ---------------------------------------------------
+## Rotating a password in sdip-analytics-stack: the pods read the Secret only
+## at start-up, so after changing a value in unified-sdip-dev-secrets.yaml,
+## bump analyticsStackSecretRevision below; the pods of sdip-sqlserver,
+## sdip-oracle, sdip-trino and sdip-analytics then restart (the databases too,
+## briefly), and sdip-clickhouse-setup runs again.
+## - Bumping is enough for trinoPassword, lenspackAdminPassword, llmApiKey,
+##   clickhouseReadUserPassword and clickhouseNlSqlUserPassword (the setup Job
+##   sets SDIP's ClickHouse users' passwords on every run).
+## - trinoKeystorePassword: bump, and also renew the certificate
+##   (cmctl renew sdip-trino-tls -n sdip) so cert-manager rewrites keystore.jks
+##   with the new password; until then Trino cannot open the keystore.
+## - clickhouseAdminPassword must match the shared ClickHouse's admin user;
+##   its owners change that password.
+## - The others are set inside the database on first start only (Oracle: the
+##   gvenzl entrypoint; SQL Server: Microsoft's container docs), so change them
+##   there first, then here, then bump: mssqlSaPassword (ALTER LOGIN sa WITH
+##   PASSWORD = ...), oraclePassword and oracleAppUserPassword (ALTER USER ...
+##   IDENTIFIED BY ...).
+analyticsStackSecretRevision: 1
+## The data stack from sdip-local-stack, except ClickHouse: SDIP uses the
+## shared one (backbone-services/clickhouse, namespace clickhouse), and
+## sdip-clickhouse-setup creates SDIP's databases, read-only users, settings
+## profiles and functions on it. SQL Server and Oracle are Trino sources, Trino
+## reads all three, and sdip-analytics (Lenspack) reads ClickHouse. All
+## ClusterIP, no Ingress.
+## Nothing in SDIP calls these services yet (no backend settings, and the UI's
+## AI Analytics tab exists only in the Vite dev server). Trino requires a
+## password and is read-only; the cluster does not enforce NetworkPolicy.
+## Passwords: cluster-configs.secrets.sdip-analytics-stack above.
+## Memory limits total about 8 GiB (SQL Server 2 + Oracle 3 + Trino 2 + Lenspack 1).
+
+sdip-clickhouse-setup:
+  # The shared server's client image (backbone-services/clickhouse values).
+  image:
+    repository: clickhouse/clickhouse-server
+    tag: "25.7-alpine"
+  clickhouse:
+    host: clickhouse-clickstack-clickhouse-clickhouse-headless.clickhouse.svc.cluster.local
+    port: 9000
+    adminUser: default
+  databases: [raw, silver]
+
+sdip-sqlserver:
+  image:
+    repository: mcr.microsoft.com/mssql/server
+    # What 2022-latest pointed to on 2026-12-17 (same digest). Pinned so a
+    # restart cannot pick up a new cumulative update.
+    tag: "2022-CU28-GDR1-ubuntu-22.04"
+
+sdip-oracle:
+  image:
+    repository: gvenzl/oracle-free
+    # What 23-slim pointed to on 2026-12-17 (same digest). Not a faststart
+    # image: those keep the database inside the image, under the folder the
+    # volume is mounted on, so on Kubernetes the first start finds an empty
+    # volume and the database never opens (ORA-00205). The slim image unpacks
+    # the database into the volume on first start.
+    tag: "23.26.4-slim"
+
+sdip-trino:
+  image:
+    repository: trinodb/trino
+    tag: "484"
+
+sdip-analytics:
+  # Built from Phase-2/lenspack by the SDIP build pipeline (image-name
+  # sdip-analytics) and promoted by Kargo like sdip-backend and sdip-ui.
+  # Nothing is rendered while the tag is "unconfigured"; the first Kargo
+  # promotion of a dev-<sha> image creates it at 1 replica.
+  image:
+    repository: egovio/sdip-analytics
+    tag: "unconfigured"
+  # The chat (LLM query builder): off. It sends query results to the provider,
+  # which needs the data owner's approval first. To turn it on, set enabled
+  # and a provider (openai, anthropic, google or open-model; options in
+  # charts/sdip-services/sdip-analytics/values.yaml) and add llmApiKey to
+  # unified-sdip-dev-secrets.yaml, e.g.
+  #   chat: { enabled: true, provider: anthropic }
+  chat:
+    enabled: false

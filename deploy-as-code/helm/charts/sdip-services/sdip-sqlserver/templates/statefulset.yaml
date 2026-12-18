@@ -1,0 +1,76 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  serviceName: {{ .Release.Name }}
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        # Bump analyticsStackSecretRevision in the env file after changing a
+        # password in sdip-analytics-stack: the Secret is another chart's, so
+        # nothing else restarts the pods that read it at start-up.
+        sdip/secret-revision: {{ $cfg.analyticsStackSecretRevision | default 0 | quote }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with $cfg.imagePullSecrets }}
+      imagePullSecrets:
+{{ toYaml . | indent 8 }}
+      {{- end }}
+      securityContext:
+        # The image runs as mssql (10001).
+        fsGroup: 10001
+      containers:
+        - name: sqlserver
+          image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
+          imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          env:
+            - name: ACCEPT_EULA
+              value: "Y"
+            - name: MSSQL_PID
+              value: {{ $cfg.edition | quote }}
+            - name: TZ
+              value: UTC
+            - name: MSSQL_SA_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: MSSQL_SA_PASSWORD } }
+          ports:
+            - name: mssql
+              containerPort: 1433
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: mssql }
+            periodSeconds: 20
+            failureThreshold: 6
+          startupProbe:
+            tcpSocket: { port: mssql }
+            periodSeconds: 10
+            failureThreshold: 30
+          volumeMounts:
+            - { name: data, mountPath: /var/opt/mssql }
+          {{- with $cfg.resources }}
+          resources:
+{{ toYaml . | indent 12 }}
+          {{- end }}
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ $cfg.persistence.storageClass }}
+        resources: { requests: { storage: {{ $cfg.persistence.size }} } }

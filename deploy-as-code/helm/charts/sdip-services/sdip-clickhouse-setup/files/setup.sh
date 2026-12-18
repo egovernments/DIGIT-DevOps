@@ -40,7 +40,13 @@ for db in $SDIP_DATABASES; do sql+="GRANT SHOW, SELECT ON \`$db\`.* TO \`$READ_U
 # keeps an existing function of the same name.
 sql+="CREATE FUNCTION IF NOT EXISTS random AS () -> rand();"
 
+hint() {
+  echo "SDIP setup failed as $CH_ADMIN_USER. If the error above is ACCESS_DENIED (Code: 497)," >&2
+  echo "that user needs access management (CREATE USER, CREATE SETTINGS PROFILE, GRANT)," >&2
+  echo "CREATE DATABASE and CREATE FUNCTION on the shared ClickHouse: ask its owners." >&2
+  exit 1
+}
 # Sent on stdin so the passwords stay out of the process list.
-ch <<<"$sql"
-ch --queries-file /setup/udfs.sql
+ch <<<"$sql" || hint
+ch --queries-file /setup/udfs.sql || hint
 echo "SDIP setup done on $CH_HOST: databases $SDIP_DATABASES; users $READ_USER, $NL_SQL_USER (SHOW, SELECT on those databases only)"

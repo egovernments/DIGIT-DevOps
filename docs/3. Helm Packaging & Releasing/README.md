@@ -37,7 +37,7 @@ For `digit3` the published modules include:
 | `core` | `helm.digit.org/digit3/core` | DIGIT core services |
 | `crest` | `helm.digit.org/digit3/crest` | CREST services (`crest`, `crest-ui`) |
 | `studio` | `helm.digit.org/digit3/studio` | DIGIT Studio services |
-| `health` | `helm.digit.org/digit3/health` | health services Studio and others depend on |
+| `hcm` | `helm.digit.org/digit3/hcm` | HCM / health-campaign services (`beneficiary-idgen`, `health-service-request`, ...) |
 | `cms` | `helm.digit.org/digit3/cms` | CMS / grievance services (`pgr-services`, `digit-ui`, `configurator`, ...) |
 | `backbone` | `helm.digit.org/digit3/backbone` | vendored infra (postgres, vault, minio, kafka, redis, ingress-nginx, ...) |
 | `cluster-configs` | `helm.digit.org/digit3/cluster-configs` | shared `egov-config` / `egov-service-host` / Secret declarations |

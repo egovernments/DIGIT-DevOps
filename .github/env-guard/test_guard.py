@@ -491,3 +491,46 @@ def test_secret_namespace_shape_must_match_chart_default(repo):
     res = repo({CC_VALUES: defaults, SECRETS_FILE: SOPS_VALUES,
                 ENV: _env_with_secret({"name": "vault-approle", "namespace": ["core-3-0"]})})
     assert any(f.rule == "secret-ref" and "expects a single value" in f.msg for f in res.findings), res.findings
+
+
+ARGO_APP = "deploy-as-code/helm/charts/argo-cd/unified-dev/sdip/sdip-app.yaml"
+ARGO_SDIP = """
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: sdip, namespace: argocd}
+spec:
+  destination: {server: https://kubernetes.default.svc, namespace: sdip}
+"""
+
+
+def test_secret_into_a_namespace_an_argo_app_deploys_to_is_auto(repo):
+    # the env file has no namespace of its own; Argo CD deploys it into sdip (unified-sdip-dev, studio)
+    res = repo({CC_VALUES: CC_DEFAULTS, SECRETS: SOPS_WITH, ARGO_APP: ARGO_SDIP,
+                ENV: _env_with_secret({"name": "vault-approle", "namespace": ["core-3-0", "sdip"]})})
+    assert "cluster-secret" in rules(res, "auto"), res.findings
+    assert not {"secret-ref", "cluster-configs"} & rules(res, "devops"), res.findings
+
+
+def test_secret_into_a_protected_namespace_needs_devops(repo):
+    res = repo({CC_VALUES: CC_DEFAULTS, SECRETS: SOPS_WITH,
+                ENV: _env_with_secret({"name": "vault-approle", "namespace": ["core-3-0", "monitoring"]})})
+    assert any(f.rule == "secret-ref" and "platform namespace" in f.msg for f in res.findings), res.findings
+
+
+def test_secret_values_merged_on_the_branch_since_the_pr_branched_count(repo, tmp_path):
+    # values landed on unified-dev in another PR after this PR branched (#6400 / #6348)
+    sh(tmp_path, "git", "checkout", "-q", "unified-dev")
+    (tmp_path / SECRETS).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / SECRETS).write_text(SOPS_WITH)
+    sh(tmp_path, "git", "add", "-A"); sh(tmp_path, "git", "commit", "-q", "-m", "values")
+    tip = sh(tmp_path, "git", "rev-parse", "HEAD")
+    sh(tmp_path, "git", "checkout", "-q", "HEAD~1")
+    sh(tmp_path, "git", "checkout", "-q", "-B", "pr")
+    for path, text in {CC_VALUES: CC_DEFAULTS, ENV: _env_with_secret({"name": "vault-approle", "namespace": ["core-3-0"]})}.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    sh(tmp_path, "git", "add", "-A"); sh(tmp_path, "git", "commit", "-q", "-m", "pr")
+    head = sh(tmp_path, "git", "rev-parse", "HEAD")
+    res = Guard(Repo(str(tmp_path)), POLICY, "unified-dev", tip, head).run()
+    assert "cluster-secret" in rules(res, "auto"), res.findings
+    assert not any(f.rule == "secret-ref" for f in res.findings), res.findings

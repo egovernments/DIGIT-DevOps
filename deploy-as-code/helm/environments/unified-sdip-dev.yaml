@@ -212,9 +212,10 @@ cluster-configs:
       kafka:
         security.protocol: PLAINTEXT
 
-    ## Passwords for the SDIP analytics stack (sdip-clickhouse, sdip-sqlserver,
-    ## sdip-oracle, sdip-trino, sdip-analytics). The eight passwords --
-    ## clickhousePassword, clickhouseReadUserPassword,
+    ## Passwords for the SDIP analytics stack (sdip-clickhouse-setup,
+    ## sdip-sqlserver, sdip-oracle, sdip-trino, sdip-analytics). The eight
+    ## passwords -- clickhouseAdminPassword (the shared ClickHouse's admin user,
+    ## see sdip-clickhouse-setup below), clickhouseReadUserPassword,
     ## clickhouseNlSqlUserPassword, mssqlSaPassword (8+ chars, upper, lower,
     ## digit, symbol), oraclePassword, oracleAppUserPassword,
     ## lenspackAdminPassword (12+ chars) and trinoPassword (Trino sign-in for
@@ -462,32 +463,42 @@ sdip-ui:
 ## ---- SDIP analytics stack ---------------------------------------------------
 ## Rotating a password in sdip-analytics-stack: the pods read the Secret only
 ## at start-up, so after changing a value in unified-sdip-dev-secrets.yaml,
-## bump analyticsStackSecretRevision below; every pod of the five charts then
-## restarts (the databases too, briefly).
-## - A restart is enough for trinoPassword, lenspackAdminPassword, llmApiKey
-##   and clickhousePassword (the default user's password comes from the
-##   environment at each start).
-## - The others are set inside the database on first start only (ClickHouse:
-##   files/01_sdip.sh; Oracle: the gvenzl entrypoint; SQL Server: Microsoft's
-##   container docs), so change them
-##   there first, then here, then bump: clickhouseReadUserPassword and
-##   clickhouseNlSqlUserPassword (ALTER USER read_user / nl_sql_user
-##   IDENTIFIED BY ...), mssqlSaPassword (ALTER LOGIN sa WITH PASSWORD = ...),
-##   oraclePassword and oracleAppUserPassword (ALTER USER ... IDENTIFIED BY ...).
+## bump analyticsStackSecretRevision below; the pods of sdip-sqlserver,
+## sdip-oracle, sdip-trino and sdip-analytics then restart (the databases too,
+## briefly), and sdip-clickhouse-setup runs again.
+## - Bumping is enough for trinoPassword, lenspackAdminPassword, llmApiKey,
+##   clickhouseReadUserPassword and clickhouseNlSqlUserPassword (the setup Job
+##   sets SDIP's ClickHouse users' passwords on every run).
+## - clickhouseAdminPassword must match the shared ClickHouse's admin user;
+##   its owners change that password.
+## - The others are set inside the database on first start only (Oracle: the
+##   gvenzl entrypoint; SQL Server: Microsoft's container docs), so change them
+##   there first, then here, then bump: mssqlSaPassword (ALTER LOGIN sa WITH
+##   PASSWORD = ...), oraclePassword and oracleAppUserPassword (ALTER USER ...
+##   IDENTIFIED BY ...).
 analyticsStackSecretRevision: 1
-## The data stack from sdip-local-stack: ClickHouse configured like the SDIP
-## server, SQL Server and Oracle as Trino sources, Trino over all three, and
-## sdip-analytics (Lenspack) over ClickHouse. All ClusterIP, no Ingress.
+## The data stack from sdip-local-stack, except ClickHouse: SDIP uses the
+## shared one (backbone-services/clickhouse, namespace clickhouse), and
+## sdip-clickhouse-setup creates SDIP's databases, read-only users, settings
+## profiles and functions on it. SQL Server and Oracle are Trino sources, Trino
+## reads all three, and sdip-analytics (Lenspack) reads ClickHouse. All
+## ClusterIP, no Ingress.
 ## Nothing in SDIP calls these services yet (no backend settings, and the UI's
 ## AI Analytics tab exists only in the Vite dev server). Trino requires a
 ## password and is read-only; the cluster does not enforce NetworkPolicy.
 ## Passwords: cluster-configs.secrets.sdip-analytics-stack above.
-## Memory limits total about 12 GiB (ClickHouse 4 + SQL Server 2 + Oracle 3 + Trino 2 + Lenspack 1).
+## Memory limits total about 8 GiB (SQL Server 2 + Oracle 3 + Trino 2 + Lenspack 1).
 
-sdip-clickhouse:
+sdip-clickhouse-setup:
+  # The shared server's client image (backbone-services/clickhouse values).
   image:
     repository: clickhouse/clickhouse-server
-    tag: "26.7.5.10"
+    tag: "25.7-alpine"
+  clickhouse:
+    host: clickhouse-clickstack-clickhouse-headless.clickhouse.svc.cluster.local
+    port: 9000
+    adminUser: default
+  databases: [raw, silver]
 
 sdip-sqlserver:
   image:

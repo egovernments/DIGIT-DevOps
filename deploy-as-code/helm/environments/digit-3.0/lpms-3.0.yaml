@@ -1,7 +1,9 @@
 # DIGIT 3.0 (unified-dev) env values for the lpms-3-0 Kargo project.
-# LPMS (Licence & Permit) services on helm.digit.org/digit3/lpms, mirroring the digit-lts set:
-# the licence backends (admin/citizen/employee/validator/certificate), calculator, schema-registry,
-# vc, ui-access-control, telemetry-dashboard, pdf-v3, and the analytics pair walt + metabase.
+# LPMS (Licence & Permit) services on helm.digit.org/digit3/lpms:
+# the licence backends (admin/citizen/employee/validator/certificate), ui-access-control,
+# telemetry-dashboard, pdf-v3, and the analytics pair walt + metabase.
+# calculator, schema-registry and vc are shared platform services reused from core-3-0 (not
+# duplicated here); license-certificate points at those instances via *-host overrides.
 # pdf-v3 is consumed cross-namespace by studio-3-0. Reuses the shared backbone (backbone-3-0 postgres
 # + kafka + vault) and core-3-0's services (kong, keycloak). Secrets in lpms-3.0-secrets.yaml (SOPS).
 
@@ -109,6 +111,11 @@ cluster-configs:
 
 license-certificate:
   chart-version: "3.0.3"
+  # calculator, schema-registry and vc are shared platform services provided by core-3-0
+  # (reused, not duplicated in lpms-3-0); point the licence backend at those instances.
+  calculator-host: "http://calculator.core-3-0:8080"
+  schema-registry-host: "http://schema-registry.core-3-0:8080"
+  vc-service-host: "http://vc.core-3-0:8080"
   # LPMS APIs authenticate (dynamic-jwt) but have no Keycloak RBAC permissions, so the
   # gateway-sync default "protected" tier adds keycloak-rbac -> 404 RBAC.ResourceNotFound.
   # "mixed" = dynamic-jwt + header-enrichment (+ metadata/token-revocation), no RBAC.
@@ -134,120 +141,6 @@ license-certificate:
         value: "8"
       - name: LOGGING_LEVEL_ORG_EGOV_CERTIFICATE
         value: "DEBUG"
-
-calculator:
-  chart-version: "3.0.3"
-  service:
-    additionalAnnotations: |
-      gateway/route-auth: mixed
-  image:
-    tag: "v0.7.1"
-  initContainers:
-    dbMigration:
-      image:
-        tag: "v0.7.1"
-  # health probe needs the tenant header (DIGIT services require X-Tenant-ID)
-  healthChecks:
-    enabled: true
-    readinessProbe: |
-      httpGet:
-        path: "/calculator/health"
-        port: {{ .Values.httpPort }}
-        httpHeaders:
-          - name: X-Tenant-ID
-            value: ESMAGICO
-      initialDelaySeconds: 40
-      timeoutSeconds: 5
-      periodSeconds: 15
-      failureThreshold: 10
-    livenessProbe: |
-      httpGet:
-        path: "/calculator/health"
-        port: {{ .Values.httpPort }}
-        httpHeaders:
-          - name: X-Tenant-ID
-            value: ESMAGICO
-      initialDelaySeconds: 90
-      timeoutSeconds: 5
-      periodSeconds: 30
-      failureThreshold: 10
-
-schema-registry:
-  chart-version: "3.0.3"
-  service:
-    additionalAnnotations: |
-      gateway/route-auth: mixed
-  image:
-    tag: "v0.7.1"
-  initContainers:
-    dbMigration:
-      image:
-        tag: "v0.7.1"
-  # health probe needs the tenant header (DIGIT services require X-Tenant-ID)
-  healthChecks:
-    enabled: true
-    readinessProbe: |
-      httpGet:
-        path: "/schema/health"
-        port: {{ .Values.httpPort }}
-        httpHeaders:
-          - name: X-Tenant-ID
-            value: ESMAGICO
-      initialDelaySeconds: 40
-      timeoutSeconds: 5
-      periodSeconds: 15
-      failureThreshold: 10
-    livenessProbe: |
-      httpGet:
-        path: "/schema/health"
-        port: {{ .Values.httpPort }}
-        httpHeaders:
-          - name: X-Tenant-ID
-            value: ESMAGICO
-      initialDelaySeconds: 90
-      timeoutSeconds: 5
-      periodSeconds: 30
-      failureThreshold: 10
-
-vc:
-  chart-version: "3.0.3"
-  service:
-    additionalAnnotations: |
-      gateway/route-auth: mixed
-  image:
-    tag: "v0.7.1"
-  initContainers:
-    dbMigration:
-      image:
-        tag: "v0.7.1"
-  # walt is co-located in lpms-3-0 (chart default http://walt:7002/ resolves); vault is the
-  # shared backbone-3-0 instance (as core-3-0 uses).
-  vaultTransitServer: "http://vault.backbone-3-0:8200/v1/transit"
-  # health probe needs the tenant header (DIGIT services require X-Tenant-ID)
-  healthChecks:
-    enabled: true
-    readinessProbe: |
-      httpGet:
-        path: "/credential/health"
-        port: {{ .Values.httpPort }}
-        httpHeaders:
-          - name: X-Tenant-ID
-            value: ESMAGICO
-      initialDelaySeconds: 40
-      timeoutSeconds: 5
-      periodSeconds: 15
-      failureThreshold: 10
-    livenessProbe: |
-      httpGet:
-        path: "/credential/health"
-        port: {{ .Values.httpPort }}
-        httpHeaders:
-          - name: X-Tenant-ID
-            value: ESMAGICO
-      initialDelaySeconds: 90
-      timeoutSeconds: 5
-      periodSeconds: 30
-      failureThreshold: 10
 
 ui-access-control:
   chart-version: "3.0.2"

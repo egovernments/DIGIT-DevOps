@@ -1,0 +1,45 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: analytics-kafka-ui
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+
+  # Packaged chart from egovernments/helm-charts (charts/digit3/analytics/kafka-ui).
+  # Values come from the `kafka-ui:` block of environments/digit-3.0/core-3.0.yaml; the
+  # common chart merges it over its defaults. Inspects the backbone-namespace Kafka
+  # (kafka-kraft.backbone:9092 - notifications/sms topics); no auth.
+  # Served at a sub-path of the 3.0 domain: https://digit-3.unified-dev.digit.org/kafka-ui
+  sources:
+    - repoURL: https://helm.digit.org/digit3/analytics
+      chart: kafka-ui
+      targetRevision: 3.0.1
+      helm:
+        releaseName: kafka-ui
+        valueFiles:
+          - $values/deploy-as-code/helm/environments/digit-3.0/core-3.0.yaml
+    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+      targetRevision: unified-dev
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: analytics
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m0s

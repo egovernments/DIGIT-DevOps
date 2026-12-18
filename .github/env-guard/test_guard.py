@@ -352,3 +352,142 @@ def test_kargo_promoted_tag_is_redirected(repo):
 def test_tag_of_service_kargo_does_not_promote_is_auto(repo):
     res = repo({DEV: BASE_DEV.replace("master-bbbbbbb", "master-ddddddd")})
     assert res.verdict == "auto", res.findings
+
+
+# ---- Secrets a service reads (env-specific names and namespaces) ----------------------
+
+CC_VALUES = "deploy-as-code/helm/charts/cluster-configs/values.yaml"
+SECRETS_FILE = ENV[:-len(".yaml")] + "-secrets.yaml"
+SOPS_VALUES = "cluster-configs:\n  secrets:\n    vault-approle:\n      role-id: ENC[AES256_GCM,data:x]\nsops:\n  version: 3.12.2\n"
+CC_DEFAULTS = """
+cluster-configs:
+  secrets:
+    db: {name: db, namespace: [egov]}
+    vault-approle: {name: vault-approle, namespace: [egov]}
+"""
+
+
+def _with_secret_ref(secret, ns="core-3-0", secrets_block=None):
+    d = yaml.safe_load(BASE_ENV)
+    d["global"]["namespace"] = ns
+    if secrets_block is not None:
+        d["cluster-configs"]["secrets"] = secrets_block
+    d["account"]["extraEnv"]["app"] += (
+        "- name: VAULT_ROLE_ID\n  valueFrom:\n    secretKeyRef: {name: %s, key: role-id, optional: true}\n" % secret)
+    return yaml.safe_dump(d, sort_keys=False)
+
+
+def test_secret_ref_turned_off_in_this_env_needs_devops(repo):
+    res = repo({CC_VALUES: CC_DEFAULTS, ENV: _with_secret_ref("vault-approle", secrets_block={"vault-approle": None})})
+    assert "secret-ref" in rules(res, "devops"), res.findings
+    assert any("turned off" in f.msg for f in res.findings if f.rule == "secret-ref")
+
+
+def test_secret_ref_created_in_other_namespace_needs_devops(repo):
+    res = repo({CC_VALUES: CC_DEFAULTS, ENV: _with_secret_ref("vault-approle")})
+    msg = [f.msg for f in res.findings if f.rule == "secret-ref"]
+    assert msg and "only in `egov`" in msg[0], res.findings
+
+
+def test_secret_ref_replicated_into_own_namespace_is_fine(repo):
+    block = {"vault-approle": {"name": "vault-approle", "namespace": ["core-3-0"]}}
+    res = repo({CC_VALUES: CC_DEFAULTS, SECRETS_FILE: SOPS_VALUES, ENV: _with_secret_ref("vault-approle", secrets_block=block)})
+    assert "secret-ref" not in rules(res), res.findings
+
+
+def test_secret_ref_unknown_secret_needs_devops(repo):
+    res = repo({CC_VALUES: CC_DEFAULTS, ENV: _with_secret_ref("made-by-hand")})
+    assert "secret-ref" in rules(res, "devops")
+
+
+def test_secret_ref_to_own_service_secret_is_fine(repo):
+    res = repo({CC_VALUES: CC_DEFAULTS, ENV: _with_secret_ref("account")})
+    assert "secret-ref" not in rules(res), res.findings
+
+
+# ---- duplicates: the same service from a second file ------------------------------------
+
+def test_new_service_already_in_another_env_file_needs_devops(repo):
+    # `billing` runs from core-3.0.yaml on the base branch; a product file adds a second copy.
+    lpms = "deploy-as-code/helm/environments/lpms-dev.yaml"
+    res = repo({lpms: "global:\n  namespace: lpms\nbilling:\n  replicas: 1\n  ingress:\n    enabled: true\n    gateway: true\n"})
+    dup = [f for f in res.findings if f.rule == "duplicate"]
+    assert dup and dup[0].level == "devops" and "core-3.0.yaml" in dup[0].msg, res.findings
+
+
+def test_new_service_with_a_unique_name_is_not_a_duplicate(repo):
+    lpms = "deploy-as-code/helm/environments/lpms-dev.yaml"
+    res = repo({lpms: "global:\n  namespace: lpms\nlpms-agent:\n  replicas: 1\n"})
+    assert "duplicate" not in rules(res), res.findings
+
+
+def test_new_appset_element_already_in_another_appset_needs_devops(repo):
+    health = "deploy-as-code/helm/charts/argo-cd/unified-dev/health/health-app-set-core.yaml"
+    res = repo({health: BASE_APPSET.replace("name: core}", "name: health}")})
+    assert res.verdict == "devops"  # a whole new ApplicationSet is DevOps-reviewed anyway
+    added = BASE_APPSET.replace("- name: billing", "- name: billing\n          - name: account-v2")
+    assert "duplicate" not in rules(repo({APPSET: added}))
+
+
+# ---- cluster-configs.secrets: namespace/name only is self-service ---------------------
+
+SECRETS = ENV[:-len(".yaml")] + "-secrets.yaml"
+SOPS_WITH = "cluster-configs:\n  secrets:\n    vault-approle:\n      role-id: ENC[AES256_GCM,data:x]\n      secret-id: ENC[AES256_GCM,data:y]\nsops:\n  version: 3.12.2\n"
+
+
+def _env_with_secret(block, ns="core-3-0"):
+    d = yaml.safe_load(BASE_ENV)
+    d["global"]["namespace"] = ns
+    d["cluster-configs"]["secrets"] = {"vault-approle": block}
+    return yaml.safe_dump(d, sort_keys=False)
+
+
+def test_recreate_secret_in_own_namespace_is_auto(repo):
+    # base: turned off; PR: on for the env's own namespace, values already in the -secrets.yaml
+    res = repo({CC_VALUES: CC_DEFAULTS, SECRETS: SOPS_WITH,
+                ENV: _env_with_secret({"name": "vault-approle", "namespace": ["core-3-0"]})})
+    assert "cluster-secret" in rules(res, "auto"), res.findings
+    assert not {"secret-ref", "cluster-configs"} & rules(res, "devops"), res.findings
+
+
+def test_recreate_secret_without_values_needs_devops(repo):
+    res = repo({CC_VALUES: CC_DEFAULTS, ENV: _env_with_secret({"name": "vault-approle", "namespace": ["core-3-0"]})})
+    msg = [f.msg for f in res.findings if f.rule == "secret-ref"]
+    assert msg and "renders no Secret" in msg[0], res.findings
+
+
+def test_secret_into_a_namespace_this_env_does_not_use_needs_devops(repo):
+    res = repo({CC_VALUES: CC_DEFAULTS, SECRETS: SOPS_WITH,
+                ENV: _env_with_secret({"name": "vault-approle", "namespace": ["keycloak"]})})
+    assert "secret-ref" in rules(res, "devops"), res.findings
+
+
+def test_renamed_secret_needs_devops(repo):
+    res = repo({CC_VALUES: CC_DEFAULTS, SECRETS: SOPS_WITH,
+                ENV: _env_with_secret({"name": "my-approle", "namespace": ["core-3-0"]})})
+    assert "secret-ref" in rules(res, "devops"), res.findings
+
+
+def test_secret_values_in_env_file_need_devops(repo):
+    res = repo({CC_VALUES: CC_DEFAULTS, SECRETS: SOPS_WITH,
+                ENV: _env_with_secret({"name": "vault-approle", "namespace": ["core-3-0"], "role-id": "x"})})
+    assert "cluster-configs" in rules(res, "devops"), res.findings
+
+
+def test_turning_off_a_secret_a_service_reads_needs_devops(repo):
+    d = yaml.safe_load(_with_secret_ref("vault-approle", secrets_block={"vault-approle": None}))
+    res = repo({CC_VALUES: CC_DEFAULTS, ENV: yaml.safe_dump(d, sort_keys=False)})
+    assert any(f.rule == "secret-ref" and "still read" in f.msg for f in res.findings), res.findings
+
+
+def test_turning_off_an_unused_secret_is_auto(repo):
+    res = repo({CC_VALUES: CC_DEFAULTS, ENV: _env_with_secret(None)})
+    assert "cluster-secret" in rules(res, "auto"), res.findings
+    assert not {"secret-ref", "cluster-configs"} & rules(res, "devops"), res.findings
+
+
+def test_secret_namespace_shape_must_match_chart_default(repo):
+    defaults = CC_DEFAULTS.replace("vault-approle: {name: vault-approle, namespace: [egov]}", "vault-approle: {name: vault-approle, namespace: egov}")
+    res = repo({CC_VALUES: defaults, SECRETS_FILE: SOPS_VALUES,
+                ENV: _env_with_secret({"name": "vault-approle", "namespace": ["core-3-0"]})})
+    assert any(f.rule == "secret-ref" and "expects a single value" in f.msg for f in res.findings), res.findings

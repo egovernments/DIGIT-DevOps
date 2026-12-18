@@ -26,6 +26,7 @@ landed where it did, plus the resource change of every service it touches.
 |---|---|---|
 | **Onboard your own service** | env file block + Kargo `services[]` entry + `egov-service-host` entry (unified-dev/qa, digit-lts); ApplicationSet `- name:` list entry (uat-saas, digit-lts, legacy appsets); `deployment.apps` entry + block + Kargo pipelines service (unified-sandbox) | Copy an existing service in the same file: use only chart-structure keys (`ingress`, `initContainers`, `image`, `resources`, …) that another service there already uses. Size ≤ 1Gi memory, 1 CPU, 1 replica. Ingress only `enabled` / `zuul` / `gateway`. |
 | **Resources** of an existing service | `replicas`, `memory_*`, `cpu_*`, `heap`, `resources:` | Per PR, per service, **× replicas**: memory ≤ **+512Mi**, CPU ≤ **+200m** (requests and limits). ≤ +1Gi / +400m over 7 days. Per pod ≤ 2Gi / 1 CPU (dev, qa, sandbox) or 4Gi / 2 CPU (uat-saas, digit-lts). |
+| **Turn a shared Secret on for your namespace** | `cluster-configs.secrets.<name>` in your env file: only `name` and `namespace` | The namespace is one this env file deploys to (not a platform namespace); the name is the chart default; the values are already in the env's `-secrets.yaml`; the namespace form (one value or a list) matches the chart default. Turning off a Secret nothing in the file reads is also self-service. Secret **values**, renames, other namespaces, or a Secret with no values → 👀 `secret-ref` / `cluster-configs`. |
 | **Probes** | `healthChecks`, `*Probe`, timings | — |
 | **Image tag / chart version** | only for services Kargo does **not** promote | not `latest` / `master` / `main` / `develop` |
 | **App config** of an existing service (env vars, flags) | unified-dev, unified-qa, digit-lts | not auth, exposure, secrets, data or privilege keys (list below) |
@@ -48,7 +49,7 @@ landed where it did, plus the resource change of every service it touches.
   DB connection settings, Flyway, HPA/autoscaling, node selectors/tolerations/affinity, sidecars
   (`extraContainers`, `extraInitContainers`), `java-args`, debug flags.
 - **Shared configuration**: `global`, `cluster-configs` (other than adding your own
-  `egov-service-host` entry), secrets files, Argo CD Applications / AppProjects / ApplicationSet
+  `egov-service-host` entry, or turning a Secret on for your namespace as above), secrets files, Argo CD Applications / AppProjects / ApplicationSet
   templates, Kargo project settings (stages, teams, git, Argo CD), new Kargo projects, Terraform,
   `.github`, CODEOWNERS.
 - **Removals**: deleting a file, a service, a key, or shrinking a list. (Helm *replaces* lists,
@@ -56,6 +57,14 @@ landed where it did, plus the resource change of every service it touches.
 - **Anything new**: a chart-structure key no other service in the file uses, the first service in
   a new file, a new chart repository, a Kargo `deploy.layout: cluster`, a namespace the project
   does not use.
+- **A second copy of a service**: a new service whose name already runs from another file of
+  the same kind on the branch (another product's env file, ApplicationSet or Kargo project), for
+  example `beneficiary-idgen` in both `hcm-3.0.yaml` and `unified-health-dev.yaml`. In helm-charts:
+  any chart whose name or image also exists in another module (`core/vc` and `lpms/vc`). Two copies
+  can clash on database tables, Kafka topics and routes, and cost twice. If you only need to call
+  the service, use the running one through `egov-service-host`.
+- **Secrets your service reads that this environment does not create for its namespace** (see
+  *Secrets are per environment* below).
 - **Big PRs**: more than 25 files or 10 services (helm-charts: 5 charts). Split them.
 - **Stricter branches**: on `uat-saas` and `unified-sandbox` (customer UAT and the public
   try.digit.org) every config value change is reviewed; only onboarding, resources within limits and
@@ -76,8 +85,45 @@ landed where it did, plus the resource change of every service it touches.
 If you believe the block is wrong, ask DevOps. A DevOps owner can add the
 `env-guard/override` (`chart-guard/override`) label, which turns the block into a normal DevOps review.
 Only the owners on the catch-all `*` line of the target branch's CODEOWNERS count (master's `*` line
-if the branch has none); per-file owners and teams cannot override. An override never makes a PR ✅:
+if the branch has none); per-file owners cannot override. When that line names a team (today
+`@egovernments/egov-devops` on DIGIT-DevOps), the label must come from a repo admin, because the
+workflow token cannot read a closed team's members. An override never makes a PR ✅:
 a person still reviews and merges it.
+
+### Secrets are per environment
+
+Read this before you add a `secretKeyRef`, `envFrom.secretRef`, volume `secretName` or
+`imagePullSecrets` entry (people and AI assistants alike).
+
+- A Secret exists only in the namespaces and environments that create it. `cluster-configs`
+  creates them: the chart defaults in `deploy-as-code/helm/charts/cluster-configs/values.yaml`,
+  changed per env file under `cluster-configs.secrets` (`null` turns one off), with the values in
+  the env's SOPS `-secrets.yaml`.
+- The same credentials can have **a different Secret name, or live in a different namespace**, in
+  another environment. A name that works on test-lts may not exist for `crest` on crest-lts.
+- So reference only a Secret this env file creates **for your namespace**. If you need the same
+  values as another service, ask DevOps to replicate them: add
+  `cluster-configs.secrets.<name>` with `namespace: [<your namespace>]` in your env file and the
+  values in its `-secrets.yaml`. Do not rely on a Secret someone created by hand.
+- env-guard checks this: a reference to a Secret the environment turns off, does not create, or
+  creates only in another namespace gets 👀 `secret-ref`. Your service's own Secret (same name as
+  the service) is fine.
+
+Example (DIGIT-DevOps#6318, #6389): `crest` on digit-lts reads `vault-approle`, which the chart
+default creates only in `egov`. #6389 turned it on for `crest` with
+`cluster-configs.secrets.vault-approle: {name: vault-approle, namespace: [crest]}`. That part is
+self-service, but the `cluster-configs-crest` app reads only `crest-lts.yaml` and
+`crest-lts-secrets.yaml`, and the latter has no `vault-approle` values, so nothing is rendered and
+`crest` still depends on a Secret made by hand. Complete fix: add the `vault-approle` values to
+`crest-lts-secrets.yaml` (DevOps, SOPS) in the same PR.
+
+### Reading the bot's comment
+
+- The first line is the verdict, the next line says **what happens next**.
+- ⛔ *Must fix* and 👀 *Needs a DevOps decision* list the items; *What you can do* gives the fix
+  per rule. Self-service items are folded away under ✅.
+- The bot re-checks on every push and edits the same comment.
+- Deleting files never blocks a PR (⛔); it only asks for a DevOps review (👀).
 
 ### Recipes
 

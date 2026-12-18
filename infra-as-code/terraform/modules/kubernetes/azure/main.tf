@@ -87,42 +87,9 @@ resource "azurerm_kubernetes_cluster_node_pool" "main" {
   }
 }
 
-# Dedicated USER node pool for Jenkins. Tainted dedicated=egov-jenkins:NoSchedule
-# and labelled dedicated=egov-jenkins so only pods that tolerate the taint and
-# select the label schedule here -- the same key/value/effect as the egov-jenkins
-# nodegroup on EKS unified-dev. Created only when jenkins_node_count > 0.
-resource "azurerm_kubernetes_cluster_node_pool" "jenkins" {
-  count                 = var.jenkins_node_count > 0 ? 1 : 0
-  name                  = "jenkins"
-  kubernetes_cluster_id = azurerm_kubernetes_cluster.aks.id
-  mode                  = "User"
-  vm_size               = var.jenkins_vm_size
-  node_count            = var.jenkins_node_count
-  max_pods              = 100
-  vnet_subnet_id        = var.vnet_subnet_id
-  os_disk_size_gb       = var.os_disk_size_gb
-  orchestrator_version  = var.kubernetes_version
-
-  node_labels = {
-    dedicated = "egov-jenkins"
-  }
-
-  node_taints = [
-    "dedicated=egov-jenkins:NoSchedule",
-  ]
-
-  upgrade_settings {
-    max_surge = "10%"
-  }
-
-  tags = {
-    Environment = var.environment
-  }
-}
-
 # Dedicated security pool for the vulnerability dashboards (Deepfence
 # ThreatMapper), tainted dedicated=security:NoSchedule. Created only when
-# security_node_count > 0. Mirrors the jenkins pool pattern.
+# security_node_count > 0.
 resource "azurerm_kubernetes_cluster_node_pool" "security" {
   count                 = var.security_node_count > 0 ? 1 : 0
   name                  = "securitypool"

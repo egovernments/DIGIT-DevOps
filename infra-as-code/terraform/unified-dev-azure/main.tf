@@ -111,10 +111,6 @@ module "kubernetes" {
   main_vm_size    = var.main_vm_size
   main_node_count = var.node_count
 
-  # Dedicated Jenkins pool, tainted dedicated=egov-jenkins:NoSchedule
-  jenkins_vm_size    = var.jenkins_vm_size
-  jenkins_node_count = var.jenkins_node_count
-
   # Dedicated security pool for the vulnerability dashboards, tainted dedicated=security:NoSchedule
   security_vm_size    = var.security_vm_size
   security_node_count = var.security_node_count

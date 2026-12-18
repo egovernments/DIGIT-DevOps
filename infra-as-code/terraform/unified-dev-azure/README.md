@@ -37,7 +37,7 @@ Code/config changes made for the 1.34 → 1.35 upgrade:
 
 - `kubernetes_version` default set to `1.35` in `variables.tf`.
 - The version is applied on the `azurerm_kubernetes_cluster` resource via `kubernetes_version = var.kubernetes_version`, which upgrades the AKS control plane.
-- All node pools follow the control-plane version through `orchestrator_version = var.kubernetes_version` — the `systempool` (default node pool), the `mainpool` user pool, and the `jenkins` pool — so every node rolls to 1.35 after the control plane. The `systempool` pin was added in this upgrade so the system pool no longer lags behind. Expect the Ubuntu node image to migrate to Ubuntu 24.04 during the roll.
+- All node pools follow the control-plane version through `orchestrator_version = var.kubernetes_version` — the `systemci` (default node pool, hosts system + ARC CI pods), the `mainpool` user pool, and the `securitypool` — so every node rolls to 1.35 after the control plane. The default-pool version pin was added in this upgrade so the system pool no longer lags behind. Expect the Ubuntu node image to migrate to Ubuntu 24.04 during the roll.
 
 ## Upgrading from 1.34 to 1.35
 

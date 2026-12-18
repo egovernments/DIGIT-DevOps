@@ -68,9 +68,14 @@ spec:
           resources:
 {{ toYaml . | indent 12 }}
           {{- end }}
+  # apiVersion, kind and volumeMode are what the API server fills in anyway. Without them
+  # Argo CD showed the StatefulSet OutOfSync forever (it compared against the defaulted object).
   volumeClaimTemplates:
-    - metadata: { name: data }
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: { name: data }
       spec:
         accessModes: [ReadWriteOnce]
         storageClassName: {{ $cfg.persistence.storageClass }}
+        volumeMode: Filesystem
         resources: { requests: { storage: {{ $cfg.persistence.size }} } }

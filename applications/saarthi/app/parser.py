@@ -81,8 +81,17 @@ def _normalize_time(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
+def _clean_reason(s):
+    s = re.sub(r"\s+", " ", s).strip(" ,.&:-")
+    # Drop a leading marker word ("for my test" -> "my test", "because X" -> "X").
+    s = re.sub(r"(?i)^(for|because|cuz|coz|cause|reason|note|as)\b[:\s-]*", "", s).strip(" ,.&:-")
+    return s or None
+
+
 def _find_datetime(raw, now):
-    parts = re.split(r"(?i)\s+to\s+|\s+at\s+|\s*@\s*", raw)
+    # Split once on the first separator so a reason that itself contains
+    # "to"/"at" stays with the tail instead of truncating the time.
+    parts = re.split(r"(?i)\s+to\s+|\s+at\s+|\s*@\s*", raw, maxsplit=1)
     tail = parts[-1] if len(parts) > 1 else raw
     tail = _normalize_time(tail)
     had_year = bool(re.search(r"\b20\d{2}\b", tail))
@@ -93,18 +102,20 @@ def _find_datetime(raw, now):
     # Zero the time fields so an unspecified minute/second fills with 0, not "now".
     default = now.replace(hour=0, minute=0, second=0, microsecond=0)
     try:
-        dt = dateparser.parse(tail, fuzzy=True, default=default)
+        # fuzzy_with_tokens returns the tokens NOT used for the date -> the reason.
+        dt, leftover = dateparser.parse(tail, fuzzy_with_tokens=True, default=default)
     except (ValueError, OverflowError):
-        return None
+        return None, None
     if dt is None:
-        return None
+        return None, None
+    reason = _clean_reason("".join(leftover))
     dt = dt.replace(tzinfo=_IST) if dt.tzinfo is None else dt.astimezone(_IST)
     if dt <= now:
         if had_date and not had_year:
             dt = dt + relativedelta(years=1)
         elif not had_date:
             dt = dt + datetime.timedelta(days=1)
-    return dt
+    return dt, reason
 
 
 def parse(text, clusters, now=None):
@@ -150,11 +161,11 @@ def parse(text, clusters, now=None):
     kind = _find_kind(low)
     if not kind:
         raise ParseError("Scale-down or scale-up? Say e.g. `scale-down` or `scale-up`.")
-    when = _find_datetime(raw, now)
+    when, reason = _find_datetime(raw, now)
     if when is None:
         raise ParseError("I couldn't read the new time. Try e.g. `19 Dec 2:30 AM` "
                          "(also ok: `2.30am`, `2:30 AM`, `02:30`).")
     if when <= now:
         raise ParseError(f"That time is in the past: {when.strftime('%d %b %Y, %H:%M IST')}.")
     return Parsed("change", cluster=cluster, kind=kind,
-                  when=when.astimezone(datetime.timezone.utc))
+                  when=when.astimezone(datetime.timezone.utc), reason=reason)

@@ -30,9 +30,14 @@
     would violate a PodDisruptionBudget. backbone has elasticsearch-master-pdb and
     elasticsearch-data-pdb (maxUnavailable=1 over 3 replicas). The second master
     eviction in a pass fails with 429, which killed the 2026-08-21T15:30 job.
-    Stopping deallocates VMs without evicting pods, so no PDB is consulted.
-    Managed disks, PVCs and cluster state are preserved; a started pool comes
-    back at its previous node count.
+    Stopping deallocates the VMs instead; managed disks, PVCs and cluster state
+    are preserved and a started pool comes back at its previous node count.
+
+    PDB PRE-CHECK: AKS refuses a pool stop with HTTP 400 UnsatisfiablePDB while
+    ANY PodDisruptionBudget in the cluster has maxUnavailable: 0 (seen
+    2026-12-19 with backbone-3-0/vault), whichever pool its pods are on. Keep such
+    PDBs out of the cluster. If the stop is refused, the runbook turns the pool's
+    autoscaler back on before failing.
 
     WHOLE-CLUSTER MODE (NodePools empty)
     ------------------------------------
@@ -160,11 +165,29 @@ function Set-Pool([string]$Name, [scriptblock]$Change, [string]$What) {
     Write-Output "  $($Name): done (power=$($p.powerState.code) count=$($p.count) autoscale=$($p.enableAutoScaling))"
 }
 
+# Turn the autoscaler back on from the min-max saved in the pool tag (if any).
+function Restore-Autoscaler([string]$Name) {
+    $p = (Get-Pool $Name).properties
+    $range = if ($p.tags) { $p.tags.$AutoscaleTag } else { $null }
+    if (-not $range) { return }
+    $min, $max = $range.Split("-") | ForEach-Object { [int]$_ }
+    Set-Pool $Name {
+        param($x)
+        Set-Prop $x "enableAutoScaling" $true
+        Set-Prop $x "minCount" $min
+        Set-Prop $x "maxCount" $max
+        if ($x.count -lt $min) { Set-Prop $x "count" $min }
+        if ($x.count -gt $max) { Set-Prop $x "count" $max }
+        $x.tags.PSObject.Properties.Remove($AutoscaleTag)
+    } "autoscaler back on ($min-$max)"
+}
+
 function Stop-Pool([string]$Name) {
     $p = (Get-Pool $Name).properties
     if ($p.mode -eq "System") { throw "Agent pool '$Name' is a System pool; System pools cannot be stopped. Remove it from the schedule." }
     if ($p.powerState.code -eq "Stopped") { Write-Output "  $($Name): already Stopped."; return }
 
+    $autoscalerTurnedOff = $false
     if ($p.enableAutoScaling) {
         $range = "$($p.minCount)-$($p.maxCount)"
         Set-Pool $Name {
@@ -175,8 +198,20 @@ function Stop-Pool([string]$Name) {
             Set-Prop $x "minCount" $null
             Set-Prop $x "maxCount" $null
         } "autoscaler off (saved min-max $range)"
+        $autoscalerTurnedOff = $true
     }
-    Set-Pool $Name { param($x) Set-Prop $x "powerState" ([pscustomobject]@{ code = "Stopped" }) } "stop (deallocate VMs, no drain)"
+    try {
+        Set-Pool $Name { param($x) Set-Prop $x "powerState" ([pscustomobject]@{ code = "Stopped" }) } "stop (deallocate VMs)"
+    }
+    catch {
+        # The pool is still running (e.g. AKS refused the stop with UnsatisfiablePDB):
+        # do not leave it with the autoscaler off until the morning Start.
+        if ($autoscalerTurnedOff) {
+            try { Restore-Autoscaler $Name }
+            catch { Write-Error -ErrorAction Continue "  $($Name): could not restore the autoscaler: $($_.Exception.Message)" }
+        }
+        throw
+    }
 }
 
 function Start-Pool([string]$Name) {
@@ -187,21 +222,7 @@ function Start-Pool([string]$Name) {
     else {
         Write-Output "  $($Name): already Running."
     }
-
-    $p = (Get-Pool $Name).properties
-    $range = if ($p.tags) { $p.tags.$AutoscaleTag } else { $null }
-    if ($range) {
-        $min, $max = $range.Split("-") | ForEach-Object { [int]$_ }
-        Set-Pool $Name {
-            param($x)
-            Set-Prop $x "enableAutoScaling" $true
-            Set-Prop $x "minCount" $min
-            Set-Prop $x "maxCount" $max
-            if ($x.count -lt $min) { Set-Prop $x "count" $min }
-            if ($x.count -gt $max) { Set-Prop $x "count" $max }
-            $x.tags.PSObject.Properties.Remove($AutoscaleTag)
-        } "autoscaler back on ($min-$max)"
-    }
+    Restore-Autoscaler $Name
 }
 
 # One pool failing must not leave the others in the wrong state: carry on, then

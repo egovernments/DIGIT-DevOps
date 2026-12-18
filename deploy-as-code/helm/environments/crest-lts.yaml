@@ -102,6 +102,7 @@ cluster-configs:
         filestore: http://filestore.egov:8080
         boundary: http://boundary.egov:8080
         registry: http://registry.egov:8080
+        vault: http://vault.vault-new.svc.cluster.local:8200
     hcm-moz-impl: null
   secrets:
     # Values live in crest-lts-secrets.yaml (SOPS). A dedicated "crest" role on the
@@ -179,7 +180,7 @@ crest:
       # Invitees open the emailed link before they have an account, so these must work without a token.
       # Regex paths, because a plain path loses to the protected /crest route.
       # Swagger UI and the OpenAPI description are read-only and public, so people can browse the API docs.
-      gateway/open-paths: "~/crest/api/v1/invitations/resolve$ (POST), ~/crest/api/v1/invitations/account$ (POST), ~/crest/api/v1/ingestion/[^/]+/submissions(/[^/]+(/retry)?)?$ (GET,POST), ~/crest/api/swagger-ui[.]html$ (GET), ~/crest/api/swagger-ui/.+$ (GET), ~/crest/api/v3/api-docs(/swagger-config)?$ (GET)"
+      gateway/open-paths: "~/crest/api/v1/invitations/resolve$ (POST), ~/crest/api/v1/invitations/account$ (POST), ~/crest/api/v1/ingestion/[^/]+/submissions(/[^/]+(/retry)?)?$ (GET,POST), ~/crest/api/swagger-ui[.]html$ (GET), ~/crest/api/swagger-ui/.+$ (GET), ~/crest/api/v3/api-docs(/swagger-config)?$ (GET), ~/crest/api/v1/issuer-keys$ (GET), ~/crest/api/v1/summarised-credentials/[^/]+/status$ (GET), ~/crest/api/v1/work-definitions-summary/[^/]+$ (GET), ~/crest/api/v1/verification-visits$ (POST)"
   # Probes hit the pod directly; context-path /crest moves them under /crest.
   healthChecks:
     enabled: true
@@ -218,6 +219,23 @@ crest:
           secretKeyRef:
             name: crest
             key: ingestion-fake-token
+            optional: true
+      - name: CREST_VAULT_URL
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: vault
+      - name: CREST_VAULT_ROLE_ID
+        valueFrom:
+          secretKeyRef:
+            name: vault-approle
+            key: role-id
+            optional: true
+      - name: CREST_VAULT_SECRET_ID
+        valueFrom:
+          secretKeyRef:
+            name: vault-approle
+            key: secret-id
             optional: true
       - name: SERVER_SERVLET_CONTEXT_PATH
         value: /crest

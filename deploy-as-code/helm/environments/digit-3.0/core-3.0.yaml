@@ -759,7 +759,7 @@ pgadmin: # pgAdmin 4 (latest) - Postgres admin UI, served at /pgadmin
   # Chart lives in the analytics module (digit3/analytics/pgadmin, seeded 3.0.0). Deployed by the
   # standalone Application argo-cd/<env>/digit-3.0/analytics-3.0/pgadmin-application.yaml into
   # the analytics-3-0 namespace (chart version pinned there).
-  chart-version: '3.0.0'
+  chart-version: '3.0.1'
   # Common layout: the env's shared global is injected (namespace core-3-0), so override the target
   # namespace here. service.namespace outranks global.namespace in the common.namespace helper (added
   # in common 3.4.0, which pgadmin depends on), keeping resources in the analytics-3-0 dest.
@@ -771,13 +771,18 @@ pgadmin: # pgAdmin 4 (latest) - Postgres admin UI, served at /pgadmin
     repository: dpage/pgadmin4
     tag: "9.20.0"
   # Pre-register the in-cluster Postgres 18: WRITE = postgres (superuser), READ = coreread
-  # (pg_read_all_data). Passwords are entered in the UI (enable-save-password: False).
+  # (pg_read_all_data). DB connection passwords are entered in the UI (enable-save-password: False).
   environment: "UNIFIED-DEV"
   dbUrl: postgresql-18-rw.backbone-3-0
   dbPort: "5432"
   maintenance-db-name: coredb
   db-admin-username: postgres
   db-read-username: coreread
+  # Read-only pgAdmin login (role User), created from the pgadmin Secret keys read-email/
+  # read-password (chart postStart hook). Marks the UNIFIED-DEV_READ server Shared so the read
+  # login sees it; the WRITE (superuser) server stays private to the admin.
+  readUser:
+    enabled: true
   persistence:
     enabled: true
     dataDirSize: 10Gi

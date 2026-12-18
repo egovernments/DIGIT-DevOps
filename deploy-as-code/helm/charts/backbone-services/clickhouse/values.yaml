@@ -366,6 +366,25 @@ clickhouse:
               profile: default
               grants:
                 - query: "GRANT SELECT,INSERT,CREATE,SHOW ON default.*"
+            # SDIP's setup account, used only by the sdip-clickhouse-setup Job (namespace sdip)
+            # to create SDIP's own users, settings profiles, the raw and silver databases and
+            # its UDFs -- instead of the server's admin. Grants are the ones the SDIP team
+            # tested on 25.7.8 (DIGIT-DevOps#6348). SHOW/SELECT carry GRANT OPTION because the
+            # Job grants them to SDIP's users. CREATE/ALTER USER cannot be scoped to particular
+            # users in ClickHouse, but users defined in this file are read-only to SQL.
+            # Only the SHA-256 of a random 48-character password is kept here; the password
+            # itself is clickhouseAdminPassword in unified-sdip-dev-secrets.yaml (SOPS).
+            # To rotate: set a new password there and put its sha256 here.
+            sdip_setup:
+              password_sha256_hex: "__SDIP_SETUP_SHA256__"
+              profile: default
+              grants:
+                - query: "GRANT CREATE USER, ALTER USER, CREATE SETTINGS PROFILE, ALTER SETTINGS PROFILE ON *.*"
+                - query: "GRANT CREATE DATABASE ON raw.*"
+                - query: "GRANT CREATE DATABASE ON silver.*"
+                - query: "GRANT SHOW, SELECT ON raw.* WITH GRANT OPTION"
+                - query: "GRANT SHOW, SELECT ON silver.* WITH GRANT OPTION"
+                - query: "GRANT CREATE FUNCTION ON *.*"
         extraConfig:
           max_connections: 4096
           keep_alive_timeout: 64

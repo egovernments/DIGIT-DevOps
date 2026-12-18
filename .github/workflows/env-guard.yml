@@ -114,17 +114,27 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          # Honoured only for the catch-all `*` owners in CODEOWNERS on the base branch (DevOps),
-          # not for per-file owners. Falls back to master's `*` line if the base branch has none.
-          # Teams (@org/team) are not honoured, only named users.
-          star_owners() { grep -hE '^[[:space:]]*\*[[:space:]]' | grep -oE '@[A-Za-z0-9-]+(/[A-Za-z0-9_.-]+)?' | grep -v / | tr -d @ | sort -u || true; }
+          # Honoured only for the catch-all `*` owners in CODEOWNERS on the base branch (DevOps), not
+          # for per-file owners. Falls back to master's `*` line if the base branch has none. A named
+          # user counts directly; for a team on that line (e.g. @egovernments/egov-devops) the built-in
+          # token cannot read a closed team's members, so the label must come from a repo admin.
+          star_owners() { grep -hE '^[[:space:]]*\*[[:space:]]' | grep -oE '@[A-Za-z0-9-]+(/[A-Za-z0-9_.-]+)?' | tr -d @ | sort -u || true; }
           owners="$({ cat repo/CODEOWNERS repo/.github/CODEOWNERS repo/docs/CODEOWNERS 2>/dev/null || true; } | star_owners)"
           if [ -z "$owners" ]; then
             owners="$(for f in CODEOWNERS .github/CODEOWNERS docs/CODEOWNERS; do git -C repo show "origin/master:$f" 2>/dev/null; done | star_owners)"
           fi
+          users="$(grep -v / <<<"$owners" || true)"
+          teams="$(grep / <<<"$owners" || true)"
           who="$(gh api --paginate "repos/$REPO/issues/$PR/events" \
                   --jq '[.[] | select(.event=="labeled" and .label.name=="env-guard/override")] | last | .actor.login // empty')"
-          if [ -n "$who" ] && grep -qxiF "$who" <<<"$owners"; then
+          ok=false
+          if [ -n "$who" ] && grep -qxiF "$who" <<<"$users"; then
+            ok=true
+          elif [ -n "$who" ] && [ -n "$teams" ]; then
+            role="$(gh api "repos/$REPO/collaborators/$who/permission" --jq .role_name 2>/dev/null || true)"
+            if [ "$role" = admin ]; then ok=true; fi
+          fi
+          if [ "$ok" = true ]; then
             echo "Override by DevOps owner $who."
             echo "active=true" >> "$GITHUB_OUTPUT"
           fi

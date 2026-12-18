@@ -134,9 +134,9 @@ kyverno:
 #
 # A plain Django web app, so it rides the kargo-managed "root" layout
 # (deploy.layout: root in the project) and lands in the `security` namespace
-# (deploy.namespace: security) beside DefectDojo / Deepfence. Served at
+# (deploy.namespace: security) beside Deepfence ThreatMapper. Served at
 # https://security.digit.org/dashboard, gated by the dedicated security-ns
-# oauth2-proxy (egovernments/egov-devops only) that also fronts DefectDojo /
+# oauth2-proxy (egovernments/egov-devops only) that also fronts
 # Deepfence -- NOT the backbone proxy, which is bound to unified-dev.digit.org.
 #
 # The Secret (DJANGO_SECRET_KEY + INGEST_TOKEN) is rendered by cluster-configs
@@ -166,6 +166,21 @@ security-dashboard:
       secretKeyRef:
         name: security-dashboard
         key: GITHUB_APP_PRIVATE_KEY
+  # Phase 3 (#6241): poll_estate reconciles scan reports from the private Azure
+  # blob store (egovdevsecops/reports), not the public gh-pages sites, so the
+  # dashboard keeps a durable cluster-independent source and Pages can be torn
+  # down. Auth = storage account key via the azure-storage-blob SDK; both the
+  # account name and the key are held in the security-dashboard secret.
+  - name: REPORT_BLOB_ACCOUNT
+    valueFrom:
+      secretKeyRef:
+        name: security-dashboard
+        key: REPORT_BLOB_ACCOUNT
+  - name: REPORT_BLOB_KEY
+    valueFrom:
+      secretKeyRef:
+        name: security-dashboard
+        key: REPORT_BLOB_KEY
   ingress:
     className: nginx
     annotations:
@@ -177,12 +192,17 @@ security-dashboard:
     # still enforce the bearer token; UI routes stay gated. Needs chart >= 0.0.4.
     apiNoAuth:
       enabled: true
+      # Image scan reports run to several MB (egov-idgen app+db: 3.5 MB) and got
+      # HTTP 413 at ingress-nginx's 1m default. Rendered from chart 0.0.17
+      # (helm-charts #295); older charts ignore it.
+      annotations:
+        nginx.ingress.kubernetes.io/proxy-body-size: "10m"
     tls:
-      # security.digit.org cert, same secret DefectDojo / Deepfence terminate with.
+      # security.digit.org cert, same secret the ThreatMapper ingress terminates with.
       enabled: true
       secretName: security-digit-org-tls
   # Managed Azure Flexible PostgreSQL (unified-dev-server), the same server
-  # DefectDojo and Deepfence use -- own `securitydashboard` DB/role. No RWO PVC
+  # the other security services use -- own `securitydashboard` DB/role. No RWO PVC
   # (so no Multi-Attach on rollout), durable + concurrent for CI ingest.
   # POSTGRES_PASSWORD comes from the security-dashboard secret (existingSecret);
   # RUN_MIGRATIONS=1 creates the schema on first start.
@@ -234,4 +254,6 @@ security-dashboard:
     - name: unified-sandbox
       server: https://50B2A997EB8EDED20207C0A9205560A2.gr7.ap-south-1.eks.amazonaws.com
       secretName: dashboard-collector-unified-sandbox
-  chart-version: '0.0.16'
+  chart-version: '0.0.17'
+  image:
+    tag: 'master-63afc67'

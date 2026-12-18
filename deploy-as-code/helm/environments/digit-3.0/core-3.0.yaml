@@ -9,7 +9,8 @@
 
 global:
   namespace: core-3-0
-  mode: prod
+  # dev: image.tag (written by Kargo) is used; prod would pin every image to the chart appVersion
+  mode: dev
   domain: digit-3.unified-dev.digit.org
 # ==========================================================================
 #  CLUSTER-CONFIGS
@@ -54,6 +55,7 @@ cluster-configs:
         billing: http://billing.core-3-0:8080/
         boundary: http://boundary.core-3-0:8080/
         boundary-management: http://boundary-management.core-3-0:8080/
+        calculator: http://calculator.core-3-0:8080/
         employee: http://employee.core-3-0:8080/
         filestore: http://filestore.core-3-0:8080/
         idgen: http://idgen.core-3-0:8080/
@@ -63,10 +65,13 @@ cluster-configs:
         notification: http://notification.core-3-0:8080/
         notify: http://notify.core-3-0:8080/
         otp: http://otp.core-3-0:8080/
+        pdf: http://pdf.core-3-0:8080/
         pg-service: http://pg-service.core-3-0:8080/
         registry: http://registry.core-3-0:8080/
+        schema-registry: http://schema-registry.core-3-0:8080/
         template-config: http://template-config.core-3-0:8080/
         url-shortener: http://url-shortener.core-3-0:8080/
+        vc: http://vc.core-3-0:8080/
         workflow: http://workflow.core-3-0:8080/
         vault: http://vault.backbone-3-0:8200/
   secrets:
@@ -94,6 +99,16 @@ cluster-configs:
       namespace: [core-3-0]
     hmac-secret:
       namespace: [core-3-0]
+    # Key from which account (and later employee) derives each tenant realm's auth-server and
+    # employee-iam-client secrets (HMAC-SHA256). One value per environment; don't rotate it
+    # casually -- realms created with one key won't match secrets derived from another.
+    # Value in core-3.0-secrets.yaml. #6312
+    realm-client-secret:
+      namespace: [core-3-0]
+    # Vault token cdc-audit signs audit events with (transit keys/sign/verify on vault.backbone-3-0).
+    # Value (vault-token) in core-3.0-secrets.yaml; until it is there, no Secret is rendered.
+    cdc-audit:
+      namespace: [core-3-0]
     postgresql-18:
       name: postgresql-18-db
       namespace: [backbone-3-0]
@@ -108,146 +123,190 @@ cluster-configs:
       name: postgresql-18-read-db
       type: kubernetes.io/basic-auth
       namespace: [backbone-3-0]
+    # Login of studio-analytics (Studio's reporting schemas). Value in core-3.0-secrets.yaml; the
+    # same password as studio-3.0's studio-analytics-db.
+    postgresql-18-studio-analytics:
+      name: postgresql-18-studio-analytics-db
+      type: kubernetes.io/basic-auth
+      namespace: [backbone-3-0]
     # KRaft cluster id; value in core-3.0-secrets.yaml.
     kafka-kraft-cluster-id:
       name: kafka-kraft-cluster-id
+      namespace: [backbone-3-0]
+    # pgAdmin login (PGADMIN_DEFAULT_EMAIL/PASSWORD). Value in core-3.0-secrets.yaml.
+    pgadmin:
+      name: pgadmin
       namespace: [backbone-3-0]
 # ==========================================================================
 #  CORE SERVICES
 #  Application micro-services (alphabetical)
 # ==========================================================================
 account: # Account service
+  # Shared `transit` mount (the service default is transit-account, which does not exist here).
+  extraEnv:
+    app: |
+      - name: VAULT_TRANSIT_MOUNT
+        value: "transit"
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
+        tag: 'master-8b71d03'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
-  chart-version: '3.1.4'
+  chart-version: '3.1.6'
   image:
-    tag: 'master-154c0db'
+    tag: 'master-8b71d03'
 apportion: # Payment apportioning
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
+        tag: 'master-c6fddfb'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
-  chart-version: '3.1.5'
+  chart-version: '3.1.6'
   image:
-    tag: 'master-154c0db'
+    tag: 'master-c6fddfb'
 billing: # Billing service
+  # Shared `transit` mount (the service default is transit-billing, which does not exist here).
+  extraEnv:
+    app: |
+      - name: VAULT_TRANSIT_MOUNT
+        value: "transit"
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
+        tag: 'master-8b71d03'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
-  chart-version: '3.1.4'
+  chart-version: '3.1.6'
   image:
-    tag: 'master-154c0db'
+    tag: 'master-8b71d03'
 boundary: # Boundary & location service
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
-  replicas: 1
-  ingress:
-    enabled: true
-    zuul: true
-  chart-version: '3.1.4'
-  image:
-    tag: 'master-154c0db'
-boundary-management: # Boundary management
-  initContainers:
-    dbMigration:
-      enabled: true
-      image:
-        tag: 'master-154c0db'
+        tag: 'master-c6fddfb'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
   chart-version: '3.1.5'
   image:
-    tag: 'master-154c0db'
-employee: # Employee service
+    tag: 'master-c6fddfb'
+boundary-management: # Boundary management
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
+        tag: 'master-c6fddfb'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
-  chart-version: '3.1.4'
+  chart-version: '3.1.7'
   image:
-    tag: 'master-154c0db'
+    tag: 'master-c6fddfb'
+calculator: # Fee calculation rules
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-486ab20'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.3'
+  image:
+    tag: 'master-486ab20'
+employee: # Employee service
+  # Keycloak on for employee only; egov-config keycloak-enabled stays false.
+  extraEnv:
+    app: |
+      - name: KEYCLOAK_ENABLED
+        value: "true"
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-c6fddfb'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.7'
+  image:
+    tag: 'master-c6fddfb'
 filestore: # File storage (S3 / Blob / MinIO)
   chart-version: 3.1.6
   # Chart default is AWS S3 ap-south-1; this environment's object storage is the in-cluster MinIO
   # (backbone-3-0, #5815). Credentials: secret `minio` in core-3-0, keys accesskey/secretkey (MinIO creds).
   # Bucket `digit-filestore-bucket` must exist in MinIO (filestore does not create it).
-  s3-endpoint: "minio.backbone-3-0:9000"
-  s3-use-ssl: "false"
+  # Public host (minio apiIngress, #6387): presigned links are signed for it, so they open outside the cluster.
+  s3-endpoint: "minio-3-0.unified-dev.digit.org"
+  s3-use-ssl: "true"
   s3-region: "us-east-1"
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'filestore-studio-bug-46cb83e'
+        tag: 'master-c6fddfb'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
   image:
-    tag: 'filestore-studio-bug-46cb83e'
+    tag: 'master-c6fddfb'
 idgen: # Formatted ID generation
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
+        tag: 'master-c6fddfb'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
-  chart-version: '3.1.4'
+  chart-version: '3.1.5'
   image:
-    tag: 'master-154c0db'
+    tag: 'master-c6fddfb'
 individual: # Individual registry
+  # Shared `transit` mount (the service default is transit-individual, which does not exist here).
+  extraEnv:
+    app: |
+      - name: VAULT_TRANSIT_MOUNT
+        value: "transit"
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
+        tag: 'master-6cc455f'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
-  chart-version: '3.1.4'
+  chart-version: '3.1.8'
   image:
-    tag: 'master-154c0db'
+    tag: 'master-6cc455f'
 localization: # Localization / i18n
-  chart-version: 3.1.4
+  chart-version: 3.1.5
   image:
-    tag: master-154c0db
+    tag: 'master-c6fddfb'
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: master-154c0db
+        tag: 'master-c6fddfb'
   replicas: 1
   ingress:
     enabled: true
@@ -280,43 +339,44 @@ mdms-v2: # Master Data Management v2
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
+        tag: 'master-486ab20'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
-  chart-version: '3.1.4'
+  chart-version: '3.1.6'
   image:
-    tag: 'master-154c0db'
+    tag: 'master-486ab20'
 notification: # SMS/email notification
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
-  replicas: 1
-  ingress:
-    enabled: true
-    zuul: true
-  chart-version: '3.1.4'
-  image:
-    tag: 'master-154c0db'
-notify: # Notification dispatch
-  initContainers:
-    dbMigration:
-      enabled: true
-      image:
-        tag: 'master-154c0db'
+        tag: 'master-c6fddfb'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
   chart-version: '3.1.5'
   image:
-    tag: 'master-154c0db'
+    tag: 'master-c6fddfb'
+notify: # Notification dispatch
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-16764d6'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.7'
+  image:
+    tag: 'master-16764d6'
 otp: # Login OTP
   vault-enabled: "true"
   # Chart default reads key `notification` (old service, no /notify/v3/notifications) → every OTP generate 503s.
+  # VAULT_TRANSIT_MOUNT: existing data is under the shared `transit` mount (the service default is transit-otp).
   extraEnv:
     app: |
       - name: NOTIFY_BASE_URL
@@ -324,83 +384,134 @@ otp: # Login OTP
           configMapKeyRef:
             name: egov-service-host
             key: notify
+      - name: VAULT_TRANSIT_MOUNT
+        value: "transit"
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
+        tag: 'master-8b71d03'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
-  chart-version: '3.2.1'
+  chart-version: '3.2.3'
   image:
-    tag: 'master-154c0db'
+    tag: 'master-8b71d03'
+pdf: # PDF generation (headless Chromium)
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-c6fddfb'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.0.0'
+  image:
+    tag: 'master-c6fddfb'
 pg-service: # Payment gateway integration
+  # Shared `transit` mount (the service default is transit-pg, which does not exist here).
+  extraEnv:
+    app: |
+      - name: VAULT_TRANSIT_MOUNT
+        value: "transit"
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
+        tag: 'master-8b71d03'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
-  chart-version: '3.1.4'
+  chart-version: '3.1.7'
   image:
-    tag: 'master-154c0db'
+    tag: 'master-8b71d03'
 registry: # Registry service
   initContainers:
     dbMigration:
       enabled: true
       image:
-        tag: 'master-154c0db'
-  replicas: 1
-  ingress:
-    enabled: true
-    zuul: true
-  chart-version: '3.1.4'
-  image:
-    tag: 'master-154c0db'
-template-config: # Notification templates
-  initContainers:
-    dbMigration:
-      enabled: true
-      image:
-        tag: 'master-154c0db'
-  replicas: 1
-  ingress:
-    enabled: true
-    zuul: true
-  chart-version: '3.1.4'
-  image:
-    tag: 'master-154c0db'
-url-shortener: # URL shortener
-  initContainers:
-    dbMigration:
-      enabled: true
-      image:
-        tag: 'master-154c0db'
-  replicas: 1
-  ingress:
-    enabled: true
-    zuul: true
-  chart-version: '3.1.4'
-  image:
-    tag: 'master-154c0db'
-workflow: # Configurable workflow engine
-  initContainers:
-    dbMigration:
-      enabled: true
-      image:
-        tag: 'master-154c0db'
+        tag: 'master-c6fddfb'
   replicas: 1
   ingress:
     enabled: true
     zuul: true
   chart-version: '3.1.5'
   image:
-    tag: 'master-154c0db'
+    tag: 'master-c6fddfb'
+schema-registry: # JSON Schema registry
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-c6fddfb'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.0.0'
+  image:
+    tag: 'master-c6fddfb'
+template-config: # Notification templates
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-c6fddfb'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.5'
+  image:
+    tag: 'master-c6fddfb'
+url-shortener: # URL shortener
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-c6fddfb'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.5'
+  image:
+    tag: 'master-c6fddfb'
+vc: # Verifiable credentials
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-b6663ce'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  # vc appends /localization/v3/messages itself, so no trailing "/"
+  localization-host: "http://localization.core-3-0:8080"
+  vault-transit-server: "http://vault.backbone-3-0:8200/v1/transit"
+  chart-version: '3.0.0'
+  image:
+    tag: 'master-b6663ce'
+walt: # waltid wallet/credential engine - backs vc (reused across modules, lives with vc in core-3-0)
+  chart-version: '3.0.0'
+workflow: # Configurable workflow engine
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'master-c6fddfb'
+  replicas: 1
+  ingress:
+    enabled: true
+    zuul: true
+  chart-version: '3.1.6'
+  image:
+    tag: 'master-c6fddfb'
 # ==========================================================================
 #  API GATEWAY & IDENTITY
 #  Kong gateway and Keycloak identity
@@ -412,11 +523,11 @@ keycloak: # Identity (Keycloak)
     zuul: false
     additionalAnnotations: |
       cert-manager.io/cluster-issuer: letsencrypt-prod
-  chart-version: '3.1.1'
+  chart-version: '3.1.2'
   image:
-    tag: 'keycloak-spi-custom-build-3348b03'
+    tag: 'master-c6fddfb'
 kong: # API gateway (Kong)
-  chart-version: 3.1.7
+  chart-version: 3.1.9
   # Chart default fullnameOverride is "kong" -> Services kong-proxy/kong-admin,
   # matching the common chart's default ingress backend (kong-proxy) and digit-lts.
   namespace: core-3-0
@@ -456,7 +567,7 @@ kong: # API gateway (Kong)
               name: egov-config
               key: db-name
   image:
-    tag: 'master-154c0db'
+    tag: 'master-d44dae6'
   # Gateway-sync reconciler: watches annotated Services in these namespaces and
   # writes Kong routes/plugins from service annotations. Only touches entities
   # carrying its own ownership tag. Protected routes stay unauthenticated until the
@@ -473,6 +584,10 @@ kong: # API gateway (Kong)
     kongAdminUrl: http://kong-admin.core-3-0:8001
     keycloakBaseUrl: http://keycloak.core-3-0:8080/keycloak
     clientId: auth-server
+    # Chart 3.1.9 defaults to Valkey. This cluster uses Redis for token revocation.
+    redis:
+      host: redis.backbone.svc.cluster.local
+      port: 6379
     namespaces:
     - core-3-0
     - hcm-3-0
@@ -502,6 +617,10 @@ minio: # Object storage (MinIO)
       policy: none
   ingress:
     enabled: false
+  # Public S3 API host, so filestore's signed links open outside the cluster (#6387).
+  apiIngress:
+    enabled: true
+    host: minio-3-0.unified-dev.digit.org
 kafka-kraft: # Dedicated Kafka (isolates digit-3.0 consumer groups from shared backbone); PLAINTEXT, no auth
   chart-version: '3.0.0'
   fullnameOverride: kafka-kraft
@@ -514,6 +633,17 @@ kafka-kraft: # Dedicated Kafka (isolates digit-3.0 consumer groups from shared b
   listeners:
     client:
       protocol: PLAINTEXT
+kafka-ui: # kafbat/kafka-ui - inspect the backbone-3-0 Kafka topics (notification-sms/email), served at /kafka-ui (no auth)
+  # Chart version is pinned in argo-cd/<env>/analytics/kafka-ui-application.yaml (standalone app).
+  service:
+    namespace: analytics
+  ingress:
+    enabled: true
+    context: kafka-ui
+  # Override the chart default (backbone) to the digit-3.0 Kafka, where notification-sms/email live.
+  kafka:
+    clusterName: backbone-3-0
+    bootstrapServers: kafka-kraft.backbone-3-0:9092
 postgresql-18: # In-cluster Postgres 18
   chart-version: '3.0.3'
   fullnameOverride: postgresql-18
@@ -529,13 +659,16 @@ postgresql-18: # In-cluster Postgres 18
       enabled: true
     enableSuperuserAccess: true
     superuserSecret: postgresql-18-superuser-db
-    # coredev needs REPLICATION so cdc-audit's Debezium can create its logical slot.
+    # coredev needs REPLICATION so cdc-audit's Debezium can create its logical slot, and CREATEROLE so
+    # Studio's onboarding can create each tenant's read-only BI role (bi_<TENANT>). From Postgres 16 on,
+    # CREATEROLE reaches only roles that coredev created itself, not the others in this list.
     # passwordSecret pins the existing password so CNPG does not reset it.
     roles:
     - name: coredev
       ensure: present
       login: true
       replication: true
+      createrole: true
       passwordSecret:
         name: postgresql-18-db
     # Read-only login for pgAdmin's postgresql-18 READ server: reads every table in
@@ -548,6 +681,14 @@ postgresql-18: # In-cluster Postgres 18
       - pg_read_all_data
       passwordSecret:
         name: postgresql-18-read-db
+    # studio-analytics' login: creates the <TENANT>_ANALYTICS schemas and owns what is in them. CNPG
+    # can't grant on a database, so once per environment, as the owner or a superuser:
+    # GRANT CREATE ON DATABASE coredb TO studio_analytics;
+    - name: studio_analytics
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgresql-18-studio-analytics-db
     initdb:
       # owner MUST equal the username in postgresql-18-db; initdb runs ONCE.
       database: coredb
@@ -614,6 +755,25 @@ vault: # Secrets (Vault)
             key_name   = "vault-unseal"
           }
           service_registration "kubernetes" {}
+pgadmin: # pgAdmin 4 (latest) - Postgres admin UI, served at /pgadmin
+  chart-version: '3.0.1'
+  namespace: backbone-3-0
+  # The published chart still pins v4.7.7; global.mode: dev honours this image.tag. dpage/pgadmin4
+  # is the upstream image (no egovio build for current pgAdmin), 9.20.0 = latest at time of writing.
+  image:
+    repository: dpage/pgadmin4
+    tag: "9.20.0"
+  # Pre-register the in-cluster Postgres 18: WRITE = postgres (superuser), READ = coreread
+  # (pg_read_all_data). Passwords are entered in the UI (enable-save-password: False).
+  environment: "UNIFIED-DEV"
+  dbUrl: postgresql-18-rw.backbone-3-0
+  dbPort: "5432"
+  maintenance-db-name: coredb
+  db-admin-username: postgres
+  db-read-username: coreread
+  ingress:
+    enabled: true
+    context: pgadmin
 # ==========================================================================
 #  JOBS
 #  Scheduled / one-off jobs
@@ -621,12 +781,35 @@ vault: # Secrets (Vault)
 
 # needs a cdc-audit vault-token secret, an ecdsa transit key, and postgres logical replication.
 cdc-audit: # CDC audit trail
-  chart-version: '3.0.0'
+  chart-version: '3.0.1'
   cdc-vault-base-url: "http://vault.backbone-3-0:8200"
+  image:
+    tag: 'master-c6fddfb'
+  initContainers:
+    dbMigration:
+      image:
+        tag: 'master-c6fddfb'
 employee-onboarding: # Employee onboarding
-  chart-version: '3.1.3'
+  chart-version: '3.1.7'
   # The chart reads its own keycloak-base-url, not egov-config's, and its default
   # (keycloak.keycloak.svc.cluster.local) does not resolve here: Keycloak runs in core-3-0.
   keycloak-base-url: "http://keycloak.core-3-0:8080/keycloak/"
+  # Existing data is under the shared `transit` mount (the service default is transit-onboarding).
+  extraEnv:
+    app: |
+      - name: VAULT_TRANSIT_MOUNT
+        value: "transit"
+  image:
+    tag: 'master-8b71d03'
+  initContainers:
+    dbMigration:
+      image:
+        tag: 'master-8b71d03'
 localization-management: # Localization management
   chart-version: '3.1.4'
+  image:
+    tag: 'master-c6fddfb'
+  initContainers:
+    dbMigration:
+      image:
+        tag: 'master-c6fddfb'

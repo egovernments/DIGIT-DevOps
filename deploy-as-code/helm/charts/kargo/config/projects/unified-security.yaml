@@ -1,10 +1,13 @@
 # unified-security Kargo pipeline: cluster security scanning, DEV -> QA -> UAT.
 #
-# One chart-only service. Freight is a Helm chart version and nothing else --
-# there is no egovio image here, because the chart wraps upstream Kubescape and
-# pins its images itself. So what gets promoted through the three environments
-# is "chart digit3/security/kubescape at version X", and promoting is how a new
-# scanner version reaches qa and then uat after it has been watched on dev.
+# Mostly chart-only services (kubescape, kyverno, dashboard): Freight is a Helm
+# chart version and nothing else -- there is no egovio image, because each chart
+# wraps an upstream (e.g. Kubescape) and pins its images itself. So what gets
+# promoted is "chart digit3/security/<svc> at version X", and promoting is how a
+# new scanner version reaches qa and then uat after it has been watched on dev.
+# The one exception is security-dashboard (our own CI-built image): it is an
+# image+chart service -- its Freight pins an egovio image tag next to the chart
+# version (see its block below).
 #
 # Deployed by the shared kargo-managed ApplicationSets, layout "cluster" --
 # added with this project, because the three existing layouts all set
@@ -38,11 +41,11 @@ kargo:
     namespaces: [kubescape, kyverno, security]
     layout: cluster
 
-  # Chart-only project: every service here subscribes to a Helm repo and not to
-  # Docker Hub, so a Docker Hub webhook receiver would fire for nothing. It also
-  # needs a `kargo-webhook-dockerhub` Secret in the project namespace that does
-  # not exist for this project. Chart versions are picked up by the Warehouse
-  # interval below.
+  # No Docker Hub webhook receiver: it needs a `kargo-webhook-dockerhub` Secret in
+  # the project namespace that does not exist here. The three chart-only services
+  # subscribe to a Helm repo only; security-dashboard also subscribes to Docker Hub
+  # but its image stream is low-volume, so its (5m) Warehouse interval poll is
+  # enough. Add the receiver + Secret if instant image pickup is ever wanted.
   webhookReceivers: []
 
   chartRepo: https://helm.digit.org/digit3/security
@@ -134,21 +137,32 @@ kargo:
       interval: 30m0s
 
     # digit3/security/security-dashboard -- the centralized Trivy vulnerability
-    # dashboard (image egovio/security-dashboard, pinned by chart appVersion).
+    # dashboard. The ONLY image+chart service in this project: its image
+    # egovio/security-dashboard is now built by the reusable CI engine (DIGIT-DevOps
+    # build/build-config.yml + code-build.yaml) producing master-<sha> tags, so
+    # Freight pins an image tag AND a chart version, promoted together like every
+    # other service. The chart (templates/deployment.yaml) runs `.Values.image.tag`
+    # when set (what promotion writes) else `.Chart.AppVersion`.
     # A plain Django web app, NOT a cluster add-on: deploy.layout "root" renders
     # it without CRDs via the root ApplicationSet, and deploy.namespace lands it
-    # in `security` beside DefectDojo / Deepfence rather than in `kubescape`.
+    # in `security` beside Deepfence ThreatMapper rather than in `kubescape`.
     # That namespace is in argocd.namespaces above AND in security-project's
     # destinations. Values live under `security-dashboard` in the stage env file.
+    # allowTags is mandatory (this project sets no project-level default): engine
+    # tags only, anchored on the trailing commit sha so -amd64/-arm64 arch children
+    # never match. No egovio/security-dashboard-db image -> no dbMigration.
+    # No Docker Hub webhook on this project, so the image is picked up by the
+    # interval poll below (shorter than the chart-only services: images stream).
     - name: security-dashboard
-      image: false
       chart: security-dashboard
+      allowTags: '^master-[0-9a-f]{7,}$'
+      cacheByTag: true
       deploy:
         namespace: security
         layout: root
       freightCreationPolicy: Manual
       discoveryLimit: 20
-      interval: 30m0s
+      interval: 5m0s
 
   # BRANCH-PER-ENVIRONMENT, as in unified-core and unified-sdip: each stage
   # writes to the branch that environment's own Argo CD tracks, so a promotion

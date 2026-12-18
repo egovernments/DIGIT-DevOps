@@ -1,52 +1,17 @@
-## DefectDojo + Deepfence ThreatMapper console, each as one Argo CD Application in
-## the `security` namespace on unified-dev.
+## Deepfence ThreatMapper console (+ oauth2-proxy gate), each as one Argo CD
+## Application in the `security` namespace on unified-dev.
 ##
-## Both charts are VENDORED in-repo under charts/security/ (deepfence-console has no
-## upstream Helm repo, only a git path; DefectDojo's is pinned at 1.9.74). Vendoring
-## makes each Application SINGLE-source, which is what lets the ThreatMapper app use a
-## relative `secrets://` valueFile for the neo4j auth: ArgoCD does not expand the
-## `$values` multi-source ref inside a `secrets://` argument, so the previous
-## multi-source form resolved to an absolute path and failed to decrypt. Single-source
-## resolves `secrets://` relative to the chart dir, exactly like the cluster-configs apps.
+## The ThreatMapper chart is VENDORED in-repo under charts/security/ (deepfence-console
+## has no upstream Helm repo, only a git path). Vendoring makes the Application
+## SINGLE-source, which is what lets it use a relative `secrets://` valueFile for the
+## neo4j auth: ArgoCD does not expand the `$values` multi-source ref inside a
+## `secrets://` argument, so the previous multi-source form resolved to an absolute
+## path and failed to decrypt. Single-source resolves `secrets://` relative to the
+## chart dir, exactly like the cluster-configs apps.
 ##
 ## Prerequisite external secrets (DB/Kafka/Redis) are rendered by cluster-configs into
 ## the `security` namespace; the DB roles/databases must exist on the Azure Flexible PG
 ## server. See deploy-as-code/helm/charts/security-dashboards/README.md.
----
-## DefectDojo -- CI/SBOM findings triage. External Azure Flexible PostgreSQL
-## (unified-dev-server) + backbone Redis broker; no in-cluster database.
-apiVersion: argoproj.io/v1alpha1
-kind: Application
-metadata:
-  name: security-defectdojo
-  namespace: argocd
-spec:
-  project: security-dashboards-project
-  source:
-    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
-    targetRevision: unified-dev
-    path: deploy-as-code/helm/charts/security/defectdojo
-    helm:
-      releaseName: defectdojo
-      valueFiles:
-        - ../../../environments/security/DefectDojo.yaml
-  destination:
-    server: https://kubernetes.default.svc
-    namespace: security
-  syncPolicy:
-    automated:
-      prune: false
-      selfHeal: true
-    syncOptions:
-      - CreateNamespace=true
-      - ServerSideApply=true
-      - ApplyOutOfSyncOnly=true
-    retry:
-      limit: 10
-      backoff:
-        duration: 15s
-        factor: 2
-        maxDuration: 5m
 ---
 ## Deepfence ThreatMapper CONSOLE -- registry/SBOM scanning + threat graph.
 ## console_agents.enabled=false (set in values) so the cluster sensor is NOT
@@ -104,8 +69,8 @@ spec:
 ## oauth2-proxy -- GitHub OAuth gate for security.digit.org. Dedicated instance in the
 ## security namespace, reusing the shared backbone-services/oauth2-proxy chart (the
 ## common-library chart) with a security override-values file -- NOT a bespoke chart.
-## The backbone oauth2-proxy is a separate release and stays untouched. The DefectDojo
-## and ThreatMapper ingresses send nginx auth_request to this proxy; it serves /oauth2/*
+## The backbone oauth2-proxy is a separate release and stays untouched. The security
+## ingresses send nginx auth_request to this proxy; it serves /oauth2/*
 ## on the same host. Restricted to egovernments/egov-devops in the override values.
 apiVersion: argoproj.io/v1alpha1
 kind: Application

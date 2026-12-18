@@ -26,6 +26,13 @@ kargo:
     enabled: true
     namespace: health
 
+  # DIGIT-Frontend UIs (console, dashboard-ui, microplan-ui, payments-ui, workbench-ui)
+  # follow DIGIT-Frontend's branch-name-check.yml: long-lived master/develop/console, and
+  # <FEATURE|BUGFIX|RELEASE>/<HCMPRE|DPG|SN|DUCE|HCMCONSOLE>-<1-5 digit ticket>.
+  # The build tags images <branch with / -> ->-<sha>, e.g. FEATURE-HCMPRE-4746-481577e;
+  # older builds used only the last segment (HCMPRE-4746-aee21f8), still accepted.
+  # Anchored on the trailing sha so -amd64/-arm64 children stay out of Freight.
+  frontendBranchTags: &frontendBranchTags '^(master|develop|console)-[0-9a-f]{7,}$|^(FEATURE|BUGFIX|RELEASE)-(HCMPRE|DPG|SN|DUCE|HCMCONSOLE)-[0-9]{1,5}-[0-9a-f]{7,}$|^(HCMPRE|DPG|SN|DUCE|HCMCONSOLE)-[0-9]{1,5}-[0-9a-f]{7,}$'
   services:
     - name: airflow-trigger-service
       namespace: health
@@ -77,7 +84,7 @@ kargo:
       namespace: health
       freightCreationPolicy: Manual
       imageSelectionStrategy: NewestBuild
-      extraAllowTags: '^(newv|console)-.*[0-9a-f]{7,}$'
+      allowTags: *frontendBranchTags
       cacheByTag: true
       discoveryLimit: 50
       interval: 30m0s
@@ -85,7 +92,7 @@ kargo:
       namespace: health
       freightCreationPolicy: Manual
       imageSelectionStrategy: NewestBuild
-      extraAllowTags: '^(console-dev|console)-.*[0-9a-f]{7,}$'
+      allowTags: *frontendBranchTags
       cacheByTag: true
       discoveryLimit: 50
       interval: 30m0s
@@ -140,12 +147,14 @@ kargo:
       namespace: health
       freightCreationPolicy: Manual
       imageSelectionStrategy: NewestBuild
-      # Built from the health-campaign-field-worker-app branch
-      # hcm-flow-preview-embed, which matches neither master-* nor
-      # <PREFIX>-<ticket>-*, so discovery would find nothing without this. The
-      # trailing sha anchor keeps the -amd64 / -arm64 manifest children out of
-      # Freight; the main tag is already a multi-arch index.
-      extraAllowTags: '^(hcm-flow-preview)-.*[0-9a-f]{7,}$'
+      # Built from the DIGIT-Frontend branch feature/hcm-flow-preview-embed,
+      # which matches neither master-* nor <PREFIX>-<ticket>-*, so discovery
+      # would find nothing without this. The Build — Code workflow tags it
+      # feature-hcm-flow-preview-embed-<sha> (older builds dropped the feature-
+      # prefix), so both forms are allowed. The trailing sha anchor keeps the
+      # -amd64 / -arm64 manifest children out of Freight; the main tag is
+      # already a multi-arch index.
+      extraAllowTags: '^(feature-)?hcm-flow-preview-.*[0-9a-f]{7,}$'
       cacheByTag: true
       discoveryLimit: 50
       interval: 30m0s
@@ -260,7 +269,7 @@ kargo:
       namespace: health
       freightCreationPolicy: Manual
       imageSelectionStrategy: NewestBuild
-      extraAllowTags: '^(console)-.*[0-9a-f]{7,}$'
+      allowTags: *frontendBranchTags
       cacheByTag: true
       discoveryLimit: 50
       interval: 30m0s
@@ -268,7 +277,7 @@ kargo:
       namespace: health
       freightCreationPolicy: Manual
       imageSelectionStrategy: NewestBuild
-      extraAllowTags: '^(console-dev|console)-.*[0-9a-f]{7,}$'
+      allowTags: *frontendBranchTags
       cacheByTag: true
       discoveryLimit: 50
       interval: 30m0s
@@ -333,7 +342,7 @@ kargo:
       namespace: health
       freightCreationPolicy: Manual
       imageSelectionStrategy: NewestBuild
-      extraAllowTags: '^(console-dev|console)-.*[0-9a-f]{7,}$'
+      allowTags: *frontendBranchTags
       cacheByTag: true
       discoveryLimit: 50
       interval: 30m0s

@@ -28,7 +28,7 @@ cluster-configs:
     ## into it, and this Application renders the sherlog-model-key,
     ## sherlog-notify and sherlog-fixer-token Secrets into it
     ## (secrets/sherlog-*-secret.yaml).
-    values: [ backbone, egov, monitoring, playground, temporal, kargo, unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, utilities-3-0, lpms-3-0, sdip, unified-sdip, posthog, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security, sherlog ]
+    values: [ backbone, egov, monitoring, playground, temporal, kargo, unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, utilities-3-0, lpms-3-0, sdip, unified-sdip, posthog, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security, unified-sandbox-studio, sherlog ]
     ## Kargo will not adopt a namespace that already exists without this label:
     ## the Project goes Stalled/ExistingNamespaceMissingLabel. These namespaces
     ## are created here, so they are labeled here too -- the kargo-pipelines
@@ -59,6 +59,8 @@ cluster-configs:
       unified-sandbox-lpms:
         kargo.akuity.io/project: "true"
       unified-sandbox-security:
+        kargo.akuity.io/project: "true"
+      unified-sandbox-studio:
         kargo.akuity.io/project: "true"
   root-ingress:
     cert-issuer: letsencrypt-prod
@@ -340,7 +342,7 @@ cluster-configs:
       name: sherlog-fixer-token
     kargo:
       ## Kargo project list override (chart keeps adminSecret/dexSecret).
-      projects: [ unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, unified-sdip, unified-security, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security ]
+      projects: [ unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, unified-sdip, unified-security, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security, unified-sandbox-studio ]
 employee:
   image:
     tag: "multiarch"
@@ -490,9 +492,9 @@ egov-filestore:
   initContainers:
     dbMigration:
       image:
-        tag: "v2.9.4-6a8fbc0"
+        tag: "master-1e8d2bb"
   image:
-    tag: "v2.9.4-6a8fbc0"
+    tag: "master-1e8d2bb"
   # CVE-2026-114938 repin: the eclipse-temurin 17.0.21.1 base boots slower than
   # the old distroless image and FileStoreApplication took 281s on 200m CPU --
   # past the liveness budget (30s delay + 5 x 60s), so every pod was killed ~2s
@@ -753,9 +755,9 @@ egov-user:
   initContainers:
     dbMigration:
       image:
-        tag: "master-hcm-core-changes-d45088e"
+        tag: "2.9-security-fixes-c1dceee"
   image:
-    tag: "master-hcm-core-changes-d45088e"
+    tag: "2.9-security-fixes-c1dceee"
   central-instance-name: egov
   central-instance-build: true
   central-instance-enabled: false
@@ -899,9 +901,9 @@ egov-localization:
   initContainers:
     dbMigration:
       image:
-        tag: "master-hcm-core-changes-d45088e"
+        tag: "master-hcm-core-changes-0db5b74"
   image:
-    tag: "master-hcm-core-changes-d45088e"
+    tag: "master-hcm-core-changes-0db5b74"
   replicas: 2
   heap: "-Xmx6144m -Xms2048m"
   memory_limits: 8Gi
@@ -1080,7 +1082,7 @@ prometheus-blackbox-exporter:
   namespace: monitoring
 gateway:
   image:
-    tag: "master-hcm-core-changes-d45088e"
+    tag: "2.9-security-fixes-c1dceee"
   replicas: 1
   custom-filter-property: "false"
   tracing-enabled: "true"
@@ -1730,7 +1732,7 @@ egov-accesscontrol:
   ## CERT-In F8 test build (Digit-Core fix/accesscontrol-remove-hardcoded-token aea623e).
   ## Revert to "v2.9.4-6a8fbc0" after testing.
   image:
-    tag: "master-hcm-core-changes-d45088e"
+    tag: "2.9-security-fixes-abd38f2"
 egov-bff:
   image:
     tag: "user-analytics-bef79d01fd-126"
@@ -1858,7 +1860,7 @@ url-shortener:
         tag: "develop-eae753d"
 user-otp:
   image:
-    tag: "v2.9.4-6a8fbc0"
+    tag: "2.9-security-fixes-c1dceee"
 workflow:
   image:
     tag: "workflow-optimization-3a503c3"
@@ -1966,6 +1968,12 @@ posthog:
   services:
     web:
       replicas: 1
+    worker:
+      # Celery main + beat (--with-scheduler) + 2 pool workers, ~1.1 GB each: the 3Gi
+      # default limit OOMKilled it ~every 30 min. Request 3Gi so it lands on a node with room.
+      resources:
+        requests: {cpu: 100m, memory: 3Gi}
+        limits: {memory: 5Gi}
     browserless:
       # Upstream probes GET /pressure, which browserless answers with 401 once
       # TOKEN is set, so the pod failed its startup probe and restarted every

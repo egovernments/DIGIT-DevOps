@@ -91,6 +91,7 @@ cluster-configs:
         public-service-init: "http://public-service-init.studio-3-0:8080/"
         studio-pdf-helper-service: "http://studio-pdf-helper-service.studio-3-0:8080/"
         service-request: "http://studio-service-request.studio-3-0:8080/"
+        studio-analytics: "http://studio-analytics.studio-3-0:8080/"
         # pdf-v3 (digitnxt/license-certificate), deployed in the lpms-3-0 module.
         pdf-service: "http://pdf-v3.lpms-3-0:8080/"
   secrets:
@@ -104,6 +105,11 @@ cluster-configs:
     studio-keycloak:
       namespace: [studio-3-0]
       name: studio-keycloak
+    # studio-analytics' own database login (role studio_analytics in core-3.0.yaml, postgresql-18), not
+    # the shared user: username, password. Same password as core's postgresql-18-studio-analytics.
+    studio-analytics-db:
+      namespace: [studio-3-0]
+      name: studio-analytics-db
     # Required by the studio-pdf-helper-service chart; unused on DIGIT 3.0 (no GitHub, no restart).
     github-config:
       namespace: [studio-3-0]
@@ -132,7 +138,7 @@ digit-studio:
       cpu: "30m"
       memory: "100Mi"
   image:
-    tag: studio-keycloak-ui-248b334-2242
+    tag: studio-keycloak-ui-4ad29c2-2277
 public-service:
   chart-version: "3.0.3"
   db-sslmode: disable
@@ -196,13 +202,13 @@ public-service:
             key: realm-secret-key
             optional: true
   image:
-    tag: studio-digit3-migration-9c54817
+    tag: studio-digit3-migration-7ef99e1
   initContainers:
     dbMigration:
       image:
-        tag: studio-digit3-migration-9c54817
+        tag: studio-digit3-migration-7ef99e1
 public-service-init:
-  chart-version: "3.0.2"
+  chart-version: "3.0.3"
   db-sslmode: disable
   replicas: 1
   heap: '-Xmx256m -Xms118m'
@@ -299,12 +305,47 @@ public-service-init:
         value: "https://digit-3.unified-dev.digit.org/keycloak"
       - name: ONBOARDING_ALLOWED_CLIENTS
         value: "employee,auth-server"
+      # Dev only: Enable Studio's step 4 switches off the email OTP admins enter after their password.
+      # It applies to every admin of a tenant; removing this does not switch it on again.
+      - name: ONBOARDING_ADMIN_EMAIL_OTP
+        value: "false"
+      # Turns Studio analytics on: onboarding step 13 and the event for each published version. The BI
+      # login API stays closed (409 BI_HOST_NOT_SET) while STUDIO_ANALYTICS_BI_HOST is unset.
+      - name: STUDIO_ANALYTICS_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: studio-analytics
+      # Where BI tools connect, returned with a tenant's BI password. DEV ONLY: the primary, as agreed
+      # in the architecture review (decision 8), because dev has no BI read replica; BI tools here get
+      # synthetic data only. Every other environment leaves these unset until its replica exists.
+      - name: STUDIO_ANALYTICS_BI_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-config
+            key: db-host
+      - name: STUDIO_ANALYTICS_BI_PORT
+        valueFrom:
+          configMapKeyRef:
+            name: egov-config
+            key: db-port
+      - name: STUDIO_ANALYTICS_BI_DATABASE
+        valueFrom:
+          configMapKeyRef:
+            name: egov-config
+            key: db-name
   image:
-    tag: studio-digit3-migration-3a2e0eb
+    tag: studio-digit3-migration-83585fe
   initContainers:
     dbMigration:
       image:
-        tag: studio-digit3-migration-3a2e0eb
+        tag: studio-digit3-migration-83585fe
+# Per-tenant reporting schemas for BI tools. Only /studio-analytics/v1/ is public (the chart's route).
+studio-analytics:
+  chart-version: "3.0.0"
+  db-sslmode: disable
+  image:
+    tag: 'studio-digit3-migration-analytics-d6076c9'
 studio-pdf:
   chart-version: "3.0.2"
   # The published chart reads old egov-service-host key names; the entries below (same env
@@ -349,12 +390,12 @@ studio-pdf:
   image:
     tag: studio-digit3-migration-bb034bb
 studio-pdf-helper-service:
-  chart-version: "3.0.1"
+  chart-version: "3.0.2"
   db-sslmode: disable
   # Saves the designer's PDF designs as pdf-v3 templates (EGOV_PDF_HOST below) and embeds their
   # images, downloading them only from PDF_IMAGE_HOSTS: the hosts filestore's file links point
-  # to. core-3-0 filestore now stores in the in-cluster MinIO (S3_ENDPOINT minio.backbone-3-0:9000,
-  # bucket digit-filestore-bucket, #5997); presigned links use that host. Check one real link.
+  # to. core-3-0 filestore signs links for minio-3-0.unified-dev.digit.org (#6387); the old in-cluster
+  # host stays for designs that embed links made before. Check one real link.
   # KUBE_API_URL and KUBE_TOKEN: the chart reads them from secret github-config keys kubeapiurl
   # and kubeToken, which are not in that secret here; the DIGIT 3.0 build reads neither, so set
   # them empty (merged by name, last wins) and the pod does not need those keys.
@@ -363,7 +404,7 @@ studio-pdf-helper-service:
       - name: EGOV_PDF_HOST
         value: "http://pdf-v3.lpms-3-0:8080"
       - name: PDF_IMAGE_HOSTS
-        value: "minio.backbone-3-0:9000,minio.backbone-3-0"
+        value: "minio-3-0.unified-dev.digit.org,minio.backbone-3-0:9000,minio.backbone-3-0"
       - name: KUBE_API_URL
         value: ""
       - name: KUBE_TOKEN
@@ -376,13 +417,13 @@ studio-pdf-helper-service:
       cpu: "50m"
       memory: "256Mi"
   image:
-    tag: studio-digit3-migration-1d58fef
+    tag: studio-digit3-migration-f6c6446
   initContainers:
     dbMigration:
       image:
-        tag: studio-digit3-migration-1d58fef
+        tag: studio-digit3-migration-f6c6446
 studio-calculator-service:
-  chart-version: "3.0.0"
+  chart-version: "3.0.1"
   replicas: 1
   memory_limits: 256Mi
   # The chart prefixes /<ingress context>: /studio-calculator-service/v1/health.
@@ -391,7 +432,7 @@ studio-calculator-service:
     livenessProbePath: "/v1/health"
     readinessProbePath: "/v1/health"
   image:
-    tag: studio-digit3-migration-8f35f13
+    tag: studio-digit3-migration-f6c6446
   resources: |
     limits:
       cpu: "200m"
@@ -400,7 +441,7 @@ studio-calculator-service:
       cpu: "50m"
       memory: "256Mi"
 studio-service-request:
-  chart-version: "3.0.1"
+  chart-version: "3.0.2"
   mdmsV1SearchEndpoint: "/mdms-v2/v1/_search"
   # Writes its own rows in each tenant's schema. Chart 3.0.1 has no tenant-migration setting, so
   # it goes in extraEnv.app, which replaces the chart's own extraEnv.app: its
@@ -436,11 +477,11 @@ studio-service-request:
     livenessProbePath: "/health/liveness"
     readinessProbePath: "/health/readiness"
   image:
-    tag: studio-digit3-migration-4474490
+    tag: studio-digit3-migration-f6c6446
   initContainers:
     dbMigration:
       image:
-        tag: studio-digit3-migration-4474490
+        tag: studio-digit3-migration-f6c6446
   heap: "-Xmx320m -Xms256m"
   memory_limits: "512Mi"
   cpu_limits: "200m"

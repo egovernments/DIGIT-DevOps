@@ -117,7 +117,7 @@ resource "azurerm_kubernetes_cluster_node_pool" "jenkins" {
   }
 }
 
-# Dedicated security pool for the vulnerability dashboards (DefectDojo + Deepfence
+# Dedicated security pool for the vulnerability dashboards (Deepfence
 # ThreatMapper), tainted dedicated=security:NoSchedule. Created only when
 # security_node_count > 0. Mirrors the jenkins pool pattern.
 resource "azurerm_kubernetes_cluster_node_pool" "security" {

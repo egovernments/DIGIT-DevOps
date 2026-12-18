@@ -129,6 +129,10 @@ cluster-configs:
     kafka-kraft-cluster-id:
       name: kafka-kraft-cluster-id
       namespace: [backbone-3-0]
+    # pgAdmin login (PGADMIN_DEFAULT_EMAIL/PASSWORD). Value in core-3.0-secrets.yaml.
+    pgadmin:
+      name: pgadmin
+      namespace: [backbone-3-0]
 # ==========================================================================
 #  CORE SERVICES
 #  Application micro-services (alphabetical)
@@ -729,6 +733,25 @@ vault: # Secrets (Vault)
             key_name   = "vault-unseal"
           }
           service_registration "kubernetes" {}
+pgadmin: # pgAdmin 4 (latest) - Postgres admin UI, served at /pgadmin
+  chart-version: '3.0.1'
+  namespace: backbone-3-0
+  # The published chart still pins v4.7.7; global.mode: dev honours this image.tag. dpage/pgadmin4
+  # is the upstream image (no egovio build for current pgAdmin), 9.20.0 = latest at time of writing.
+  image:
+    repository: dpage/pgadmin4
+    tag: "9.20.0"
+  # Pre-register the in-cluster Postgres 18: WRITE = postgres (superuser), READ = coreread
+  # (pg_read_all_data). Passwords are entered in the UI (enable-save-password: False).
+  environment: "UNIFIED-DEV"
+  dbUrl: postgresql-18-rw.backbone-3-0
+  dbPort: "5432"
+  maintenance-db-name: coredb
+  db-admin-username: postgres
+  db-read-username: coreread
+  ingress:
+    enabled: true
+    context: pgadmin
 # ==========================================================================
 #  JOBS
 #  Scheduled / one-off jobs

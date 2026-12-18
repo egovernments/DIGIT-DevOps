@@ -1,0 +1,45 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: analytics-pgadmin
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: analytics-3-0-project
+
+  # Packaged chart from egovernments/helm-charts (charts/digit3/analytics/pgadmin).
+  # Values come from the `pgadmin:` block of environments/digit-3.0/core-3.0.yaml; the
+  # common chart merges it over its defaults. Pre-registers the in-cluster Postgres 18
+  # (postgresql-18-rw.backbone-3-0); login from the `pgadmin` Secret; 10Gi PVC.
+  # Served at a sub-path of the 3.0 domain: https://digit-3.unified-dev.digit.org/pgadmin
+  sources:
+    - repoURL: https://helm.digit.org/digit3/analytics
+      chart: pgadmin
+      targetRevision: 3.0.0
+      helm:
+        releaseName: pgadmin
+        valueFiles:
+          - $values/deploy-as-code/helm/environments/digit-3.0/core-3.0.yaml
+    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+      targetRevision: unified-dev
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: analytics-3-0
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m0s

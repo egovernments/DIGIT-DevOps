@@ -258,6 +258,7 @@ class Guard:
     def __init__(self, repo: Repo, policy: dict, branch: str, base: str, head: str,
                  base_7d: str | None = None, online: bool = False):
         self.repo, self.branch, self.head, self.online = repo, branch, head, online
+        self.tip = base  # the base branch as it is now; values merged there since the PR branched count
         self.base = repo.merge_base(base, head)
         self.base_7d = base_7d
         bpol = policy["branches"].get(branch)
@@ -274,6 +275,7 @@ class Guard:
         self._indexes = {}
         self._dup = {}            # handler -> {name: {files}} on the base branch
         self._secret_defaults = None
+        self._branch_ns = None
 
     # ---- policy helpers
     def handler_for(self, path):
@@ -615,7 +617,30 @@ class Guard:
         """Namespaces this env file deploys to: `global.namespace` and per-service `namespace`."""
         out = {(envdoc.get("global") or {}).get("namespace")}
         out |= {v.get("namespace") for v in envdoc.values() if isinstance(v, dict) and isinstance(v.get("namespace"), str)}
-        return {n for n in out if isinstance(n, str)}
+        apps = ((envdoc.get("deployment") or {}).get("apps") or {}) if isinstance(envdoc.get("deployment"), dict) else {}
+        out |= {v.get("namespace") for v in apps.values() if isinstance(v, dict)}
+        return {n for n in out if isinstance(n, str) and "{{" not in n}
+
+    def _branch_namespaces(self):
+        """Namespaces this environment (the branch, at the PR head) deploys to: every env file's namespaces
+        plus every literal Argo CD `destination.namespace`. An env file often takes its namespace from the
+        Application that reads it (sdip, studio), and the base env file's cluster-configs serves them all."""
+        if self._branch_ns is None:
+            out = set()
+            for f in self.repo.git("ls-tree", "-r", "--name-only", self.head).splitlines():
+                if not f.endswith((".yaml", ".yml")):
+                    continue
+                if self.handler_for(f).get("handler") == "env_values":
+                    doc, err = self.repo.load(self.head, f)
+                    if not err and isinstance(doc, dict):
+                        out |= self._env_namespaces(doc)
+                elif f.startswith("deploy-as-code/helm/charts/argo-cd/"):
+                    doc, err = self.repo.load(self.head, f)
+                    for d in ([] if err else doc if isinstance(doc, list) else [doc]):
+                        out |= {v for p, v in walk(d) if len(p) >= 2 and p[-2:] == ("destination", "namespace")
+                                and isinstance(v, str) and "{{" not in v}
+            self._branch_ns = out
+        return self._branch_ns
 
     def _cluster_secret(self, path, name, old, new, envdoc):
         """`cluster-configs.secrets.<name>`: turning a Secret on, off, or into another namespace of this
@@ -651,19 +676,26 @@ class Guard:
         ns_old = o.get("namespace") or []
         ns_old = [ns_old] if isinstance(ns_old, str) else list(ns_old)
         added = [n for n in ns_new if n not in ns_old]
-        mine = self._env_namespaces(envdoc)
-        bad = [n for n in added if n not in mine or name_matches(n, self.p.get("protected_namespaces"))]
+        mine = self._env_namespaces(envdoc) | self._branch_namespaces()
+        prot = [n for n in added if name_matches(n, self.p.get("protected_namespaces"))]
+        if prot:
+            self.r.add("devops", "secret-ref", path,
+                       f"{where} creates the Secret in {', '.join(f'`{n}`' for n in prot)}, a platform namespace: DevOps reviews it.")
+            return
+        bad = [n for n in added if n not in mine]
         if bad:
             self.r.add("devops", "secret-ref", path,
-                       f"{where} creates the Secret in {', '.join(f'`{n}`' for n in bad)}, which this env file does not deploy to "
-                       f"(it uses {', '.join(f'`{n}`' for n in sorted(mine)) or 'no namespace'}).")
+                       f"{where} creates the Secret in {', '.join(f'`{n}`' for n in bad)}, where nothing in this environment "
+                       f"deploys (no env file or Argo CD app uses it). Check the namespace name.")
             return
         if [n for n in ns_old if n not in ns_new]:
             self.r.add("devops", "secret-ref", path, f"{where} drops namespace(s) {', '.join(f'`{n}`' for n in ns_old if n not in ns_new)}; services there may still read it.")
             return
         secrets_file = path[:-len(".yaml")] + "-secrets.yaml"
-        sdoc, _ = self.repo.load(self.head, secrets_file)
-        has_values = isinstance(sdoc, dict) and isinstance(((sdoc.get("cluster-configs") or {}).get("secrets") or {}).get(name), dict)
+        def has_values(sha):
+            sdoc, _ = self.repo.load(sha, secrets_file)
+            return isinstance(sdoc, dict) and isinstance(((sdoc.get("cluster-configs") or {}).get("secrets") or {}).get(name), dict)
+        has_values = has_values(self.head) or has_values(self.tip)
         if not has_values:
             self.r.add("devops", "secret-ref", path,
                        f"{where} is switched on for {', '.join(f'`{n}`' for n in added) or 'its namespaces'}, but "

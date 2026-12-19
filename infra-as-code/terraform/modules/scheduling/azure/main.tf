@@ -78,6 +78,15 @@ resource "azurerm_automation_runbook" "scaler" {
 
   content = file("${path.module}/runbook.ps1")
 
+  # azurerm 5.x reads runbooks with API 2024-10-23, which reports a PowerShell 7.2
+  # runbook as runbookType "PowerShell" (2023-11-01 still says "PowerShell72"). Without
+  # this, every plan shows "PowerShell" -> "PowerShell72" and REPLACES the runbook, and
+  # deleting a runbook silently deletes its job schedules (seen 2026-12-19). The type
+  # is still set on create.
+  lifecycle {
+    ignore_changes = [runbook_type]
+  }
+
   depends_on = [azurerm_automation_module.az_aks]
 }
 
@@ -115,6 +124,12 @@ resource "azurerm_automation_job_schedule" "scale_up" {
     clustername    = var.aks_cluster_name
     action         = "Start"
   }, local.nodepools_param)
+
+  # Azure deletes a runbook's job schedules when the runbook is deleted, but Terraform
+  # does not know that: recreate the link whenever the runbook is replaced or changed.
+  lifecycle {
+    replace_triggered_by = [azurerm_automation_runbook.scaler]
+  }
 }
 
 # ---------------- Scale DOWN (night) ----------------
@@ -146,4 +161,10 @@ resource "azurerm_automation_job_schedule" "scale_down" {
     clustername    = var.aks_cluster_name
     action         = "Stop"
   }, local.nodepools_param)
+
+  # Azure deletes a runbook's job schedules when the runbook is deleted, but Terraform
+  # does not know that: recreate the link whenever the runbook is replaced or changed.
+  lifecycle {
+    replace_triggered_by = [azurerm_automation_runbook.scaler]
+  }
 }

@@ -20,10 +20,11 @@
     deallocates the VMs (seen 2026-12-19: a stop with Elasticsearch PDBs in place
     hung on "Eviction blocked by Too Many Requests"). Keep blocking PDBs out.
 
-    A pool with the cluster autoscaler on (mainpool) has to be stopped with the
-    autoscaler off. The runbook records min-max in the pool tag
-    "schedule-autoscale", turns the autoscaler off, stops the pool, and in the
-    morning starts it and restores the autoscaler from the tag.
+    A pool with the cluster autoscaler on (mainpool) is stopped in a single write
+    with the autoscaler left on; AKS stops the pool's autoscaler with the pool and
+    restarts it on start. Only if AKS refuses that does the runbook fall back to
+    recording min-max in the pool tag "schedule-autoscale", turning the
+    autoscaler off and then stopping; the morning start restores it from the tag.
 
     WHY NOT SCALE TO 0
     ------------------
@@ -185,6 +186,25 @@ function Stop-Pool([string]$Name) {
     if ($p.mode -eq "System") { throw "Agent pool '$Name' is a System pool; System pools cannot be stopped. Remove it from the schedule." }
     if ($p.powerState.code -eq "Stopped") { Write-Output "  $($Name): already Stopped."; return }
 
+    # Stop in ONE write with the autoscaler left on: AKS stops the pool's cluster
+    # autoscaler together with the pool and restarts it on start. A separate
+    # "autoscaler off" write first is racy: it sends back the count read a moment
+    # earlier, and if the autoscaler removed a node in between, AKS re-creates one
+    # to match that stale count -- a node that joins after the stop has listed its
+    # nodes and so keeps running all night (unified-dev job a03e73e8, 2026-12-20).
+    # The old two-step path below is only a fallback if AKS refuses this.
+    if ($p.enableAutoScaling) {
+        try {
+            Set-Pool $Name { param($x) Set-Prop $x "powerState" ([pscustomobject]@{ code = "Stopped" }) } "stop (autoscaler stops with the pool)"
+            return
+        }
+        catch {
+            # Match Azure's response text only (after "HTTP <code>"), not our own label.
+            if ($_.Exception.Message -notmatch "HTTP \d+ .*(?i)autoscal") { throw }
+            Write-Output "  $($Name): AKS refused to stop with the autoscaler on; falling back to autoscaler off + stop."
+        }
+    }
+
     $autoscalerTurnedOff = $false
     if ($p.enableAutoScaling) {
         $range = "$($p.minCount)-$($p.maxCount)"
@@ -220,6 +240,8 @@ function Start-Pool([string]$Name) {
     else {
         Write-Output "  $($Name): already Running."
     }
+    # Only does something if the pool was stopped by the fallback path (or by the
+    # older runbook), which left the autoscaler off with min-max in the tag.
     Restore-Autoscaler $Name
 }
 

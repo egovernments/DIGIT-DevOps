@@ -66,6 +66,13 @@ resource "azurerm_automation_module" "az_aks" {
   depends_on = [azurerm_automation_module.az_accounts]
 }
 
+# Hash of the runbook script. A content change REPLACES the runbook instead of
+# updating it in place, because in-place updates always fail with azurerm 5.x (see
+# the lifecycle note on the runbook).
+resource "terraform_data" "runbook_content" {
+  input = filesha256("${path.module}/runbook.ps1")
+}
+
 resource "azurerm_automation_runbook" "scaler" {
   name                    = "${var.environment}-nodepool-scaler"
   location                = var.location
@@ -79,12 +86,17 @@ resource "azurerm_automation_runbook" "scaler" {
   content = file("${path.module}/runbook.ps1")
 
   # azurerm 5.x reads runbooks with API 2024-10-23, which reports a PowerShell 7.2
-  # runbook as runbookType "PowerShell" (2023-11-01 still says "PowerShell72"). Without
-  # this, every plan shows "PowerShell" -> "PowerShell72" and REPLACES the runbook, and
-  # deleting a runbook silently deletes its job schedules (seen 2026-12-19). The type
-  # is still set on create.
+  # runbook as runbookType "PowerShell" (2023-11-01 still says "PowerShell72").
+  # - Not ignoring runbook_type: every plan wants "PowerShell" -> "PowerShell72" and
+  #   replaces the runbook (2026-12-19).
+  # - Ignoring it: an in-place update then sends the read-back "PowerShell" and Azure
+  #   rejects it with "Runbook Type cannot be modified" (2026-12-20).
+  # So never update in place: ignore runbook_type AND content, and replace the
+  # runbook when the script changes (create sends PowerShell72 from config). The job
+  # schedules below are re-created with it (replace_triggered_by).
   lifecycle {
-    ignore_changes = [runbook_type]
+    ignore_changes       = [runbook_type, content]
+    replace_triggered_by = [terraform_data.runbook_content]
   }
 
   depends_on = [azurerm_automation_module.az_aks]

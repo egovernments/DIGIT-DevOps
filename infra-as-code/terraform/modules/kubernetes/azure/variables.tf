@@ -11,14 +11,10 @@ variable "system_vm_size" {}
 variable "system_min_count" {}
 variable "system_max_count" {}
 
-# Main User node pool that runs workloads (scaled 0 <-> desired by the schedule)
+# Main User node pool that runs all workloads, autoscaled min..max (stopped at night by the schedule)
 variable "main_vm_size" {}
-variable "main_node_count" {}
-
-# securitypool for the Deepfence ThreatMapper vulnerability dashboard. Created only when
-# security_node_count > 0.
-variable "security_vm_size" {}
-variable "security_node_count" {}
+variable "main_min_count" {}
+variable "main_max_count" {}
 
 # Scale-from-zero pool for the ARC runner pods. Created only when runners_max_count > 0.
 variable "runners_vm_size" {}

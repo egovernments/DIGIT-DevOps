@@ -108,26 +108,24 @@ module "kubernetes" {
   system_min_count = var.system_min_count
   system_max_count = var.system_max_count
 
-  # Main User pool that runs workloads; stopped at night by the schedule
-  main_vm_size    = var.main_vm_size
-  main_node_count = var.node_count
+  # The only workload pool (DIGIT, backbone, Argo CD, ThreatMapper), autoscaled;
+  # stopped at night by the schedule
+  main_vm_size   = var.main_vm_size
+  main_min_count = var.main_min_count
+  main_max_count = var.main_max_count
 
   # ARC runner pods only, autoscaled 0..max, tainted dedicated=ci-runners:NoSchedule
   runners_vm_size         = var.runners_vm_size
   runners_max_count       = var.runners_max_count
   runners_os_disk_size_gb = var.runners_os_disk_size_gb
-
-  # Dedicated security pool for the vulnerability dashboards, tainted dedicated=security:NoSchedule
-  security_vm_size    = var.security_vm_size
-  security_node_count = var.security_node_count
 }
 
 # Optional: Azure Automation + runbook + schedules that stop the workload node
-# pools at night and start them in the morning, leaving the cluster, the System
-# pool (Kargo, ingress-nginx, ARC controller) and the runners pool up 24/7.
-# Pools are STOPPED (VMs deallocated), never drained/scaled to 0: draining evicts
-# pods, and eviction can never satisfy the Elasticsearch PDBs (3 masters,
-# maxUnavailable 1), which is what broke the nightly job on 2026-08-21.
+# pool at night and start it in the morning, leaving the cluster, the System
+# pool (Kargo, ingress-nginx, ARC controller, security-dashboard) and the runners
+# pool up 24/7. A pool stop cordons and DRAINS the nodes (respecting PDBs) before
+# deallocating them, so unified-dev runs without workload PDBs (Elasticsearch,
+# ClickHouse, CNPG Postgres): a PDB there blocks the stop (2026-12-19).
 # Set scheduled_node_pools = [] to go back to whole-cluster stop/start.
 # Created only when var.scheduling = true.
 module "scheduling" {
@@ -144,7 +142,7 @@ module "scheduling" {
   node_pool_names  = var.scheduled_node_pools
   aks_subnet_id    = azurerm_subnet.aks.id
 
-  desired_count       = var.node_count
+  desired_count       = var.main_min_count
   scale_up_time       = var.scale_up_time
   scale_down_time     = var.scale_down_time
   schedule_timezone   = var.schedule_timezone

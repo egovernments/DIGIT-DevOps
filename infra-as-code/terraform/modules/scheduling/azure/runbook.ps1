@@ -20,11 +20,13 @@
     deallocates the VMs (seen 2026-12-19: a stop with Elasticsearch PDBs in place
     hung on "Eviction blocked by Too Many Requests"). Keep blocking PDBs out.
 
-    A pool with the cluster autoscaler on (mainpool) is stopped in a single write
-    with the autoscaler left on; AKS stops the pool's autoscaler with the pool and
-    restarts it on start. Only if AKS refuses that does the runbook fall back to
-    recording min-max in the pool tag "schedule-autoscale", turning the
-    autoscaler off and then stopping; the morning start restores it from the tag.
+    A pool with the cluster autoscaler on (mainpool) is stopped with the
+    autoscaler OFF: the runbook records min-max in the pool tag
+    "schedule-autoscale", turns the autoscaler off, waits 120 s, then
+    stops; the morning start restores the autoscaler from the tag. (AKS does not
+    stop the autoscaler before draining, so leaving it on lets it add nodes
+    mid-stop that the stop never removes.) A stop that leaves VMs behind (count
+    > 0 afterwards) fails the job.
 
     WHY NOT SCALE TO 0
     ------------------
@@ -69,6 +71,8 @@ $ConfirmPreference = "None"
 $ApiVersion = "2024-09-01"
 $AutoscaleTag = "schedule-autoscale"
 $PoolTimeoutMinutes = 30
+# Pause between turning the autoscaler off and stopping (see Stop-Pool).
+$SettleSeconds = 120
 
 Write-Output "Connecting with managed identity..."
 Disable-AzContextAutosave -Scope Process | Out-Null
@@ -186,25 +190,16 @@ function Stop-Pool([string]$Name) {
     if ($p.mode -eq "System") { throw "Agent pool '$Name' is a System pool; System pools cannot be stopped. Remove it from the schedule." }
     if ($p.powerState.code -eq "Stopped") { Write-Output "  $($Name): already Stopped."; return }
 
-    # Stop in ONE write with the autoscaler left on: AKS stops the pool's cluster
-    # autoscaler together with the pool and restarts it on start. A separate
-    # "autoscaler off" write first is racy: it sends back the count read a moment
-    # earlier, and if the autoscaler removed a node in between, AKS re-creates one
-    # to match that stale count -- a node that joins after the stop has listed its
-    # nodes and so keeps running all night (unified-dev job a03e73e8, 2026-12-20).
-    # The old two-step path below is only a fallback if AKS refuses this.
-    if ($p.enableAutoScaling) {
-        try {
-            Set-Pool $Name { param($x) Set-Prop $x "powerState" ([pscustomobject]@{ code = "Stopped" }) } "stop (autoscaler stops with the pool)"
-            return
-        }
-        catch {
-            # Match Azure's response text only (after "HTTP <code>"), not our own label.
-            if ($_.Exception.Message -notmatch "HTTP \d+ .*(?i)autoscal") { throw }
-            Write-Output "  $($Name): AKS refused to stop with the autoscaler on; falling back to autoscaler off + stop."
-        }
-    }
-
+    # A pool stop cordons + drains the nodes it lists when it starts, then removes
+    # them. Any node that joins after that listing survives the stop and keeps
+    # running all night. Two ways that happened on unified-dev (2026-12-20):
+    #  - autoscaler left ON during the stop (job 57893c6a): the drained pods went
+    #    Pending and the cluster autoscaler scaled the pool 12 -> 16 mid-drain;
+    #    4 VMs survived. AKS does not stop the autoscaler before draining.
+    #  - autoscaler turned off immediately before the stop (job a03e73e8): that
+    #    write sent back a count the autoscaler had just lowered, AKS re-created a
+    #    node to match it, and the node registered after the stop's listing.
+    # So: autoscaler off first, then wait for any such node to register, then stop.
     $autoscalerTurnedOff = $false
     if ($p.enableAutoScaling) {
         $range = "$($p.minCount)-$($p.maxCount)"
@@ -217,9 +212,11 @@ function Stop-Pool([string]$Name) {
             Set-Prop $x "maxCount" $null
         } "autoscaler off (saved min-max $range)"
         $autoscalerTurnedOff = $true
+        Write-Output "  $($Name): waiting $SettleSeconds s so any node AKS adds to match the count registers before the stop lists the nodes..."
+        Start-Sleep -Seconds $SettleSeconds
     }
     try {
-        Set-Pool $Name { param($x) Set-Prop $x "powerState" ([pscustomobject]@{ code = "Stopped" }) } "stop (deallocate VMs)"
+        Set-Pool $Name { param($x) Set-Prop $x "powerState" ([pscustomobject]@{ code = "Stopped" }) } "stop (drain, then remove the VMs)"
     }
     catch {
         # The pool is still running (e.g. AKS refused the stop with UnsatisfiablePDB):
@@ -229,6 +226,15 @@ function Stop-Pool([string]$Name) {
             catch { Write-Error -ErrorAction Continue "  $($Name): could not restore the autoscaler: $($_.Exception.Message)" }
         }
         throw
+    }
+
+    # In both runs above the pool's count after the stop equalled the number of
+    # leftover VMs (1 and 4), so count > 0 is taken as "VMs survived the stop" and
+    # fails the job loudly instead of letting them run unnoticed all night.
+    # (Expected 0 after a clean stop -- confirm on the first supervised run.)
+    $after = (Get-Pool $Name).properties
+    if ([int]$after.count -gt 0) {
+        throw "Agent pool '$Name' is Stopped but still reports count=$($after.count): VMs that joined during the stop are still running. Run Start, then Stop again."
     }
 }
 
@@ -240,8 +246,7 @@ function Start-Pool([string]$Name) {
     else {
         Write-Output "  $($Name): already Running."
     }
-    # Only does something if the pool was stopped by the fallback path (or by the
-    # older runbook), which left the autoscaler off with min-max in the tag.
+    # Stop left the autoscaler off with min-max in the tag: turn it back on.
     Restore-Autoscaler $Name
 }
 

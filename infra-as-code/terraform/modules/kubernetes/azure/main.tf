@@ -86,8 +86,8 @@ resource "azurerm_kubernetes_cluster_node_pool" "main" {
   min_count                   = var.main_min_count
   max_count                   = var.main_max_count
   node_count                  = var.main_min_count
-  max_pods                    = 100
-  vnet_subnet_id              = var.vnet_subnet_id
+  max_pods                    = var.main_max_pods
+  vnet_subnet_id              = var.main_vnet_subnet_id
   os_disk_size_gb             = var.os_disk_size_gb
   orchestrator_version        = var.kubernetes_version
 

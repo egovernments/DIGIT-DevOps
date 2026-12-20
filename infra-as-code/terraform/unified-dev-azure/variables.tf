@@ -135,6 +135,16 @@ variable "main_vm_size" {
   default     = "Standard_D4as_v5" # 4 vCPU, 16 GiB (AMD EPYC)
 }
 
+variable "main_max_pods" {
+  description = "max_pods for mainpool. Classic Azure CNI reserves max_pods + 1 subnet IPs per node, so keep it near real density (~22 pods/node on 2026-12-20). Changing it rotates the pool."
+  default     = 50
+}
+
+variable "aks_main_address_prefixes" {
+  description = "Address prefix of the mainpool subnet (inside vnet_address_space, clear of the aks and postgres subnets)"
+  default     = ["10.0.16.0/20"]
+}
+
 variable "main_min_count" {
   description = "Cluster-autoscaler minimum for the main pool. Pods request ~34 vCPU / ~143 GiB (2026-12-20); a D4as_v5 has ~13.5 GiB allocatable, so the pool settles around 12-13 nodes."
   default     = 10

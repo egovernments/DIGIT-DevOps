@@ -128,6 +128,8 @@ Key outputs include:
 
 `mainpoolv5` and `securitypool` were folded into `mainpool` on 2026-12-20.
 
+Subnets: the cluster uses classic Azure CNI (each node reserves `max_pods + 1` IPs, sized by a pool's max count + surge). `systempool` and `runners` stay in the `/21` `aks` subnet; `mainpool` runs in its own `/20` `aks-main` subnet with `max_pods = 50`, because the `/21` was over-committed and refused new pools (`InsufficientSubnetSize`). Both subnets use the NAT gateway.
+
 The Automation runbook (`modules/scheduling/azure/runbook.ps1`) stops and starts the pools in `scheduled_node_pools`. **A pool stop cordons and drains the nodes (respecting PodDisruptionBudgets) before it deallocates them**, and AKS refuses the stop outright while any PDB has `maxUnavailable: 0` (`UnsatisfiablePDB`). unified-dev therefore runs without workload PDBs (Elasticsearch, ClickHouse operator, CNPG Postgres, Vault); do not add one back. For an autoscaled pool the runbook saves min–max in the pool tag `schedule-autoscale`, turns the autoscaler off, stops the pool, and restores the autoscaler after the morning start (or straight away if the stop fails). `scheduled_node_pools = []` brings back whole-cluster stop/start.
 
 Kargo promotions into unified-dev itself (stages with `argocd-update` or the `deploy-state-check` verification) need Argo CD and the workloads, so they only complete in the day window.

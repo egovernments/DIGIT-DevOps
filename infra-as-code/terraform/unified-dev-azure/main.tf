@@ -33,6 +33,24 @@ resource "azurerm_role_assignment" "aks_subnet_network_contributor" {
   scope                = azurerm_subnet.aks.id
 }
 
+# Subnet for mainpool only. The cluster uses classic Azure CNI, so every node
+# reserves max_pods + 1 IPs, and AKS sizes a pool's reservation by its MAX node
+# count + surge. The /21 aks subnet (2043 IPs) was already over-committed (2376
+# reserved), so no new pool could be created there (InsufficientSubnetSize,
+# 2026-12-20). A /20 holds mainpool at 16 nodes x 51 IPs twice over (rotation).
+resource "azurerm_subnet" "aks_main" {
+  name                 = "${var.resource_group}-aks-main-subnet"
+  resource_group_name  = var.resource_group
+  virtual_network_name = azurerm_virtual_network.vnet.name
+  address_prefixes     = var.aks_main_address_prefixes
+}
+
+resource "azurerm_role_assignment" "aks_main_subnet_network_contributor" {
+  principal_id         = module.kubernetes.aks_principal_id
+  role_definition_name = "Network Contributor"
+  scope                = azurerm_subnet.aks_main.id
+}
+
 resource "azurerm_subnet" "postgres" {
   name                 = "${var.resource_group}-postgres-subnet"
   resource_group_name  = var.resource_group
@@ -80,6 +98,11 @@ resource "azurerm_subnet_nat_gateway_association" "nat_private" {
   nat_gateway_id = azurerm_nat_gateway.nat.id
 }
 
+resource "azurerm_subnet_nat_gateway_association" "nat_aks_main" {
+  subnet_id      = azurerm_subnet.aks_main.id
+  nat_gateway_id = azurerm_nat_gateway.nat.id
+}
+
 resource "azurerm_private_dns_zone_virtual_network_link" "db_net_link" {
   name                = "${var.environment}VnetZone.com"
   private_dns_zone_id = azurerm_private_dns_zone.db.id
@@ -110,9 +133,11 @@ module "kubernetes" {
 
   # The only workload pool (DIGIT, backbone, Argo CD, ThreatMapper), autoscaled;
   # stopped at night by the schedule
-  main_vm_size   = var.main_vm_size
-  main_min_count = var.main_min_count
-  main_max_count = var.main_max_count
+  main_vm_size        = var.main_vm_size
+  main_min_count      = var.main_min_count
+  main_max_count      = var.main_max_count
+  main_max_pods       = var.main_max_pods
+  main_vnet_subnet_id = azurerm_subnet.aks_main.id
 
   # ARC runner pods only, autoscaled 0..max, tainted dedicated=ci-runners:NoSchedule
   runners_vm_size         = var.runners_vm_size
@@ -140,7 +165,9 @@ module "scheduling" {
   aks_cluster_id   = module.kubernetes.aks_cluster_id
   aks_cluster_name = module.kubernetes.aks_cluster_name
   node_pool_names  = var.scheduled_node_pools
-  aks_subnet_id    = azurerm_subnet.aks.id
+  # The runbook only writes mainpool, and agent-pool writes re-check subnets/join
+  # on that pool's subnet.
+  aks_subnet_id = azurerm_subnet.aks_main.id
 
   desired_count       = var.main_min_count
   scale_up_time       = var.scale_up_time

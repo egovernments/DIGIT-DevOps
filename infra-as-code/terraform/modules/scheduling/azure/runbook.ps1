@@ -8,30 +8,28 @@
       - night:   Action = Stop
       - morning: Action = Start
 
-    NODE-POOL MODE (NodePools = "mainpool,mainpoolv5,securitypool")
-    ----------------------------------------------------------------
+    NODE-POOL MODE (NodePools = "mainpool")
+    ---------------------------------------
     Only the listed pools are stopped. The control plane, the System pool
     (kube-system + Kargo, ingress-nginx, ARC controller/listeners) and the ARC
     runners pool keep running, so Kargo and GitHub Actions work 24/7.
 
-    A pool is STOPPED -- its VMs are deallocated, as with a cluster stop -- by
-    PUTting the agent pool back with properties.powerState.code = "Stopped"
-    (what `az aks nodepool stop` does). It is never scaled or drained to 0.
+    A pool is STOPPED by PUTting the agent pool back with
+    properties.powerState.code = "Stopped" (what `az aks nodepool stop` does).
+    AKS then CORDONS AND DRAINS every node, respecting PodDisruptionBudgets, and
+    deallocates the VMs (seen 2026-12-19: a stop with Elasticsearch PDBs in place
+    hung on "Eviction blocked by Too Many Requests"). Keep blocking PDBs out.
 
-    A pool with the cluster autoscaler on (mainpoolv5) has to be stopped with the
+    A pool with the cluster autoscaler on (mainpool) has to be stopped with the
     autoscaler off. The runbook records min-max in the pool tag
     "schedule-autoscale", turns the autoscaler off, stops the pool, and in the
     morning starts it and restores the autoscaler from the tag.
 
-    WHY NOT DRAIN / SCALE TO 0
-    --------------------------
-    The original runbook called Update-AzAksNodePool -NodeCount 0, which cordons
-    and drains every node. Draining evicts pods, and eviction is refused when it
-    would violate a PodDisruptionBudget. backbone has elasticsearch-master-pdb and
-    elasticsearch-data-pdb (maxUnavailable=1 over 3 replicas). The second master
-    eviction in a pass fails with 429, which killed the 2026-08-21T15:30 job.
-    Stopping deallocates the VMs instead; managed disks, PVCs and cluster state
-    are preserved and a started pool comes back at its previous node count.
+    WHY NOT SCALE TO 0
+    ------------------
+    The original runbook called Update-AzAksNodePool -NodeCount 0, which deletes
+    the nodes; a stopped pool keeps its VMs (deallocated) and comes back at its
+    previous node count. Managed disks, PVCs and cluster state are preserved.
 
     PDB PRE-CHECK: AKS refuses a pool stop with HTTP 400 UnsatisfiablePDB while
     ANY PodDisruptionBudget in the cluster has maxUnavailable: 0 (seen

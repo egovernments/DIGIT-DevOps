@@ -131,13 +131,18 @@ variable "system_max_count" {
 }
 
 variable "main_vm_size" {
-  description = "VM size for the main User node pool that runs workloads. Changing it rotates the pool through tempmainpool and drains all its nodes (Elasticsearch PDBs pace it), so only change it in a planned window. Standard_D4as_v5 (AMD) is the same 4 vCPU / 16 GiB at a lower price."
-  default     = "Standard_D4s_v3" # 4 vCPU, 16 GiB (live)
+  description = "VM size for the main User node pool (the only workload pool). Changing it rotates the pool through tempmainpool and drains every node, so only change it in a planned window."
+  default     = "Standard_D4as_v5" # 4 vCPU, 16 GiB (AMD EPYC)
 }
 
-variable "node_count" {
-  description = "Desired number of nodes in the main User node pool"
-  default     = 8
+variable "main_min_count" {
+  description = "Cluster-autoscaler minimum for the main pool. Pods request ~34 vCPU / ~143 GiB (2026-12-20); a D4as_v5 has ~13.5 GiB allocatable, so the pool settles around 12-13 nodes."
+  default     = 10
+}
+
+variable "main_max_count" {
+  description = "Cluster-autoscaler maximum for the main pool. Bounded by the regional Standard DASv5 vCPU quota, shared with the runners pool (4 x D4as_v5) and other clusters in the subscription."
+  default     = 16
 }
 
 variable "runners_vm_size" {
@@ -153,16 +158,6 @@ variable "runners_max_count" {
 variable "runners_os_disk_size_gb" {
   description = "OS disk size (GB) of runner nodes; dind image layers and build contexts live here"
   default     = 128
-}
-
-variable "security_vm_size" {
-  description = "VM size for the dedicated security pool (Deepfence ThreatMapper + security-dashboard): 4 vCPU / 16 GiB"
-  default     = "Standard_D4as_v5"
-}
-
-variable "security_node_count" {
-  description = "Number of nodes in the dedicated security pool. 0 disables the pool entirely."
-  default     = 1
 }
 
 variable "os_disk_size_gb" {
@@ -189,7 +184,7 @@ variable "db_backup_retention_days" {
 variable "scheduled_node_pools" {
   description = "User node pools the schedule stops at night and starts in the morning. The System and runners pools stay up 24/7. Empty list = stop/start the whole cluster instead."
   type        = list(string)
-  default     = ["mainpool", "mainpoolv5", "securitypool"]
+  default     = ["mainpool"]
 }
 
 variable "scheduling" {

@@ -70,19 +70,22 @@ resource "azurerm_kubernetes_cluster" "aks" {
   }
 }
 
-# Main USER node pool (4 vCPU / 16 GiB by default) that runs the DIGIT workloads.
-# The scheduling runbook stops this pool at night and starts it in the morning.
-# It MUST be a User pool (System pools cannot be stopped).
+# Main USER node pool (4 vCPU / 16 GiB by default) that runs ALL the DIGIT
+# workloads (the only workload pool), autoscaled min..max. The scheduling runbook
+# stops this pool at night and starts it in the morning. It MUST be a User pool
+# (System pools cannot be stopped).
 resource "azurerm_kubernetes_cluster_node_pool" "main" {
   name                  = "mainpool"
   kubernetes_cluster_id = azurerm_kubernetes_cluster.aks.id
   mode                  = "User"
   vm_size               = var.main_vm_size
   # A vm_size change rotates the pool through a temporary pool instead of failing.
-  # The rotation drains mainpool, which hosts Elasticsearch pods: their PDBs
-  # (maxUnavailable 1) pace it, so apply a size change in a watched window.
+  # The rotation drains every node, so apply a size change in a watched window.
   temporary_name_for_rotation = "tempmainpool"
-  node_count                  = var.main_node_count
+  auto_scaling_enabled        = true
+  min_count                   = var.main_min_count
+  max_count                   = var.main_max_count
+  node_count                  = var.main_min_count
   max_pods                    = 100
   vnet_subnet_id              = var.vnet_subnet_id
   os_disk_size_gb             = var.os_disk_size_gb
@@ -93,42 +96,9 @@ resource "azurerm_kubernetes_cluster_node_pool" "main" {
     max_surge = "10%"
   }
 
-  # The scheduling runbook changes node_count out-of-band (0 at night / desired in
-  # the morning), so ignore it here to stop Terraform fighting the schedule.
+  # The cluster autoscaler owns node_count; ignore it so Terraform does not fight it.
   lifecycle {
     ignore_changes = [node_count]
-  }
-
-  tags = {
-    Environment = var.environment
-  }
-}
-
-# Dedicated security pool for the vulnerability dashboards (Deepfence
-# ThreatMapper), tainted dedicated=security:NoSchedule. Created only when
-# security_node_count > 0.
-resource "azurerm_kubernetes_cluster_node_pool" "security" {
-  count                 = var.security_node_count > 0 ? 1 : 0
-  name                  = "securitypool"
-  kubernetes_cluster_id = azurerm_kubernetes_cluster.aks.id
-  mode                  = "User"
-  vm_size               = var.security_vm_size
-  node_count            = var.security_node_count
-  max_pods              = 100
-  vnet_subnet_id        = var.vnet_subnet_id
-  os_disk_size_gb       = var.os_disk_size_gb
-  orchestrator_version  = var.kubernetes_version
-
-  node_labels = {
-    dedicated = "security"
-  }
-
-  node_taints = [
-    "dedicated=security:NoSchedule",
-  ]
-
-  upgrade_settings {
-    max_surge = "10%"
   }
 
   tags = {

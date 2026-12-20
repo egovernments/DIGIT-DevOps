@@ -15,6 +15,9 @@ variable "system_max_count" {}
 variable "main_vm_size" {}
 variable "main_min_count" {}
 variable "main_max_count" {}
+variable "main_max_pods" {}
+# Subnet for mainpool; the System and runners pools stay in var.vnet_subnet_id.
+variable "main_vnet_subnet_id" {}
 
 # Scale-from-zero pool for the ARC runner pods. Created only when runners_max_count > 0.
 variable "runners_vm_size" {}

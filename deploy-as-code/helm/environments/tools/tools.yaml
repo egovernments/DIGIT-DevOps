@@ -1,14 +1,37 @@
-# tools (unified-dev) env values for the `tools` Kargo project.
+# tools (unified-dev) env values. Read by two Applications:
 #
-# Consumed by the kargo-managed ROOT ApplicationSet: it installs chart `saarthi`
-# at saarthi.chart-version and passes the saarthi: section (minus chart-version)
-# AS the chart's root values. Only overrides to the published chart defaults
-# belong here -- namespace (tools), serviceAccount (saarthi) and image.repository
-# already come from the chart.
+#   * cluster-configs-tools  -> global + cluster-configs: creates and Kargo-labels
+#     the `tools` namespace and (with tools-secrets.yaml) renders the saarthi-slack
+#     Secret into it.
+#   * kargo-managed ROOT ApplicationSet -> the saarthi: section (minus
+#     chart-version) becomes chart `saarthi`'s root values.
 #
 # image.tag and chart-version are SEEDED so Kargo's default `update` write
 # (yaml-update replaces existing keys only) can bump them on each auto-promotion.
 # Their values below are the current baseline; Kargo overwrites them.
+
+# Saarthi has no ingress (Slack Socket Mode, outbound only); domain is cosmetic.
+global:
+  domain: unified-dev.digit.org
+  setup: fullsetup
+
+cluster-configs:
+  ## `tools` is NOT in cluster-configs-unified-dev's namespaces list, so this is
+  ## the only Application that creates it -- no SharedResourceWarning. Labeled so
+  ## Kargo adopts it for the `tools` project (pipeline + workload co-located).
+  namespaces:
+    create: true
+    values: [ tools ]
+    labels:
+      tools:
+        kargo.akuity.io/project: "true"
+  ## Only cluster-configs-unified-dev owns the cluster-wide singletons
+  ## (digit-admin/digit-user ClusterRoles and the shared root-ingress). Saarthi
+  ## needs neither (no ingress), so both are off here.
+  cluster-roles:
+    enabled: false
+  root-ingress: null
+
 saarthi:
   # chart (Freight) -- Kargo updates on a new published chart version
   chart-version: 1.0.1

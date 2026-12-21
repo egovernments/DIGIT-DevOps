@@ -47,6 +47,24 @@ variable "key_vault_name" {
   default     = "devops-automation-kv"
 }
 
+variable "aks_oidc_issuer_url" {
+  description = "OIDC issuer URL of the AKS cluster that runs Saarthi (unified-dev), for the workload-identity federated credential."
+  type        = string
+  default     = "https://centralindia.oic.prod-aks.azure.com/593ce202-d1a9-4760-ba26-ae35417c00cb/66618056-d706-4e51-9a6f-dacdcd563292/"
+}
+
+variable "saarthi_namespace" {
+  description = "Kubernetes namespace of the Saarthi pod's ServiceAccount."
+  type        = string
+  default     = "saarthi"
+}
+
+variable "saarthi_service_account" {
+  description = "Kubernetes ServiceAccount name the Saarthi pod runs as."
+  type        = string
+  default     = "saarthi"
+}
+
 variable "tags" {
   type = map(string)
   default = {

@@ -18,3 +18,8 @@ output "key_vault_name" {
 output "scaler_accounts" {
   value = { for k, a in data.azurerm_automation_account.scaler : k => a.id }
 }
+
+output "saarthi_identity_client_id" {
+  description = "UAMI client-id for the Saarthi pod ServiceAccount annotation (chart value workloadIdentity.clientId)."
+  value       = azurerm_user_assigned_identity.saarthi.client_id
+}

@@ -492,7 +492,7 @@ analyticsStackSecretRevision: 1
 ## sdip-clickhouse-setup creates SDIP's databases, read-only users, settings
 ## profiles and functions on it. SQL Server and Oracle are Trino sources, Trino
 ## reads all three, and sdip-analytics (Lenspack) reads ClickHouse. All
-## ClusterIP, no Ingress.
+## ClusterIP; only Trino has an Ingress (trino.unified-dev.digit.org).
 ## Nothing in SDIP calls these services yet (no backend settings, and the UI's
 ## AI Analytics tab exists only in the Vite dev server). Trino requires a
 ## password and is read-only; the cluster does not enforce NetworkPolicy.
@@ -534,6 +534,15 @@ sdip-trino:
   image:
     repository: trinodb/trino
     tag: "484"
+  # For the SDIP team's SQL clients (DBeaver/DataGrip/Trino CLI): sign in as
+  # user sdip with trinoPassword. Read-only on every catalog (rules.json).
+  # HTTP-01 certificate; the host resolves via the *.unified-dev wildcard.
+  ingress:
+    enabled: true
+    className: nginx
+    host: trino.unified-dev.digit.org
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
 
 sdip-analytics:
   # Built from Phase-2/lenspack by the SDIP build pipeline (image-name

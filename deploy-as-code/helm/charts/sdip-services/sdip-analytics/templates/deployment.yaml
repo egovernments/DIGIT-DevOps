@@ -1,6 +1,8 @@
 {{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
 {{- if ne (toString $cfg.image.tag) "unconfigured" }}
 {{- $llm := include "sdip-analytics.chatProvider" $cfg | fromJson }}
+{{- /* The Trino account is sdip-trino's analyticsUser: one value for both charts. */}}
+{{- $trinoUser := (index .Values "sdip-trino" | default dict).analyticsUser | default "sdip-analytics" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -23,7 +25,7 @@ spec:
         app.kubernetes.io/name: {{ .Chart.Name }}
         app.kubernetes.io/instance: {{ .Release.Name }}
       annotations:
-        checksum/config: {{ $cfg.config | sha256sum }}
+        checksum/config: {{ include "sdip-analytics.lenspackYaml" $cfg | sha256sum }}
         # Lenspack reads the LLM key file once at start-up; change this (or
         # restart) after rotating LLM_API_KEY.
         checksum/chat: {{ toJson $llm | sha256sum }}
@@ -46,10 +48,21 @@ spec:
           imagePullPolicy: {{ $cfg.image.pullPolicy }}
           args: ["serve", "--config", "/config/lenspack.yaml", "--port", "{{ $cfg.httpPort }}"]
           env:
-            - name: CLICKHOUSE_URL
-              valueFrom: { secretKeyRef: { name: {{ $cfg.secret }}, key: LENSPACK_CLICKHOUSE_URL } }
+            # Every query goes through Trino; the password is read from the
+            # mounted file, never put in the URL.
+            - name: TRINO_URL
+              value: {{ printf "trino://%s@%s:%v/%s/%s?secure=true&password_file=/trino/password" (urlquery $trinoUser) $cfg.trino.host $cfg.trino.port (urlquery $cfg.trino.catalog) (urlquery $cfg.trino.schema) | quote }}
+            - name: NODE_EXTRA_CA_CERTS
+              value: /trino-ca/ca.crt
+            {{- if eq ($cfg.signIn.mode | default "password") "sdip" }}
+            # Lenspack trusts the user and roles headers only with this secret,
+            # which the ingress adds from sdip-backend's answer (templates/ingress.yaml).
+            - name: LENSPACK_PROXY_SECRET
+              valueFrom: { secretKeyRef: { name: {{ $cfg.secret }}, key: LENSPACK_PROXY_SECRET } }
+            {{- else }}
             - name: LENSPACK_ADMIN_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $cfg.secret }}, key: LENSPACK_ADMIN_PASSWORD } }
+            {{- end }}
             {{- if $llm }}
             # The chat (LLM query builder). The key is not in here: apiKeyFile
             # points at /llm/api-key, mounted from the Secret's LLM_API_KEY.
@@ -72,6 +85,8 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /config, readOnly: true }
             - { name: data, mountPath: /data }
+            - { name: trino-password, mountPath: /trino, readOnly: true }
+            - { name: trino-ca, mountPath: /trino-ca, readOnly: true }
             {{- if $llm.apiKeyFile }}
             - { name: llm-key, mountPath: /llm, readOnly: true }
             {{- end }}
@@ -84,6 +99,18 @@ spec:
           configMap: { name: {{ .Release.Name }}-config }
         - name: data
           persistentVolumeClaim: { claimName: {{ .Release.Name }}-data }
+        - name: trino-password
+          secret:
+            secretName: {{ $cfg.secret }}
+            defaultMode: 0400
+            items:
+              - { key: TRINO_ANALYTICS_PASSWORD, path: password }
+        # Only the CA certificate, not the server's key.
+        - name: trino-ca
+          secret:
+            secretName: {{ $cfg.trino.caSecret }}
+            items:
+              - { key: ca.crt, path: ca.crt }
         {{- if $llm.apiKeyFile }}
         # Not optional: without LLM_API_KEY in the Secret the pod does not
         # start (FailedMount) rather than running a chat that cannot sign in.

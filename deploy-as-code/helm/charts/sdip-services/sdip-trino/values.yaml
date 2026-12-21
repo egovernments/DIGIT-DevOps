@@ -8,20 +8,27 @@ imagePullSecrets: []
 # From the Secret rendered by cluster-configs: TRINO_PASSWORD (the sign-in
 # for trinoUser), TRINO_KEYSTORE_PASSWORD (the HTTPS keystore's, also used by
 # cert-manager in templates/certificates.yaml) and the catalog credentials CLICKHOUSE_READ_USER_PASSWORD,
-# MSSQL_SA_PASSWORD and ORACLE_APP_USER_PASSWORD, which the catalogs in
+# MSSQL_SA_PASSWORD, ORACLE_APP_USER_PASSWORD and POSTGRES_READ_USER_PASSWORD, which the catalogs in
 # files/catalog read as ${ENV:...}.
 #
-# Access: every client signs in as trinoUser over HTTPS on 8443 and verifies
+# Access: people sign in as trinoUser, sdip-analytics as analyticsUser, over HTTPS on 8443, and verify
 # Trino's certificate with ca.crt from the Secret sdip-trino-tls (cert-manager,
 # see tls below); Trino ignores passwords on plain HTTP. files/etc/rules.json
-# makes every catalog read-only, so no Trino user can
-# write to, alter or drop anything in ClickHouse, SQL Server or Oracle. The
+# limits analyticsUser to clickhouse.silver, oracle.<oracleAppUser>, sqlserver.dbo (database ihrms) and
+# postgres.raw, and makes every catalog read-only, so no Trino user can
+# write to, alter or drop anything in ClickHouse, SQL Server, Oracle or Postgres. The
 # ClickHouse catalog (the shared server in namespace clickhouse) also signs in
 # as sdip_read_user, which can only read SDIP's databases. The cluster
 # does not enforce NetworkPolicy (AKS network-policy: none), so the password
 # is the boundary.
 passwordSecret: sdip-analytics-stack
 trinoUser: sdip
+# sdip-analytics' own account (password TRINO_ANALYTICS_PASSWORD, from
+# trinoAnalyticsPassword in cluster-configs). files/etc/rules.json lets it read
+# the department schemas AI Analytics' packs use (clickhouse.silver, oracle.<oracleAppUser>,
+# sqlserver.dbo, postgres.raw) and nothing else. sdip-analytics reads this value too, so set it here
+# (sdip-trino.analyticsUser in the env file) and nowhere else.
+analyticsUser: sdip-analytics
 oracleAppUser: sdip
 
 service:

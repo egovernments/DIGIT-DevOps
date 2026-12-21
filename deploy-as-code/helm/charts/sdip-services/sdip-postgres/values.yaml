@@ -1,0 +1,41 @@
+# Postgres for SDIP analytics: stands in for Social Security's MMMDSY database
+# (raw.mmmdsy_full_enriched in database sswcd), one of sdip-trino's sources.
+# ClusterIP only; Trino reads it as sdip_read, which may read raw.mmmdsy_full_enriched
+# and nothing else.
+
+image:
+  repository: postgres
+  tag: "16.16-alpine"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+database: sswcd
+
+# Secret with POSTGRES_PASSWORD (the postgres superuser) and
+# POSTGRES_READ_USER_PASSWORD (sdip_read, Trino's catalog user), rendered by
+# cluster-configs.
+passwordSecret: sdip-analytics-stack
+
+service:
+  type: ClusterIP
+  port: 5432
+
+persistence:
+  storageClass: managed-csi
+  size: 5Gi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Loads SDIP's synthetic MMMDSY table (files/seed.sql, from SDIP's
+# Phase-2/services/registry-demo/data: every value invented) with a PostSync Job,
+# and creates or updates sdip_read. The table is created if missing and filled
+# only while empty, so re-syncs change nothing. Leave off wherever real data
+# will be loaded (sdip_read is then still created).
+seedSynthetic: false

@@ -1,0 +1,81 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+{{- if eq (toString $cfg.seedSynthetic) "true" }}
+# Synthetic iHRMS employee table (files/seed.sql: database ihrms, dbo.employee_detail,
+# every value invented), so AI Analytics' registry pack has data on this env. Runs
+# after every sync once SQL Server is healthy; the table is created if missing and
+# filled only while empty, so a re-run changes nothing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-seed
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    checksum/seed: {{ .Files.Get "files/seed.sql" | sha256sum }}
+data:
+  seed.sql: |
+{{ .Files.Get "files/seed.sql" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-seed
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}-seed
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 1200
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}-seed
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with $cfg.imagePullSecrets }}
+      imagePullSecrets:
+{{ toYaml . | indent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: seed
+          # Only sqlcmd is used; same image as the server, so nothing new is pulled.
+          image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
+          imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              # sqlcmd reads the password from SQLCMDPASSWORD, so it is not on a command line.
+              export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"
+              q="/opt/mssql-tools18/bin/sqlcmd -C -S {{ .Release.Name }},{{ $cfg.service.port }} -U sa -b"
+              for i in $(seq 1 60); do
+                $q -Q "SELECT 1" -o /dev/null && break
+                [ "$i" = 60 ] && { echo "SQL Server at {{ .Release.Name }} did not answer" >&2; exit 1; }
+                echo "Waiting for SQL Server ($i/60)"; sleep 10
+              done
+              $q -f 65001 -i /seed/seed.sql
+              echo "ihrms.dbo.employee_detail: $($q -h -1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM ihrms.dbo.employee_detail") rows (synthetic seed; existing rows are never replaced)"
+          env:
+            - name: MSSQL_SA_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: MSSQL_SA_PASSWORD } }
+          volumeMounts:
+            - { name: seed, mountPath: /seed, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+      volumes:
+        - name: seed
+          configMap: { name: {{ .Release.Name }}-seed }
+{{- end }}

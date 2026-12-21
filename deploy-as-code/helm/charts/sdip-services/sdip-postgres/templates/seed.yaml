@@ -1,0 +1,92 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+# Creates or updates sdip_read (Trino's catalog user: may read only what the seed
+# grants it) after every sync, and with seedSynthetic also loads the synthetic
+# MMMDSY table (files/seed.sql). Every statement is safe to repeat.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-seed
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    checksum/seed: {{ printf "%v|%s" (eq (toString $cfg.seedSynthetic) "true") (.Files.Get "files/seed.sql") | sha256sum }}
+data:
+  read-user.sql: |
+    \set ON_ERROR_STOP on
+    \getenv pw POSTGRES_READ_USER_PASSWORD
+    SELECT format('CREATE ROLE sdip_read LOGIN PASSWORD %L', :'pw')
+      WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'sdip_read')
+    \gexec
+    ALTER ROLE sdip_read PASSWORD :'pw';
+    REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+  {{- if eq (toString $cfg.seedSynthetic) "true" }}
+  seed.sql: |
+{{ .Files.Get "files/seed.sql" | indent 4 }}
+  {{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-seed
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}-seed
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}-seed
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with $cfg.imagePullSecrets }}
+      imagePullSecrets:
+{{ toYaml . | indent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+      containers:
+        - name: seed
+          image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
+          imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              # Passwords come from the environment (PGPASSWORD, \getenv), never a command line.
+              psql() { command psql -X -q -h {{ .Release.Name }} -p {{ $cfg.service.port }} -U postgres -d {{ $cfg.database }} "$@"; }
+              i=0
+              until pg_isready -q -h {{ .Release.Name }} -p {{ $cfg.service.port }} -d {{ $cfg.database }}; do
+                i=$((i + 1)); [ "$i" -ge 60 ] && { echo "Postgres at {{ .Release.Name }} did not answer" >&2; exit 1; }
+                echo "Waiting for Postgres ($i/60)"; sleep 5
+              done
+              psql -f /seed/read-user.sql
+              if [ -f /seed/seed.sql ]; then
+                psql -f /seed/seed.sql
+                echo "raw.mmmdsy_full_enriched: $(psql -tA -c 'SELECT count(*) FROM raw.mmmdsy_full_enriched') rows (synthetic seed; existing rows are never replaced)"
+              fi
+              echo "sdip_read ready on {{ $cfg.database }}"
+          env:
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: POSTGRES_PASSWORD } }
+            - name: POSTGRES_READ_USER_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: POSTGRES_READ_USER_PASSWORD } }
+          volumeMounts:
+            - { name: seed, mountPath: /seed, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+      volumes:
+        - name: seed
+          configMap: { name: {{ .Release.Name }}-seed }

@@ -13,8 +13,9 @@ It sorts every PR into one of three outcomes:
 The bot posts **one comment** per PR (updated on every push) that lists each change and why it
 landed where it did, plus the resource change of every service it touches.
 
-> **Status: report-only.** Until DevOps switches a branch to `enforce`, the bot only comments and
-> labels; DevOps still merges. The rollout plan is at the end.
+> **Status:** enforced on **unified-dev** and **unified-qa** from Tue 22 Dec 2026: the bot merges ✅
+> PRs itself. **uat-saas**, **digit-lts** and **unified-sandbox** follow on Wed 23 Dec; until then the
+> bot only comments and labels there and DevOps merges. The rollout plan is at the end.
 
 ---
 
@@ -263,41 +264,33 @@ python3 .github/env-guard/backtest.py --branch unified-dev --prs prs.json --csv 
    on unified-dev and unified-qa) used a code owner's personal token under `pull_request`, which runs
    the PR's *own* copy of the workflow: anyone with write access could edit it in a PR and use the
    token. It also never ran (`branches: [unified-env-lts]`). Delete the secret and revoke the token.
-2. **uat-saas CODEOWNERS** has no path pattern, so it names no owners; fixed in the uat-saas PR.
-3. **digit-lts** does not require code-owner review: turn on *Require review from Code Owners*.
-4. Consider **Dismiss stale approvals** on all five branches, so a push after any approval needs a
-   new one.
+2. ~~uat-saas CODEOWNERS names no owners~~: fixed in #6368 (`* @egovernments/egov-devops` on all five branches).
+3. **digit-lts** does not require code-owner review, and no branch dismisses stale approvals:
+   `enforce-settings.sh` (below) turns both on, so a push after any approval needs a new one.
 
 ### Turn on enforce
 
 1. **GitHub App** `digit-env-guard` (org-owned, no webhook): repository permissions *Contents:
    read & write*, *Pull requests: read & write*, *Metadata: read*. Install it on DIGIT-DevOps and
    helm-charts. Add repository secrets `ENV_GUARD_APP_ID` and `ENV_GUARD_APP_PRIVATE_KEY` to both.
-2. **DIGIT-DevOps branches**: the App must be allowed to merge, exactly like `kargo-unified-dev`:
+2. **Repository settings**, by a repo admin, with `.github/env-guard/enforce-settings.sh` (a dry run
+   unless `--apply`; safe to re-run). For each branch in `BRANCHES` it lets the App merge without a
+   human review and push past the restrictions (like `kargo-unified-dev`), dismisses stale
+   approvals, requires code-owner review, and requires the `env-guard` status through the
+   `env-guard required` ruleset (Kargo and repo admins bypass it). On helm-charts it allows
+   auto-merge, lets the App merge to master and adds `chart-guard` to the master ruleset.
    ```sh
-   export APP=digit-env-guard
-   for b in unified-dev unified-qa uat-saas digit-lts unified-sandbox; do
-     p=repos/egovernments/DIGIT-DevOps/branches/$b/protection
-     # who may skip the required review (keep the existing users/apps, add the App)
-     gh api $p/required_pull_request_reviews --jq '{
-         dismiss_stale_reviews, require_code_owner_reviews, required_approving_review_count,
-         bypass_pull_request_allowances: {
-           users: [.bypass_pull_request_allowances.users[]?.login],
-           teams: [.bypass_pull_request_allowances.teams[]?.slug],
-           apps:  ([.bypass_pull_request_allowances.apps[]?.slug] + [env.APP] | unique) } }' \
-       | gh api -X PATCH $p/required_pull_request_reviews --input -
-     # who may push/merge (only where push restrictions exist)
-     gh api $p/restrictions >/dev/null 2>&1 && gh api -X POST $p/restrictions/apps -f "apps[]=$APP"
-   done
-   gh api -X POST repos/egovernments/DIGIT-DevOps/rulesets --input .github/env-guard/rulesets/env-guard.json
+   # Tue 22 Dec
+   BRANCHES="unified-dev unified-qa" .github/env-guard/enforce-settings.sh            # read the plan
+   BRANCHES="unified-dev unified-qa" .github/env-guard/enforce-settings.sh --apply
+   # Wed 23 Dec
+   BRANCHES="uat-saas digit-lts unified-sandbox" HELM=no .github/env-guard/enforce-settings.sh --apply
    ```
-3. **helm-charts**: allow auto-merge, add the App to the master push restrictions, and add
-   `chart-guard` to the `master` ruleset's required status checks:
-   ```sh
-   gh api -X PATCH repos/egovernments/helm-charts -F allow_auto_merge=true
-   gh api -X POST repos/egovernments/helm-charts/branches/master/protection/restrictions/apps -f "apps[]=digit-env-guard"
-   # then in Settings → Rules → master → Require status checks: add `chart-guard`
-   ```
+   Open PRs get the required status at their next push or label change; until then DevOps merges
+   them as before (admins bypass the ruleset).
+3. Re-check the PRE-ENFORCE items: the Actions policies that allow `pull_request_target` for the
+   guard workflows are still there (Settings → Actions), and a `*-secrets.yaml` PR comment shows key
+   names only.
 4. Set `mode: enforce` for the branch in `policy.yaml` (env-guard) or `.github/chart-guard/policy.yaml`
    (chart-guard). It takes effect for the next PR event once merged.
 

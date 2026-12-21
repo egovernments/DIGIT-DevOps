@@ -13,7 +13,7 @@ It sorts every PR into one of three outcomes:
 The bot posts **one comment** per PR (updated on every push) that lists each change and why it
 landed where it did, plus the resource change of every service it touches.
 
-> **Status:** enforced on **unified-dev** and **unified-qa** from Tue 22 Dec 2026: the bot merges ✅
+> **Status:** enforced on **unified-dev** and **unified-qa** from Mon 21 Dec 2026: the bot merges ✅
 > PRs itself. **uat-saas**, **digit-lts** and **unified-sandbox** follow on Wed 23 Dec; until then the
 > bot only comments and labels there and DevOps merges. The rollout plan is at the end.
 
@@ -280,7 +280,7 @@ python3 .github/env-guard/backtest.py --branch unified-dev --prs prs.json --csv 
    `env-guard required` ruleset (Kargo and repo admins bypass it). On helm-charts it allows
    auto-merge, lets the App merge to master and adds `chart-guard` to the master ruleset.
    ```sh
-   # Tue 22 Dec
+   # Mon 21 Dec
    BRANCHES="unified-dev unified-qa" .github/env-guard/enforce-settings.sh            # read the plan
    BRANCHES="unified-dev unified-qa" .github/env-guard/enforce-settings.sh --apply
    # Wed 23 Dec

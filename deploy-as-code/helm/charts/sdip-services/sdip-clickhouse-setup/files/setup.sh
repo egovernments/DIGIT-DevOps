@@ -62,3 +62,15 @@ if [ "${SEED_SYNTHETIC_SPINE:-false}" = true ]; then
   rows=$(ch --query "SELECT count() FROM silver.beneficiary_spine")
   echo "silver.beneficiary_spine: $rows rows (synthetic seed; existing rows are never replaced)"
 fi
+# Synthetic citizen registry (seedSyntheticRegistry): silver.citizen,
+# identity_xref, enrolment_status and the rest, each created if missing and
+# filled only while empty.
+if [ "${SEED_SYNTHETIC_REGISTRY:-false}" = true ]; then
+  ch --queries-file /setup/synthetic_registry.sql || {
+    echo "Seeding the synthetic registry tables in silver failed as $CH_ADMIN_USER. If the error above is" >&2
+    echo "ACCESS_DENIED (Code: 497), that user needs CREATE TABLE and INSERT on each of them" >&2
+    echo "(backbone-services/clickhouse values, users.sdip_setup.grants)." >&2
+    exit 1
+  }
+  echo "Synthetic registry tables in silver: $(ch --query "SELECT count() FROM system.tables WHERE database = 'silver' AND comment LIKE 'SYNTHETIC%seedSyntheticRegistry%'") present"
+fi

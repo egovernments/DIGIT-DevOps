@@ -1,0 +1,88 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+{{- if eq (toString $cfg.seedSynthetic) "true" }}
+# Synthetic Treasury pension tables (files/seed.sql: PENSION_DATA and PSP_PENSIONERS
+# in the app user's schema, every value invented), so AI Analytics' registry pack has
+# data on this env. Runs after every sync once Oracle is healthy; each table is
+# created if missing and filled only while empty, so a re-run changes nothing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-seed
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    checksum/seed: {{ .Files.Get "files/seed.sql" | sha256sum }}
+data:
+  seed.sql: |
+{{ .Files.Get "files/seed.sql" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-seed
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}-seed
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}-seed
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with $cfg.imagePullSecrets }}
+      imagePullSecrets:
+{{ toYaml . | indent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 54321
+      containers:
+        - name: seed
+          # Only sqlplus is used; same image as the server, so nothing new is pulled.
+          image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
+          imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              export NLS_LANG=AMERICAN_AMERICA.AL32UTF8
+              # CONNECT is sent on stdin, so the password is not on a command line.
+              db="//{{ .Release.Name }}:{{ $cfg.service.port }}/FREEPDB1"
+              sql() { { printf 'CONNECT %s/"%s"@%s\n' "$APP_USER" "$APP_USER_PASSWORD" "$db"; cat; } | sqlplus -s -L /nolog; }
+              for i in $(seq 1 90); do
+                out=$(printf 'WHENEVER SQLERROR EXIT FAILURE\nSET HEADING OFF FEEDBACK OFF\nSELECT 1 FROM dual;\nEXIT\n' | sql 2>&1) && break
+                [ "$i" = 90 ] && { echo "Oracle at $db did not answer as $APP_USER: $(echo "$out" | grep -E 'ORA-|SP2-' | head -1)" >&2; exit 1; }
+                echo "Waiting for Oracle ($i/90)"; sleep 10
+              done
+              out=$(sql < /seed/seed.sql 2>&1) || { echo "$out" >&2; exit 1; }
+              if echo "$out" | grep -E 'ORA-[0-9]|SP2-[0-9]' >&2; then exit 1; fi
+              for t in PENSION_DATA PSP_PENSIONERS; do
+                n=$(printf 'SET HEADING OFF FEEDBACK OFF PAGESIZE 0\nSELECT COUNT(*) FROM %s;\nEXIT\n' "$t" | sql | tr -d '[:space:]')
+                echo "$t: $n rows (synthetic seed; existing rows are never replaced)"
+              done
+          env:
+            - name: APP_USER
+              value: {{ $cfg.appUser | quote }}
+            - name: APP_USER_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: ORACLE_APP_USER_PASSWORD } }
+          volumeMounts:
+            - { name: seed, mountPath: /seed, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+      volumes:
+        - name: seed
+          configMap: { name: {{ .Release.Name }}-seed }
+{{- end }}

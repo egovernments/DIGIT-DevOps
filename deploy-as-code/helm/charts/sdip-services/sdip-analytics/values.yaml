@@ -14,7 +14,7 @@ imagePullSecrets: []
 replicas: 1
 httpPort: 8787
 
-# Secret with TRINO_ANALYTICS_PASSWORD (the Trino account's sign-in),
+# Secret with TRINO_ANALYTICS_PASSWORD (the Trino account's sign-in), LENSPACK_PROXY_SECRET (signIn.mode sdip),
 # LENSPACK_ADMIN_PASSWORD and, for the chat, LLM_API_KEY (rendered by
 # cluster-configs).
 secret: sdip-analytics-stack
@@ -29,7 +29,8 @@ secret: sdip-analytics-stack
 #   catalog  the catalog, and schema, that unqualified tables in the pack
 #            (silver.beneficiary_spine) are read from
 # The account is sdip-trino's analyticsUser (set it there only, in the env
-# file): its own, which Trino lets read clickhouse.silver and nothing else.
+# file): its own, which Trino lets read only the department schemas the packs
+# use (clickhouse.silver, oracle.sdip, sqlserver.dbo, postgres.raw).
 trino:
   host: sdip-trino
   port: 8443
@@ -78,15 +79,43 @@ chat:
   model: ""
   baseUrl: ""
 
-# Lenspack server config. The chat's provider is passed separately
-# (LENSPACK_LLM_PROVIDERS, from chat above).
+# Who may use Lenspack (templates/_config.tpl adds the auth: to config below).
+#   password  the built-in admin only, with LENSPACK_ADMIN_PASSWORD; no public address.
+#   sdip      people signed in to SDIP, at https://<publicHost>: the SDIP UI's AI
+#             Analytics tab gets a one-minute ticket from sdip-backend and opens
+#             <publicHost>/api/v1/analytics/enter, which sdip-backend answers with a
+#             one-hour cookie for that host. For every other request nginx asks
+#             sdip-backend's /internal/analytics/auth, which checks the cookie and
+#             returns the SDIP user, their SDIP role codes and LENSPACK_PROXY_SECRET;
+#             nginx passes those on and Lenspack trusts nothing else. People with
+#             adminRoles get Lenspack's admin panel and may change the packs' boards;
+#             everyone signed in may read, chat and make boards of their own.
+#             sdip-backend needs SDIP_ANALYTICS_PUBLIC_URL (https://<publicHost>),
+#             SDIP_ANALYTICS_SESSION_KEY and SDIP_ANALYTICS_PROXY_SECRET (the same
+#             value as LENSPACK_PROXY_SECRET); see the sdip-backend block of the env file.
+signIn:
+  mode: password
+  publicHost: ""
+  # The SDIP UI's host: where people are sent when their Lenspack cookie has run out.
+  sdipHost: ""
+  adminRoles: [SDIP_PLATFORM_ADMIN]
+  # sdip-backend's Service (same namespace) and port.
+  backendService: sdip-backend
+  backendPort: 8080
+  ingressClassName: nginx
+  ingressAnnotations: {}
+
+# Lenspack server config, without auth: (signIn above). The chat's provider is
+# passed separately (LENSPACK_LLM_PROVIDERS, from chat above).
 config: |
   sources:
     spine: { url: env:TRINO_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }
   packs:
     - { pack: /app/sdip/beneficiary.pack.yaml, source: spine, boards: /app/sdip/boards }
+    # The citizen registry with employees (SQL Server), pensions (Oracle) and
+    # MMMDSY (Postgres); its tables are fully qualified, so the same source.
+    - { pack: /app/sdip/registry.pack.yaml, source: spine, boards: /app/sdip/boards-registry }
   store: { kind: duckdb, path: /data/boards.duckdb }
-  auth: { kind: password, dir: /data/auth }
   host: 0.0.0.0
   state: /data/state
   budget: { usdPerDay: 5 }

@@ -1,0 +1,79 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+{{- if and (ne (toString $cfg.image.tag) "unconfigured") (eq ($cfg.signIn.mode | default "password") "sdip") }}
+{{- $host := required "sdip-analytics.signIn.publicHost is required for signIn.mode sdip" $cfg.signIn.publicHost }}
+{{- $sdipHost := required "sdip-analytics.signIn.sdipHost is required for signIn.mode sdip" $cfg.signIn.sdipHost }}
+{{- $backend := printf "%s.%s.svc.cluster.local:%v" $cfg.signIn.backendService .Release.Namespace $cfg.signIn.backendPort }}
+{{- /*
+AI Analytics for people signed in to SDIP (signIn.mode sdip, see values.yaml).
+Lenspack needs a host of its own: its pages call /api/... at the root.
+Two Ingresses on that host:
+  -enter  /api/v1/analytics/enter goes to sdip-backend, which turns the SDIP UI's
+          one-minute ticket into a one-hour cookie for this host.
+  main    everything else goes to Lenspack, after nginx has asked sdip-backend
+          (/internal/analytics/auth, inside the cluster only) about the request.
+          On 200 nginx sets X-Forwarded-User, X-Forwarded-Groups and
+          X-Lenspack-Proxy-Secret on the request from sdip-backend's answer,
+          replacing whatever the browser sent; on 401 it sends the browser back to SDIP.
+*/ -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    nginx.ingress.kubernetes.io/auth-url: {{ printf "http://%s/internal/analytics/auth" $backend | quote }}
+    nginx.ingress.kubernetes.io/auth-response-headers: "X-Forwarded-User,X-Forwarded-Groups,X-Lenspack-Proxy-Secret"
+    nginx.ingress.kubernetes.io/auth-signin: {{ printf "https://%s/" $sdipHost | quote }}
+    # The chat streams its answer.
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    {{- with $cfg.signIn.ingressAnnotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- with $cfg.signIn.ingressClassName }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ printf "%s-tls-certs" $host | quote }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Release.Name }}
+                port:
+                  number: {{ $cfg.service.port }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ .Release.Name }}-enter
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  {{- with $cfg.signIn.ingressClassName }}
+  ingressClassName: {{ . | quote }}
+  {{- end }}
+  tls:
+    - hosts: [{{ $host | quote }}]
+      secretName: {{ printf "%s-tls-certs" $host | quote }}
+  rules:
+    - host: {{ $host | quote }}
+      http:
+        paths:
+          - path: /api/v1/analytics/enter
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $cfg.signIn.backendService }}
+                port:
+                  number: {{ $cfg.signIn.backendPort }}
+{{- end }}

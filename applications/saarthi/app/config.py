@@ -19,6 +19,13 @@ ONEOFF_MIN_LEAD_MIN = int(os.environ.get("ONEOFF_MIN_LEAD_MIN", "6"))
 # How long after the moved/held slot to re-enable the regular schedule.
 REENABLE_BUFFER_MIN = int(os.environ.get("REENABLE_BUFFER_MIN", "5"))
 
+# ── Introspection (read-only Kubernetes) ───────────────────────────────────────
+# The cluster Saarthi runs in uses the in-cluster ServiceAccount; other clusters
+# load a read-only kubeconfig mounted at KUBECONFIG_DIR/<cluster>.
+SELF_CLUSTER = os.environ.get("SELF_CLUSTER", "unified-dev")
+KUBECONFIG_DIR = os.environ.get("KUBECONFIG_DIR", "/etc/saarthi/kubeconfigs")
+K8S_TIMEOUT_SEC = int(os.environ.get("K8S_TIMEOUT_SEC", "15"))
+
 
 def secret(env_name, kv_key):
     """Env var wins; otherwise pull from Key Vault with the VM's managed identity."""

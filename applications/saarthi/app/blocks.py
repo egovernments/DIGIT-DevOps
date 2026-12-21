@@ -128,3 +128,92 @@ def list_blocks():
         except Exception as exc:  # noqa: BLE001
             out.append(_section(f"⚠️ *{name}* — {str(exc)[:60]}"))
     return out
+
+
+# ── Introspection reports (single-column, reads on desktop + mobile) ───────────
+
+_MAX_ROWS = 20  # cap sections so we stay well under Slack's 50-block limit
+
+
+def _reason_glyph(reason):
+    r = (reason or "").lower()
+    if "oom" in r:
+        return "🟥"
+    if "crash" in r or r in ("error", "failed"):
+        return "🔴"
+    if "image" in r or "pending" in r or "init" in r:
+        return "🟡"
+    return "🟠"
+
+
+def overview_blocks(ov):
+    ph = ov["phases"]
+    phase_bits = []
+    for label, glyph in (("Running", "🟢"), ("Succeeded", "✅"), ("Pending", "🟡"), ("Failed", "🔴")):
+        if ph.get(label):
+            phase_bits.append(f"{glyph} {ph[label]} {label}")
+    blocks = [
+        _header(f"Environment · {ov['cluster']}"),
+        _context(f"{ov['total']} pods · {ov['nodes_ready']}/{ov['nodes_total']} nodes ready "
+                 f"· {ov['namespaces']} namespaces"),
+        _section("*Pods*\n" + "  ·  ".join(phase_bits)),
+        _section(f"*Needs attention*\n{ov['unhealthy']} unhealthy  ·  "
+                 f"{ov['running_not_ready']} running-but-not-ready"),
+    ]
+    if ov["problem_namespaces"]:
+        lines = "\n".join(f"• `{ns}` — {n}" for ns, n in ov["problem_namespaces"])
+        blocks.append(_section(f"*Top problem namespaces*\n{lines}"))
+    return blocks
+
+
+def unhealthy_blocks(cluster, rows, namespace=None):
+    where = f"{cluster}/{namespace}" if namespace else cluster
+    if not rows:
+        return [_header(f"Unhealthy pods · {where}"),
+                _context("Everything looks healthy ✅")]
+    blocks = [_header(f"Unhealthy pods · {where}"),
+              _context(f"{len(rows)} not healthy (most-restarted first)")]
+    for r in rows[:_MAX_ROWS]:
+        rc = f" · {r['restarts']} restarts" if r["restarts"] else ""
+        blocks.append(_section(
+            f"{_reason_glyph(r['reason'])} *`{r['namespace']}/{r['name']}`*\n"
+            f"{r['reason']}{rc} · {r['age']}"))
+    if len(rows) > _MAX_ROWS:
+        blocks.append(_context(f"…and {len(rows) - _MAX_ROWS} more"))
+    return blocks
+
+
+def _fmt_res(res):
+    if not res:
+        return "—"
+    return " / ".join(f"{k} {v}" for k, v in res.items())
+
+
+def service_blocks(d):
+    if not d.get("found"):
+        return [_header(f"Service · {d['name']}"),
+                _context(f"Not found in `{d['cluster']}` "
+                         "(try giving the namespace, or check the name).")]
+    ready = f"{d['replicas_ready']}/{d['replicas_desired']}"
+    usage = (f"{d['cpu_m']}m / {d['mem_mi']}Mi" if d["metrics_available"]
+             else "unavailable (pod not running)")
+    lt = d["last_terminated"]
+    restart_line = f"{d['restarts']}"
+    if lt:
+        restart_line += f" · last exit {lt['reason']}" + (
+            f"({lt['exitCode']})" if lt.get("exitCode") is not None else "")
+    blocks = [
+        _header(f"{d['name']} · {d['namespace']} ({d['cluster']})"),
+        _section(f"*Diagnosis*\n{d['diagnosis']}"),
+        _section(
+            f"*Replicas* {ready} ready\n"
+            f"*Image* `{d['image']}`\n"
+            f"*CPU / Mem (live)* {usage}\n"
+            f"*Requests* {_fmt_res(d['requests'])}\n"
+            f"*Limits* {_fmt_res(d['limits'])}\n"
+            f"*Restarts* {restart_line}"),
+    ]
+    if d["warnings"]:
+        warns = "\n".join(f"• {w}" for w in d["warnings"])
+        blocks.append(_section(f"*Recent warnings*\n{warns}"))
+    return blocks

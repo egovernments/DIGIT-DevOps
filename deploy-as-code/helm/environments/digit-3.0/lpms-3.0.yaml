@@ -1,7 +1,7 @@
 # DIGIT 3.0 (unified-qa) env values for the lpms-3-0 Kargo project.
-# LPMS (licence & property management) services (pdf-v3). pdf-v3 is consumed cross-namespace by
-# studio-3-0 (studio-pdf-helper saves designs as pdf-v3 templates). Reuses the shared backbone
-# (backbone-3-0 postgres + kafka) and core-3-0's services; secret values in lpms-3.0-secrets.yaml (SOPS).
+# pdf-v3 decommissioned on qa (studio-3-0 repointed to the core pdf service, #6449); this module
+# now ships only its cluster-configs. Reuses the shared backbone (backbone-3-0 postgres + kafka)
+# and core-3-0's services; secret values in lpms-3.0-secrets.yaml (SOPS).
 
 # ==========================================================================
 #  GLOBAL
@@ -11,8 +11,7 @@
 global:
   namespace: lpms-3-0
   mode: dev
-  # The core host: route /pdf-v3 is consumed same-origin by UIs served on the platform host,
-  # so gateway routes resolve there (as studio-3-0 does).
+  # The core host (shared with the other 3.0 modules on this cluster).
   domain: digit-3.unified-qa.digit.org
 
 # ==========================================================================
@@ -64,7 +63,7 @@ cluster-configs:
     egov-service-host:
       namespace: [lpms-3-0]
       data:
-        # core-3-0 (the services pdf-v3 calls)
+        # core-3-0 service hosts
         filestore: "http://filestore.core-3-0:8080/"
         localization: "http://localization.core-3-0:8080/"
         mdms-v2: "http://mdms-v2.core-3-0:8080/"
@@ -73,31 +72,3 @@ cluster-configs:
   secrets:
     db:
       namespace: [lpms-3-0]
-
-# ==========================================================================
-#  LPMS SERVICES (published charts helm.digit.org/digit3/lpms)
-# ==========================================================================
-
-pdf-v3: # PDF generation (Playwright); studio-pdf-helper saves designs as pdf-v3 templates
-  chart-version: "3.0.0"
-  replicas: 1
-  image:
-    tag: 'dev-0abe325-8'
-  initContainers:
-    dbMigration:
-      enabled: true
-      image:
-        tag: 'dev-0abe325-8'
-  ingress:
-    enabled: true
-    gateway: true
-  # The app reads EGOV_FILESTORE_HOST as the filestore files API (it appends /upload) and
-  # LOCALIZATION_SERVICE_URL (it appends /localization/v3/messages). The chart passes the bare
-  # egov-service-host filestore URL and LOCALIZATION_SERVICE_HOST, which the app does not read
-  # (its default is the public digit-lts URL).
-  extraEnv:
-    app: |
-      - name: EGOV_FILESTORE_HOST
-        value: "http://filestore.core-3-0:8080/filestore/v3/files"
-      - name: LOCALIZATION_SERVICE_URL
-        value: "http://localization.core-3-0:8080"

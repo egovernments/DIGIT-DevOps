@@ -1,6 +1,6 @@
-# lpms-3-0 Kargo pipeline: DIGIT 3.0 LPMS (licence & property management) services (pdf-v3) (dev -> qa -> uat).
+# lpms-3-0 Kargo pipeline: DIGIT 3.0 LPMS (licence & property management) (dev -> qa -> uat).
 # Reuses the shared backbone (backbone-3-0) and core-3-0's services; no kong/keycloak of its own.
-# pdf-v3 chart lives at helm.digit.org/digit3/lpms (helm-charts #212); consumed cross-namespace by studio-3-0.
+# pdf-v3 decommissioned on qa (studio-3-0 repointed to the core pdf service, #6449); dev/uat retain it.
 kargo:
   project: lpms-3-0
   registry: docker.io/egovio
@@ -14,22 +14,13 @@ kargo:
   git:
     repoURL: https://github.com/egovernments/DIGIT-DevOps.git
   chartRepo: https://helm.digit.org/digit3/lpms
-  # pdf-v3 ships only a dev build.
+  # Project default (no image service remains on qa; cluster-configs is image:false).
   allowTags: '^(master|develop)-[0-9a-f]{7,}$'
   verify:
     enabled: true
     namespace: lpms-3-0
 
   services:
-    - name: pdf-v3
-      chart: pdf-v3
-      allowTags: '^dev-[0-9a-f]{7,}(-[0-9]+)?$'
-      dbMigration: true
-      freightCreationPolicy: Manual
-      imageSelectionStrategy: NewestBuild
-      cacheByTag: true
-      discoveryLimit: 20
-      interval: 5m0s
     # Chart-only: module ConfigMaps/Secrets, rendered into lpms-3-0.
     - name: cluster-configs
       image: false
@@ -78,7 +69,7 @@ kargo:
     - name: devops                    # micro-service-devops needs lpms admin
       role: admin
       groups: [egovernments:micro-service-devops]
-    # Freight creation + promotion (all stages) for the nilenso team (owns pdf-v3 on this env).
+    # Freight creation + promotion (all stages) for the nilenso team (LPMS partner).
     - name: nilenso
       role: promoter
       manageFreight: true

@@ -54,3 +54,8 @@ output "runners_node_pool_name" {
   description = "Name of the ARC runner node pool (empty if not created)"
   value       = try(azurerm_kubernetes_cluster_node_pool.runners[0].name, "")
 }
+
+output "oidc_issuer_url" {
+  description = "AKS OIDC issuer URL, for workload-identity federated credentials"
+  value       = azurerm_kubernetes_cluster.aks.oidc_issuer_url
+}

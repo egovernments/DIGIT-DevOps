@@ -49,6 +49,21 @@ jobs:
           gh api "repos/$REPO/statuses/$HEAD_SHA" -f state=pending -f context=env-guard \
             -f description="Checking the change" -f target_url="$RUN_URL" >/dev/null
 
+      # Before any verdict is posted: a queued auto-merge from an earlier run must not merge
+      # this push while its status is briefly green. The enforce step queues it again if the
+      # new verdict is still `auto`.
+      - name: Cancel the bot's queued auto-merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BOT: digit-devops-workflows[bot]   # the App that approves and merges in enforce mode
+        run: |
+          by="$(gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest.enabledBy.login // ""')"
+          case "$by" in
+            "$BOT") gh pr merge "$PR" --repo "$REPO" --disable-auto ;;
+          esac
+
       - name: Check out the guard (trusted)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -167,6 +182,23 @@ jobs:
             gh pr comment "$PR" --repo "$REPO" --body-file comment.md >/dev/null
           fi
 
+      - name: Withdraw the bot's earlier approval
+        # The PR was `auto` before and is not now: its approval must not mislead a reviewer.
+        if: steps.judge.outputs.verdict != 'auto' || steps.override.outputs.active == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BOT: digit-devops-workflows[bot]
+        run: |
+          gh api "repos/$REPO/pulls/$PR/reviews" --paginate \
+            --jq '.[] | select(.state == "APPROVED" and .user.login == env.BOT) | .id' |
+          while read -r id; do
+            gh api -X PUT "repos/$REPO/pulls/$PR/reviews/$id/dismissals" \
+              -f message="env-guard: this push is no longer a self-service change." -f event=DISMISS >/dev/null
+          done
+
       - name: Status result
         if: always()
         env:
@@ -186,7 +218,7 @@ jobs:
             -f description="$desc" -f target_url="$RUN_URL" >/dev/null
 
       - name: Cancel a queued auto-merge
-        # A push that turns an `auto` PR into `devops`/`fail` must not ride on the earlier queue.
+        # A verdict that is no longer `auto` also cancels an auto-merge a person queued.
         if: steps.judge.outputs.verdict != 'auto'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -203,15 +235,16 @@ jobs:
           echo "::error::env-guard found hard errors. See the PR comment."
           exit 1
 
-      # ---- enforce mode only: the env-guard GitHub App approves and queues the merge ----
+      # ---- enforce mode only: the digit-devops-workflows App approves and queues the merge ----
       - name: App token
         id: app
         if: steps.judge.outputs.verdict == 'auto' && steps.judge.outputs.mode == 'enforce'
         continue-on-error: true
-        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1
+        # The DIGIT DevOps workflows App (digit-devops-workflows): Contents + Pull requests write.
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
-          app-id: ${{ secrets.ENV_GUARD_APP_ID }}
-          private-key: ${{ secrets.ENV_GUARD_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.BUILD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BUILD_APP_PRIVATE_KEY }}
 
       - name: Approve and merge
         if: steps.app.outputs.token != ''

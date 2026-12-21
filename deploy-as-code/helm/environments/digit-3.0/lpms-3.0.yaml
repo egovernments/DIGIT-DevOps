@@ -1,7 +1,11 @@
 # DIGIT 3.0 (unified-qa) env values for the lpms-3-0 Kargo project.
-# pdf-v3 decommissioned on qa (studio-3-0 repointed to the core pdf service, #6449); this module
-# now ships only its cluster-configs. Reuses the shared backbone (backbone-3-0 postgres + kafka)
-# and core-3-0's services; secret values in lpms-3.0-secrets.yaml (SOPS).
+# LPMS (Licence & Permit) services on helm.digit.org/digit3/lpms:
+# the licence backends (admin/citizen/employee/validator/certificate), ui-access-control,
+# telemetry-dashboard, pdf-v3, and metabase (analytics). walt moved to core-3-0 (helm-charts#337).
+# calculator, schema-registry and vc are shared platform services reused from core-3-0 (not
+# duplicated here); license-certificate points at those instances via *-host overrides.
+# pdf-v3 is consumed cross-namespace by studio-3-0. Reuses the shared backbone (backbone-3-0 postgres
+# + kafka + vault) and core-3-0's services (kong, keycloak). Secrets in lpms-3.0-secrets.yaml (SOPS).
 
 # ==========================================================================
 #  GLOBAL
@@ -10,8 +14,10 @@
 
 global:
   namespace: lpms-3-0
+  # dev: each service runs the image.tag pinned below, not the chart appVersion.
   mode: dev
-  # The core host (shared with the other 3.0 modules on this cluster).
+  # The platform host: LPMS UIs and routes are consumed same-origin, so gateway routes
+  # resolve here (as studio-3-0 does).
   domain: digit-3.unified-qa.digit.org
 
 # ==========================================================================
@@ -36,7 +42,8 @@ cluster-configs:
         db-ssl-mode: disable
         db-url: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/coredb
         db-url-no-schema: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/coredb
-        flyway-locations: "filesystem:/flyway/sql"
+        # Licence backends ship seed + qa migrations; keep all three locations (missing ones are skipped).
+        flyway-locations: "filesystem:/flyway/sql,filesystem:/flyway/seed,filesystem:/flyway/qa"
         kafka-brokers: kafka-kraft-controller-headless.backbone-3-0:9092
         redis-host: redis.backbone
         redis-port: "6379"
@@ -44,6 +51,8 @@ cluster-configs:
         timezone: Asia/Kolkata
         platform-tenant: default
         egov-services-fqdn-name: "https://digit-3.unified-qa.digit.org/"
+        # Node UIs proxy API calls to the in-cluster core-3-0 kong.
+        gateway-proxy-target: http://kong-proxy.core-3-0:8000
         # Keys the published common-3.1.1 charts require (datasource / tomcat / otel).
         server-tomcat-max-connections: "500"
         server-tomcat-max-threads: "10"
@@ -60,15 +69,171 @@ cluster-configs:
         tracer-errors-provideexceptionindetails: "true"
         is-environment-central-instance: "false"
 
+    # Platform service hosts the LPMS charts read via configMapKeyRef (cross-ns to core-3-0).
     egov-service-host:
       namespace: [lpms-3-0]
       data:
-        # core-3-0 service hosts
-        filestore: "http://filestore.core-3-0:8080/"
-        localization: "http://localization.core-3-0:8080/"
-        mdms-v2: "http://mdms-v2.core-3-0:8080/"
-        workflow: "http://workflow.core-3-0:8080/"
+        billing: http://billing.core-3-0:8080
+        boundary: http://boundary.core-3-0:8080
+        employee: http://employee.core-3-0:8080
+        filestore: http://filestore.core-3-0:8080
+        idgen: http://idgen.core-3-0:8080
+        individual: http://individual.core-3-0:8080
+        localization: http://localization.core-3-0:8080
+        mdms-v2: http://mdms-v2.core-3-0:8080
+        notification: http://notify.core-3-0:8080
+        notify: http://notify.core-3-0:8080
+        registry: http://registry.core-3-0:8080
+        workflow: http://workflow.core-3-0:8080
 
   secrets:
+    # name + namespace only; sensitive keys live in lpms-3.0-secrets.yaml (SOPS).
     db:
       namespace: [lpms-3-0]
+    license-certificate:
+      namespace: [lpms-3-0]
+    egov-metabase:
+      namespace: [lpms-3-0]
+    metabase:
+      namespace: [lpms-3-0]
+    vault-approle:
+      namespace: [lpms-3-0]
+    telemetry-dashboard:
+      namespace: [lpms-3-0]
+
+# ==========================================================================
+#  LPMS SERVICES
+#  Application charts (Kargo-promoted). chart-version pins the published chart;
+#  image.tag is the running build (global.mode: dev honours it). Java backends
+#  migrate via the dbMigration initContainer, pinned to the build.
+#  Tags mirror the digit-lts set (v0.7.1); Kargo discovers newer builds thereafter.
+# ==========================================================================
+
+license-certificate:
+  chart-version: "3.0.3"
+  # calculator, schema-registry and vc are shared platform services provided by core-3-0
+  # (reused, not duplicated in lpms-3-0); point the licence backend at those instances.
+  calculator-host: "http://calculator.core-3-0:8080"
+  schema-registry-host: "http://schema-registry.core-3-0:8080"
+  vc-service-host: "http://vc.core-3-0:8080"
+  # LPMS APIs authenticate (dynamic-jwt) but have no Keycloak RBAC permissions, so the
+  # gateway-sync default "protected" tier adds keycloak-rbac -> 404 RBAC.ResourceNotFound.
+  # "mixed" = dynamic-jwt + header-enrichment (+ metadata/token-revocation), no RBAC.
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "v0.7.1"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "v0.7.1"
+  # Env-specific values kept out of the chart (tenant, metabase instance, log level).
+  # TODO(unified-qa): EGOV_METABASE_* point at a metabase dashboard/collection that must
+  # exist on this env's metabase; tune after metabase is seeded.
+  extraEnv:
+    app: |
+      - name: MASTER_TENANT_SCHEMA
+        value: "BASETENANT"
+      - name: EGOV_METABASE_DATABASE_ID
+        value: "3"
+      - name: EGOV_METABASE_COLLECTION_ID
+        value: "8"
+      - name: LOGGING_LEVEL_ORG_EGOV_CERTIFICATE
+        value: "DEBUG"
+
+ui-access-control:
+  chart-version: "3.0.2"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "v0.7.1"
+
+license-admin:
+  chart-version: "3.0.3"
+  image:
+    tag: "v0.7.1"
+  masterTenantId: "BASETENANT"
+
+license-citizen:
+  chart-version: "3.0.3"
+  image:
+    tag: "v0.7.1"
+  tenantId: "ESMAGICO401"
+
+license-employee:
+  chart-version: "3.0.3"
+  image:
+    tag: "v0.7.1"
+  tenantId: "ESMAGICO401"
+
+license-validator:
+  chart-version: "3.0.3"
+  image:
+    tag: "v0.7.1"
+  tenantId: "ESMAGICO"
+
+# Partner onboarding dashboard: pages and API over PostHog, its own Keycloak realm
+# "partner-dashboard", no database. Secret telemetry-dashboard in lpms-3.0-secrets.yaml.
+# TODO(unified-qa): posthog-project-id + instances + the partner-dashboard Keycloak realm
+# are digit-lts values; set this env's real PostHog project and instance list before relying on it.
+telemetry-dashboard:
+  chart-version: "3.1.0"
+  image:
+    tag: "0.2.0-584239e"
+  posthog-project-id: "529761"
+  keycloak-issuer-uri: "https://digit-3.unified-qa.digit.org/keycloak/realms/partner-dashboard"
+  keycloak-client-id: "partner-dashboard"
+  stall-days: "10"
+  dormant-days: "30"
+  target-business-days: "5"
+  freshness-window-minutes: "15"
+  freshness-target-minutes: "60"
+  excluded-accounts: "BASETENANT"
+  instances: "unified-qa|egov|qa|digit-3.unified-qa.digit.org"
+  headline-environment: "qa"
+
+pdf-v3: # PDF generation (Playwright); studio-pdf-helper saves designs as pdf-v3 templates
+  chart-version: "3.0.0"
+  replicas: 1
+  image:
+    tag: 'dev-0abe325-8'
+  initContainers:
+    dbMigration:
+      enabled: true
+      image:
+        tag: 'dev-0abe325-8'
+  ingress:
+    enabled: true
+    gateway: true
+  # The app reads EGOV_FILESTORE_HOST as the filestore files API (it appends /upload) and
+  # LOCALIZATION_SERVICE_URL (it appends /localization/v3/messages). The chart passes the bare
+  # egov-service-host filestore URL and LOCALIZATION_SERVICE_HOST, which the app does not read
+  # (its default is the public digit-lts URL).
+  extraEnv:
+    app: |
+      - name: EGOV_FILESTORE_HOST
+        value: "http://filestore.core-3-0:8080/filestore/v3/files"
+      - name: LOCALIZATION_SERVICE_URL
+        value: "http://localization.core-3-0:8080"
+
+# ==========================================================================
+#  BACKBONE (analytics)
+#  metabase: pinned upstream image, not Kargo-fed. Deployed by the lpms appset
+#  from helm.digit.org/digit3/lpms, same as the services.
+# ==========================================================================
+
+metabase:
+  chart-version: "3.0.0"
+  # Metabase serves from root and has its own login, so it needs no DIGIT gateway auth.
+  # Take it off the gateway (gateway:false) and strip /metabase in nginx, routing straight to
+  # the metabase Service. Done with a configuration-snippet rewrite (not a regex path), so
+  # pathType stays Prefix and context stays "metabase" (pod probes /metabase/{livez,readyz}).
+  ingress:
+    gateway: false
+    additionalAnnotations: |
+      nginx.ingress.kubernetes.io/configuration-snippet: |
+        rewrite ^/metabase/?(.*)$ /$1 break;
+  # Metabase's own app DB on the shared backbone-3-0 postgres.
+  db-host: postgresql-18-rw.backbone-3-0

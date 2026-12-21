@@ -244,7 +244,7 @@ variable "schedule_week_days" {
 variable "saarthi_namespace" {
   description = "Kubernetes namespace of the Saarthi pod's ServiceAccount."
   type        = string
-  default     = "saarthi"
+  default     = "tools"
 }
 
 variable "saarthi_service_account" {

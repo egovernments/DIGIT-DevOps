@@ -57,10 +57,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          BOT: digit-devops-workflows[bot]   # the App that approves and merges in enforce mode
         run: |
           by="$(gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest.enabledBy.login // ""')"
           case "$by" in
-            *env-guard*) gh pr merge "$PR" --repo "$REPO" --disable-auto ;;
+            "$BOT") gh pr merge "$PR" --repo "$REPO" --disable-auto ;;
           esac
 
       - name: Check out the guard (trusted)
@@ -189,9 +190,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          BOT: digit-devops-workflows[bot]
         run: |
           gh api "repos/$REPO/pulls/$PR/reviews" --paginate \
-            --jq '.[] | select(.state == "APPROVED" and .user.type == "Bot" and (.user.login | test("env-guard"))) | .id' |
+            --jq '.[] | select(.state == "APPROVED" and .user.login == env.BOT) | .id' |
           while read -r id; do
             gh api -X PUT "repos/$REPO/pulls/$PR/reviews/$id/dismissals" \
               -f message="env-guard: this push is no longer a self-service change." -f event=DISMISS >/dev/null
@@ -233,15 +235,16 @@ jobs:
           echo "::error::env-guard found hard errors. See the PR comment."
           exit 1
 
-      # ---- enforce mode only: the env-guard GitHub App approves and queues the merge ----
+      # ---- enforce mode only: the digit-devops-workflows App approves and queues the merge ----
       - name: App token
         id: app
         if: steps.judge.outputs.verdict == 'auto' && steps.judge.outputs.mode == 'enforce'
         continue-on-error: true
-        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1
+        # The DIGIT DevOps workflows App (digit-devops-workflows): Contents + Pull requests write.
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
-          app-id: ${{ secrets.ENV_GUARD_APP_ID }}
-          private-key: ${{ secrets.ENV_GUARD_APP_PRIVATE_KEY }}
+          client-id: ${{ secrets.BUILD_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BUILD_APP_PRIVATE_KEY }}
 
       - name: Approve and merge
         if: steps.app.outputs.token != ''

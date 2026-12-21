@@ -1,0 +1,34 @@
+## disk-attach-remediation: a CronJob (every 30 min) that reschedules pods stuck on
+## Azure-disk LUN-cap / Multi-Attach failures onto nodes with a free LUN. Raw manifests
+## live outside the argo-cd/ tree (so the bootstrap root app does not apply them directly)
+## at charts/disk-attach-remediation and are synced by this Application.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: disk-attach-remediation
+  namespace: argocd
+spec:
+  project: disk-attach-remediation-project
+  source:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+    targetRevision: unified-dev
+    path: deploy-as-code/helm/charts/disk-attach-remediation
+    directory:
+      recurse: false
+      include: '*.yaml'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - ServerSideApply=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 5m

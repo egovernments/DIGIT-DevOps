@@ -226,14 +226,12 @@ pdf-v3: # PDF generation (Playwright); studio-pdf-helper saves designs as pdf-v3
 
 metabase:
   chart-version: "3.0.0"
-  # Metabase serves from root and has its own login, so it needs no DIGIT gateway auth.
-  # Take it off the gateway (gateway:false) and strip /metabase in nginx, routing straight to
-  # the metabase Service. Done with a configuration-snippet rewrite (not a regex path), so
-  # pathType stays Prefix and context stays "metabase" (pod probes /metabase/{livez,readyz}).
+  # Metabase serves under /metabase (pod probes /metabase/{livez,readyz}) and has its own login,
+  # so it needs no DIGIT gateway auth (gateway:false). The chart's default ingress already routes
+  # /metabase straight to the Service with use-regex (no rewrite needed, matches the sandbox ref).
+  # NO configuration-snippet: qa nginx rejects it (allow-snippet-annotations off) and stripping
+  # /metabase would break serving.
   ingress:
     gateway: false
-    additionalAnnotations: |
-      nginx.ingress.kubernetes.io/configuration-snippet: |
-        rewrite ^/metabase/?(.*)$ /$1 break;
   # Metabase's own app DB on the shared backbone-3-0 postgres.
   db-host: postgresql-18-rw.backbone-3-0

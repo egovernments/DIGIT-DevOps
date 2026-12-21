@@ -1,6 +1,8 @@
 {{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
 {{- if ne (toString $cfg.image.tag) "unconfigured" }}
 {{- $llm := include "sdip-analytics.chatProvider" $cfg | fromJson }}
+{{- /* The Trino account is sdip-trino's analyticsUser: one value for both charts. */}}
+{{- $trinoUser := (index .Values "sdip-trino" | default dict).analyticsUser | default "sdip-analytics" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -49,7 +51,7 @@ spec:
             # Every query goes through Trino; the password is read from the
             # mounted file, never put in the URL.
             - name: TRINO_URL
-              value: {{ printf "trino://%s@%s:%v/%s/%s?secure=true&password_file=/trino/password" (urlquery $cfg.trino.user) $cfg.trino.host $cfg.trino.port (urlquery $cfg.trino.catalog) (urlquery $cfg.trino.schema) | quote }}
+              value: {{ printf "trino://%s@%s:%v/%s/%s?secure=true&password_file=/trino/password" (urlquery $trinoUser) $cfg.trino.host $cfg.trino.port (urlquery $cfg.trino.catalog) (urlquery $cfg.trino.schema) | quote }}
             - name: NODE_EXTRA_CA_CERTS
               value: /trino-ca/ca.crt
             - name: LENSPACK_ADMIN_PASSWORD
@@ -95,7 +97,7 @@ spec:
             secretName: {{ $cfg.secret }}
             defaultMode: 0400
             items:
-              - { key: TRINO_PASSWORD, path: password }
+              - { key: TRINO_ANALYTICS_PASSWORD, path: password }
         # Only the CA certificate, not the server's key.
         - name: trino-ca
           secret:

@@ -24,6 +24,10 @@ auth:
   secretHeader: x-lenspack-proxy-secret
   userHeader: x-forwarded-user
   rolesHeader: x-forwarded-groups
+  # The schemes whose department data the caller's departments may see
+  # (sdip-backend: owned schemes plus active access permits), for the packs'
+  # access rules and Trino's run_as principal.
+  attributeHeaders: { schemes: x-forwarded-schemes }
   editors: ["*"]
   maintainers: {{ $roles | toJson }}
   admins: {{ $roles | toJson }}

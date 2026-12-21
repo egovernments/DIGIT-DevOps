@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # One-time repository settings for env-guard / chart-guard enforce mode (docs/pr-guardrails/README.md).
-# Run by a repo admin AFTER the GitHub App exists and both repos have ENV_GUARD_APP_ID and
-# ENV_GUARD_APP_PRIVATE_KEY. Prints what it would do; pass --apply to change anything.
+# Run by a repo admin AFTER the App has Pull requests write (accepted on the org installation) and
+# both repos can read the org secrets BUILD_APP_CLIENT_ID and BUILD_APP_PRIVATE_KEY.
+# Prints what it would do; pass --apply to change anything.
 #
 #   .github/env-guard/enforce-settings.sh                 # dry run, all five branches + helm-charts
 #   .github/env-guard/enforce-settings.sh --apply
 #   BRANCHES="unified-dev unified-qa" .github/env-guard/enforce-settings.sh --apply
 #
 # Safe to re-run: every step checks the current state first. PRECHECK=no skips the App/secret
-# check, for a dry run before the App exists.
+# check.
 set -euo pipefail
 
-APP="${APP:-digit-env-guard}"                                   # the App's slug
+APP="${APP:-digit-devops-workflows}"                            # the App's slug (needs Pull requests write)
 ORG=egovernments
 DD="$ORG/DIGIT-DevOps"
 HC="$ORG/helm-charts"
@@ -25,11 +26,11 @@ say() { echo "== $*"; }
 
 say "App $APP"
 if [ "${PRECHECK:-yes}" = yes ]; then
-inst="$(gh api "orgs/$ORG/installations" --jq ".installations[] | select(.app_slug == \"$APP\") | .id")"
-if [ -z "$inst" ]; then echo "App $APP is not installed in $ORG. Create and install it first."; exit 1; fi
+prw="$(gh api "apps/$APP" --jq '.permissions.pull_requests // "none"')"
+if [ "$prw" != write ]; then echo "App $APP has Pull requests: $prw; it needs write."; exit 1; fi
 for r in "$DD" $([ "$HELM" = yes ] && echo "$HC"); do
-  have="$(gh api "repos/$r/actions/secrets" --jq '[.secrets[].name] | map(select(startswith("ENV_GUARD_APP_"))) | length')"
-  [ "$have" = 2 ] || { echo "$r is missing ENV_GUARD_APP_ID / ENV_GUARD_APP_PRIVATE_KEY."; exit 1; }
+  have="$(gh api "repos/$r/actions/organization-secrets" --jq '[.secrets[].name] | map(select(. == "BUILD_APP_CLIENT_ID" or . == "BUILD_APP_PRIVATE_KEY")) | length')"
+  [ "$have" = 2 ] || { echo "$r cannot read the org secrets BUILD_APP_CLIENT_ID / BUILD_APP_PRIVATE_KEY."; exit 1; }
 done
 fi
 

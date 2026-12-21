@@ -270,9 +270,12 @@ python3 .github/env-guard/backtest.py --branch unified-dev --prs prs.json --csv 
 
 ### Turn on enforce
 
-1. **GitHub App** `digit-env-guard` (org-owned, no webhook): repository permissions *Contents:
-   read & write*, *Pull requests: read & write*, *Metadata: read*. Install it on DIGIT-DevOps and
-   helm-charts. Add repository secrets `ENV_GUARD_APP_ID` and `ENV_GUARD_APP_PRIVATE_KEY` to both.
+1. **GitHub App** `digit-devops-workflows` (the existing DevOps workflows App) gets *Pull requests:
+   read & write* on top of its permissions; an org owner accepts the new permission on the
+   installation. It must be installed on DIGIT-DevOps and helm-charts. The workflows mint its token
+   from the org secrets `BUILD_APP_CLIENT_ID` / `BUILD_APP_PRIVATE_KEY`.
+   Note: that key is an org secret, so anyone who can run a workflow in a repo that reads it can mint
+   a token that merges past review on the env branches. Keep the secret scoped to the fewest repos.
 2. **Repository settings**, by a repo admin, with `.github/env-guard/enforce-settings.sh` (a dry run
    unless `--apply`; safe to re-run). For each branch in `BRANCHES` it lets the App merge without a
    human review and push past the restrictions (like `kargo-unified-dev`), dismisses stale

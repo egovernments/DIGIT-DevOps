@@ -50,3 +50,15 @@ hint() {
 ch <<<"$sql" || hint
 ch --queries-file /setup/udfs.sql || hint
 echo "SDIP setup done on $CH_HOST: databases $SDIP_DATABASES; users $READ_USER, $NL_SQL_USER (SHOW, SELECT on those databases only)"
+# Synthetic silver.beneficiary_spine (seedSyntheticSpine): created if missing,
+# filled only while empty.
+if [ "${SEED_SYNTHETIC_SPINE:-false}" = true ]; then
+  ch --queries-file /setup/synthetic_spine.sql || {
+    echo "Seeding the synthetic silver.beneficiary_spine failed as $CH_ADMIN_USER. If the error above is" >&2
+    echo "ACCESS_DENIED (Code: 497), that user needs CREATE TABLE and INSERT on silver.beneficiary_spine" >&2
+    echo "(backbone-services/clickhouse values, users.sdip_setup.grants)." >&2
+    exit 1
+  }
+  rows=$(ch --query "SELECT count() FROM silver.beneficiary_spine")
+  echo "silver.beneficiary_spine: $rows rows (synthetic seed; existing rows are never replaced)"
+fi

@@ -92,8 +92,8 @@ cluster-configs:
         studio-pdf-helper-service: "http://studio-pdf-helper-service.studio-3-0:8080/"
         service-request: "http://studio-service-request.studio-3-0:8080/"
         studio-analytics: "http://studio-analytics.studio-3-0:8080/"
-        # pdf-v3 (digitnxt/license-certificate), deployed in the lpms-3-0 module.
-        pdf-service: "http://pdf-v3.lpms-3-0:8080/"
+        # The core pdf service (core-3-0).
+        pdf-service: "http://pdf.core-3-0:8080/"
   secrets:
     db:
       namespace: [studio-3-0]
@@ -261,7 +261,7 @@ public-service-init:
             name: egov-service-host
             key: localization
       # Tenant onboarding (Enable Studio, public-service-init 3.0 builds with /v1/onboarding):
-      # the account check, the document categories, notify templates and pdf-v3 tables.
+      # the account check, the document categories and notify templates.
       - name: DIGIT3_ACCOUNT_HOST
         valueFrom:
           configMapKeyRef:
@@ -277,11 +277,6 @@ public-service-init:
           configMapKeyRef:
             name: egov-service-host
             key: notify
-      - name: EGOV_PDF_HOST
-        valueFrom:
-          configMapKeyRef:
-            name: egov-service-host
-            key: pdf-service
       # Per-environment keys of the UI settings record (MDMS env.GlobalConfig) that Enable Studio
       # creates for a new tenant: the values this environment's UI uses today
       # (globalConfigsStudioLTS.js). ONBOARDING_UI_ENVIRONMENT and ONBOARDING_UI_MATOMO_* stay
@@ -392,7 +387,7 @@ studio-pdf:
 studio-pdf-helper-service:
   chart-version: "3.0.2"
   db-sslmode: disable
-  # Saves the designer's PDF designs as pdf-v3 templates (EGOV_PDF_HOST below) and embeds their
+  # Saves the designer's PDF designs in the core pdf service (EGOV_PDF_HOST below) and embeds their
   # images, downloading them only from PDF_IMAGE_HOSTS: the hosts filestore's file links point
   # to. core-3-0 filestore signs links for minio-3-0.unified-dev.digit.org (#6387); the old in-cluster
   # host stays for designs that embed links made before. Check one real link.
@@ -402,7 +397,7 @@ studio-pdf-helper-service:
   extraEnv:
     app: |
       - name: EGOV_PDF_HOST
-        value: "http://pdf-v3.lpms-3-0:8080"
+        value: "http://pdf.core-3-0:8080"
       - name: PDF_IMAGE_HOSTS
         value: "minio-3-0.unified-dev.digit.org,minio.backbone-3-0:9000,minio.backbone-3-0"
       - name: KUBE_API_URL

@@ -111,21 +111,20 @@ def status_blocks():
 
 
 def list_blocks():
-    # One field per cluster: Slack lays fields 2-up on desktop and stacks them on
-    # mobile, so this reads cleanly on both (a monospace table overflows on phones).
-    fields = []
-    for name in azure_ops.CLUSTERS:
-        try:
-            dg, _, dnext = _sched_state(name, "down")
-            ug, _, unext = _sched_state(name, "up")
-            fields.append({"type": "mrkdwn", "text":
-                           f"*{name}*\n{dg} down · {actions.fmt_tbl(dnext)}\n{ug} up · {actions.fmt_tbl(unext)}"})
-        except Exception as exc:  # noqa: BLE001
-            fields.append({"type": "mrkdwn", "text": f"*{name}*\n⚠️ {str(exc)[:40]}"})
+    # One section (single line) per cluster. Slack can't tell us the client platform,
+    # so we need one layout that works everywhere: a single column reads as a list on
+    # desktop and stacks line-by-line on mobile. (Fields force a 2-up grid on desktop;
+    # a monospace table overflows on phones -- both looked bad on one device.)
     out = [
         _header("Clusters"),
         _context("Times IST · 🟢 on · 🔴 off · ⏸️ paused · 🟠 moved"),
     ]
-    for i in range(0, len(fields), 10):  # Slack caps a section at 10 fields
-        out.append({"type": "section", "fields": fields[i:i + 10]})
+    for name in azure_ops.CLUSTERS:
+        try:
+            dg, _, dnext = _sched_state(name, "down")
+            ug, _, unext = _sched_state(name, "up")
+            out.append(_section(
+                f"*{name}*  ·  {dg} down {actions.fmt_tbl(dnext)}  ·  {ug} up {actions.fmt_tbl(unext)}"))
+        except Exception as exc:  # noqa: BLE001
+            out.append(_section(f"⚠️ *{name}* — {str(exc)[:60]}"))
     return out

@@ -46,8 +46,12 @@ spec:
           imagePullPolicy: {{ $cfg.image.pullPolicy }}
           args: ["serve", "--config", "/config/lenspack.yaml", "--port", "{{ $cfg.httpPort }}"]
           env:
-            - name: CLICKHOUSE_URL
-              valueFrom: { secretKeyRef: { name: {{ $cfg.secret }}, key: LENSPACK_CLICKHOUSE_URL } }
+            # Every query goes through Trino; the password is read from the
+            # mounted file, never put in the URL.
+            - name: TRINO_URL
+              value: {{ printf "trino://%s@%s:%v/%s/%s?secure=true&password_file=/trino/password" (urlquery $cfg.trino.user) $cfg.trino.host $cfg.trino.port (urlquery $cfg.trino.catalog) (urlquery $cfg.trino.schema) | quote }}
+            - name: NODE_EXTRA_CA_CERTS
+              value: /trino-ca/ca.crt
             - name: LENSPACK_ADMIN_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $cfg.secret }}, key: LENSPACK_ADMIN_PASSWORD } }
             {{- if $llm }}
@@ -72,6 +76,8 @@ spec:
           volumeMounts:
             - { name: config, mountPath: /config, readOnly: true }
             - { name: data, mountPath: /data }
+            - { name: trino-password, mountPath: /trino, readOnly: true }
+            - { name: trino-ca, mountPath: /trino-ca, readOnly: true }
             {{- if $llm.apiKeyFile }}
             - { name: llm-key, mountPath: /llm, readOnly: true }
             {{- end }}
@@ -84,6 +90,18 @@ spec:
           configMap: { name: {{ .Release.Name }}-config }
         - name: data
           persistentVolumeClaim: { claimName: {{ .Release.Name }}-data }
+        - name: trino-password
+          secret:
+            secretName: {{ $cfg.secret }}
+            defaultMode: 0400
+            items:
+              - { key: TRINO_PASSWORD, path: password }
+        # Only the CA certificate, not the server's key.
+        - name: trino-ca
+          secret:
+            secretName: {{ $cfg.trino.caSecret }}
+            items:
+              - { key: ca.crt, path: ca.crt }
         {{- if $llm.apiKeyFile }}
         # Not optional: without LLM_API_KEY in the Secret the pod does not
         # start (FailedMount) rather than running a chat that cannot sign in.

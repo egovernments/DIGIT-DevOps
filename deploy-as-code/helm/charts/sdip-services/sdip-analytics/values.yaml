@@ -14,10 +14,27 @@ imagePullSecrets: []
 replicas: 1
 httpPort: 8787
 
-# Secret with LENSPACK_CLICKHOUSE_URL (sdip_read_user on the shared ClickHouse),
-# LENSPACK_ADMIN_PASSWORD and, for the chat, LLM_API_KEY (rendered by
-# cluster-configs).
+# Secret with TRINO_PASSWORD (trino.user's sign-in), LENSPACK_ADMIN_PASSWORD
+# and, for the chat, LLM_API_KEY (rendered by cluster-configs).
 secret: sdip-analytics-stack
+
+# Lenspack reads data only through Trino (sdip-trino), so Trino's access rules
+# apply to every board and chat query; it connects to no database directly.
+# The URL is built from these values as env TRINO_URL; the password is not in
+# it: Lenspack reads it from /trino/password, mounted from the Secret's
+# TRINO_PASSWORD. Trino's certificate is verified with ca.crt from caSecret
+# (cert-manager, sdip-trino's templates/certificates.yaml).
+#   host     sdip-trino's Service (same namespace)
+#   user     sdip-trino's trinoUser
+#   catalog  the catalog, and schema, that unqualified tables in the pack
+#            (silver.beneficiary_spine) are read from
+trino:
+  host: sdip-trino
+  port: 8443
+  user: sdip
+  catalog: clickhouse
+  schema: silver
+  caSecret: sdip-trino-tls
 
 service:
   type: ClusterIP
@@ -64,7 +81,7 @@ chat:
 # (LENSPACK_LLM_PROVIDERS, from chat above).
 config: |
   sources:
-    spine: { url: env:CLICKHOUSE_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }
+    spine: { url: env:TRINO_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }
   packs:
     - { pack: /app/sdip/beneficiary.pack.yaml, source: spine, boards: /app/sdip/boards }
   store: { kind: duckdb, path: /data/boards.duckdb }

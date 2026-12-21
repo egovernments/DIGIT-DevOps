@@ -59,7 +59,7 @@ for b in $BRANCHES; do
   # Push restrictions: only where they exist (unified-sandbox has none).
   if apps="$(gh api "$p/restrictions/apps" --jq '.[].slug' 2>/dev/null)"; then
     if grep -qx "$APP" <<<"$apps"; then echo "  restrictions: $APP already allowed"
-    else run gh api -X POST "$p/restrictions/apps" -f "apps[]=$APP" --silent; fi
+    else run gh api -X POST "$p/restrictions/apps" --input - --silent <<<"[\"$APP\"]"; fi
   else
     echo "  restrictions: none on this branch"
   fi
@@ -91,7 +91,7 @@ if [ "$HELM" = yes ]; then
   hp="repos/$HC/branches/master/protection"
   happs="$(gh api "$hp/restrictions/apps" --jq '.[].slug')"
   if grep -qx "$APP" <<<"$happs"; then echo "  restrictions: $APP already allowed"
-  else run gh api -X POST "$hp/restrictions/apps" -f "apps[]=$APP" --silent; fi
+  else run gh api -X POST "$hp/restrictions/apps" --input - --silent <<<"[\"$APP\"]"; fi
   # Add `chart-guard` to the master ruleset's required checks, keeping everything else as it is.
   rid="$(gh api "repos/$HC/rulesets" --jq '.[] | select(.name == "master") | .id')"
   rs="$(gh api "repos/$HC/rulesets/$rid")"

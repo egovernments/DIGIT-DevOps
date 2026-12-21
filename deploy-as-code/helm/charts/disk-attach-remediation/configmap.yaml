@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: disk-attach-remediation-script
+  namespace: kube-system
+  labels:
+    app: disk-attach-remediation
+data:
+  remediate.sh: |
+    #!/usr/bin/env bash
+    # Self-healing remediation for pods stuck on Azure-disk attach failures that a
+    # reschedule fixes: the node is at its per-node LUN cap (D4as_v5 = 8) or the disk
+    # is still attached elsewhere (Multi-Attach). Deletes the stuck pods ONE AT A TIME
+    # so they reschedule onto a node with a free LUN. Cordons full nodes first so a
+    # freed pod cannot re-pack a saturated node; always uncordons afterwards.
+    #
+    # It never touches pods failing for any other reason (image pull, config, etc.).
+    set -uo pipefail
+    export HOME=/tmp
+
+    LUN_CAP="${LUN_CAP:-8}"       # Azure data-disk cap per node (SKU-dependent)
+    MAX_DELETE="${MAX_DELETE:-15}" # safety cap on deletions per run
+    PAUSE="${PAUSE:-20}"          # seconds between deletions (one-at-a-time)
+    ANN="disk-attach-remediation/cordoned"
+    SIG='Multi-Attach|cannot find Lun|in current disk list|could not be found on node'
+
+    log(){ echo "$(date -u +%FT%TZ) $*"; }
+
+    uncordon_node(){
+      kubectl uncordon "$1" >/dev/null 2>&1 && log "uncordoned $1"
+      kubectl annotate node "$1" "${ANN}-" >/dev/null 2>&1 || true
+    }
+
+    # 0. Recover any node left cordoned by a prior (possibly killed) run.
+    for n in $(kubectl get nodes -o json 2>/dev/null \
+                | jq -r --arg a "$ANN" '.items[] | select(.metadata.annotations[$a]=="true") | .metadata.name'); do
+      log "recovering stale cordon on $n"
+      uncordon_node "$n"
+    done
+
+    CORDONED=()
+    cleanup(){ for n in "${CORDONED[@]:-}"; do [ -n "${n:-}" ] && uncordon_node "$n"; done; }
+    trap cleanup EXIT TERM INT
+
+    # 1. Pods with a recent disk-attach failure event.
+    mapfile -t TARGETS < <(
+      kubectl get events -A --field-selector reason=FailedAttachVolume -o json 2>/dev/null \
+      | jq -r --arg sig "$SIG" '.items[]
+            | select(.involvedObject.kind=="Pod")
+            | select((.message // "") | test($sig))
+            | "\(.involvedObject.namespace)/\(.involvedObject.name)"' \
+      | sort -u )
+    [ "${#TARGETS[@]}" -eq 0 ] && { log "no disk-attach-stuck pods; nothing to do"; exit 0; }
+
+    # 2. Keep only pods that are still not Ready (drop ones already recovered).
+    STUCK=()
+    for t in "${TARGETS[@]}"; do
+      ns="${t%%/*}"; pod="${t##*/}"
+      phase=$(kubectl get pod "$pod" -n "$ns" -o jsonpath='{.status.phase}' 2>/dev/null) || continue
+      [ -z "$phase" ] && continue
+      ready=$(kubectl get pod "$pod" -n "$ns" -o jsonpath='{range .status.containerStatuses[*]}{.ready}{"\n"}{end}' 2>/dev/null)
+      if [ "$phase" = "Running" ] && ! printf '%s' "$ready" | grep -qw false; then
+        continue
+      fi
+      STUCK+=("$t")
+    done
+    [ "${#STUCK[@]}" -eq 0 ] && { log "all flagged pods already recovered"; exit 0; }
+    log "disk-attach-stuck pods (${#STUCK[@]}): ${STUCK[*]}"
+
+    # 3. Cordon nodes at/above the LUN cap so freed pods cannot re-pack them.
+    mapfile -t FULL < <(
+      kubectl get volumeattachments -o json 2>/dev/null \
+      | jq -r '.items[] | select(.status.attached==true)
+            | select((.spec.attacher // "") | test("azure")) | .spec.nodeName' \
+      | sort | uniq -c | awk -v cap="$LUN_CAP" '$1>=cap{print $2}' )
+    for n in "${FULL[@]:-}"; do
+      [ -z "${n:-}" ] && continue
+      if kubectl cordon "$n" >/dev/null 2>&1; then
+        kubectl annotate node "$n" "${ANN}=true" --overwrite >/dev/null 2>&1 || true
+        CORDONED+=("$n"); log "cordoned full node $n (>=$LUN_CAP LUNs)"
+      fi
+    done
+
+    # 4. Delete stuck pods one-at-a-time; the scheduler re-places each on a free-LUN node.
+    count=0
+    for t in "${STUCK[@]}"; do
+      [ "$count" -ge "$MAX_DELETE" ] && { log "reached MAX_DELETE=$MAX_DELETE; stopping"; break; }
+      ns="${t%%/*}"; pod="${t##*/}"
+      if kubectl delete pod "$pod" -n "$ns" --wait=false >/dev/null 2>&1; then
+        log "deleted $ns/$pod -> rescheduling"
+        count=$((count+1)); sleep "$PAUSE"
+      else
+        log "could not delete $ns/$pod (already gone?)"
+      fi
+    done
+    log "run complete; rescheduled $count pod(s)"
+    # trap cleanup uncordons the nodes on exit

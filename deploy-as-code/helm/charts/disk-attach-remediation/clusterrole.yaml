@@ -1,0 +1,23 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: disk-attach-remediation
+  labels:
+    app: disk-attach-remediation
+rules:
+  # Read pods and delete the ones stuck on a disk attach so they reschedule.
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "delete"]
+  # Read the FailedAttachVolume events that flag stuck pods.
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["get", "list"]
+  # Cordon/uncordon full nodes (patch spec.unschedulable) + annotate them.
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "patch", "update"]
+  # Count attached Azure disks per node to find nodes at the LUN cap.
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["volumeattachments"]
+    verbs: ["get", "list"]

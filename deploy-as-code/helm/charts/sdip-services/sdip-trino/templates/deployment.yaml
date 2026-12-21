@@ -34,7 +34,7 @@ spec:
 {{ toYaml . | indent 8 }}
       {{- end }}
       initContainers:
-        # Hashes TRINO_PASSWORD into the file authenticator's password file,
+        # Hashes TRINO_PASSWORD (and TRINO_ANALYTICS_PASSWORD) into the file authenticator's password file,
         # using the JDK in the Trino image.
         - name: password-file
           image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
@@ -45,6 +45,12 @@ spec:
               value: {{ $cfg.trinoUser | quote }}
             - name: TRINO_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: TRINO_PASSWORD } }
+            # sdip-analytics' own account, once trinoAnalyticsPassword is in the
+            # env's secrets; until then only trinoUser exists.
+            - name: TRINO_ANALYTICS_USER
+              value: {{ $cfg.analyticsUser | quote }}
+            - name: TRINO_ANALYTICS_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: TRINO_ANALYTICS_PASSWORD, optional: true } }
           volumeMounts:
             - { name: etc, mountPath: /opt/sdip/PasswordFile.java, subPath: PasswordFile.java, readOnly: true }
             - { name: auth, mountPath: /auth }

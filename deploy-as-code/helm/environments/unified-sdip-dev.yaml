@@ -223,7 +223,9 @@ cluster-configs:
     ## in unified-sdip-dev-secrets.yaml and never here. The Secret is not
     ## rendered until all nine are set. Optional: llmApiKey,
     ## the API key for sdip-analytics' chat provider (see sdip-analytics.chat
-    ## below), same file.
+    ## below), and trinoAnalyticsPassword (16+ chars), the Trino sign-in for
+    ## sdip-analytics' own account (sdip-trino.analyticsUser), same file.
+    ## sdip-analytics does not start until trinoAnalyticsPassword is set.
     sdip-analytics-stack:
       namespace: [ sdip ]
       name: sdip-analytics-stack
@@ -473,7 +475,7 @@ sdip-ui:
 ## bump analyticsStackSecretRevision below; the pods of sdip-sqlserver,
 ## sdip-oracle, sdip-trino and sdip-analytics then restart (the databases too,
 ## briefly), and sdip-clickhouse-setup runs again.
-## - Bumping is enough for trinoPassword, lenspackAdminPassword, llmApiKey,
+## - Bumping is enough for trinoPassword, trinoAnalyticsPassword, lenspackAdminPassword, llmApiKey,
 ##   clickhouseReadUserPassword and clickhouseNlSqlUserPassword (the setup Job
 ##   sets SDIP's ClickHouse users' passwords on every run).
 ## - trinoKeystorePassword: bump, and also renew the certificate
@@ -534,6 +536,9 @@ sdip-trino:
   image:
     repository: trinodb/trino
     tag: "484"
+  # sdip-analytics' own Trino account; both sdip-trino and sdip-analytics
+  # read this one value. Its password is trinoAnalyticsPassword.
+  analyticsUser: sdip-analytics
   # For the SDIP team's SQL clients (DBeaver/DataGrip/Trino CLI): sign in as
   # user sdip with trinoPassword. Read-only on every catalog (rules.json).
   # HTTP-01 certificate; the host resolves via the *.unified-dev wildcard.

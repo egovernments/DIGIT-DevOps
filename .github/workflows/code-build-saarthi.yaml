@@ -2,9 +2,9 @@
 # Delegates the build (+ Trivy code/image gate, cosign) to the central engine
 # (reusable-build.yaml) in this same repo, producing egovio/saarthi:<branch>-<sha>.
 # Dispatch builds by hand; a push to master that changes saarthi/ auto-builds.
-# Delivery is Saarthi-specific and lives here, NOT in the engine: Saarthi runs on
-# the automation-hub VM (not a cluster), so a successful master build SSHes to the
-# VM and rolls it to the new image. The engine keeps its own Kargo flow for clusters.
+# Delivery is handled by Kargo: the `tools` project's Warehouse watches
+# egovio/saarthi for new master-<sha> tags and auto-promotes to the `tools`
+# namespace on unified-dev (AKS). No rollout step lives here.
 name: Build — Saarthi
 run-name: Build — Saarthi (${{ inputs.build_branch || github.ref_name }})
 
@@ -41,33 +41,3 @@ jobs:
       DOCKER_ACCESS_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
       dashboard_ingest_token: ${{ secrets.DASHBOARD_INGEST_TOKEN }}
       SECURITY_REPORTS_WRITE_SAS: ${{ secrets.SECURITY_REPORTS_WRITE_SAS }}
-
-  # Saarthi-only VM rollout (no Kargo). Runs only on a successful master build.
-  deploy:
-    needs: build
-    if: ${{ needs.build.result == 'success' && (github.event_name == 'push' || inputs.build_branch == 'master') }}
-    runs-on: ${{ vars.BUILD_RUNNER || 'ubuntu-latest' }}
-    concurrency:
-      group: saarthi-vm-deploy
-      cancel-in-progress: false
-    steps:
-      - name: Roll the automation-hub VM to the new image
-        env:
-          SSH_KEY: ${{ secrets.SAARTHI_VM_SSH_KEY }}
-          VM_HOST: ${{ secrets.SAARTHI_VM_SSH_HOST }}
-          IMAGE: ${{ needs.build.outputs.docker_image }}
-        run: |
-          set -euo pipefail
-          TAG="${IMAGE##*:}"
-          echo "Deploying ${IMAGE} (tag ${TAG}) to the automation-hub VM"
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
-            azureuser@"${VM_HOST}" \
-            "set -e; cd /opt/automation-hub/saarthi; \
-             grep -q '^SAARTHI_TAG=' .env && sed -i 's#^SAARTHI_TAG=.*#SAARTHI_TAG=${TAG}#' .env || echo 'SAARTHI_TAG=${TAG}' >> .env; \
-             docker compose pull; \
-             docker compose up -d; \
-             docker image prune -f >/dev/null 2>&1 || true; \
-             docker inspect saarthi --format 'deployed={{.Config.Image}} running={{.State.Running}} restarts={{.RestartCount}}'"

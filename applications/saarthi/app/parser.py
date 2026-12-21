@@ -25,6 +25,32 @@ _UP_WORDS = {"scale-up", "scaleup", "up", "start"}
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _STRUCTURAL = set().union(*INTENTS.values()) | {"to", "at", "for", "the", "cluster", "on", "by"}
 
+# Relative time: "in 30m", "in 2h", "after 1d6h", "in 30 minutes from now".
+_REL_RE = re.compile(
+    r"(?i)\b(?:in|after)\s+"
+    r"((?:\d+\s*(?:days?|hours?|hrs?|minutes?|mins?|[dhm])\s*)+)"
+    r"(?:\s+from\s+now)?"
+)
+# A time is present at all (absolute or relative): guards plain-English inference.
+_TIMEISH = re.compile(
+    r"(?i)\b(\d{1,2}[:.]\d{2}|\d{1,2}\s*[ap]\.?m|\d{1,2}[/-]\d{1,2}"
+    r"|tomorrow|tonight|today|noon|midnight)\b"
+)
+
+
+def _rel_minutes(blob):
+    total = 0
+    for n, unit in re.findall(r"(\d+)\s*([a-z]+)", blob.lower()):
+        u = unit[0]
+        total += int(n) * (1440 if u == "d" else 60 if u == "h" else 1)
+    return total
+
+
+def _looks_timed(raw):
+    low = raw.lower()
+    return bool(_REL_RE.search(low) or _TIMEISH.search(low)
+                or any(m in low for m in _MONTHS))
+
 
 class ParseError(Exception):
     pass
@@ -88,6 +114,34 @@ def _clean_reason(s):
     return s or None
 
 
+# Command scaffolding to drop when a reason is extracted (verbs, direction, cluster,
+# time connectors, bare durations) so only the human justification survives.
+_CHANGE_SKIP = (set().union(*INTENTS.values()) | _DOWN_WORDS | _UP_WORDS
+                | {"scale", "to", "at", "in", "after", "from", "now"})
+
+
+def _strip_struct(text, cluster):
+    if not text:
+        return None
+    skip = _CHANGE_SKIP | {cluster}
+    kept = [w for w in text.split()
+            if w.lower().strip(",@") not in skip
+            and not re.fullmatch(r"\d+[a-z]*", w.lower().strip(","))]
+    return _clean_reason(" ".join(kept))
+
+
+def _relative_change(raw, now, cluster):
+    """A relative offset ("... in 30m") -> (when, reason) for a change; else (None, None)."""
+    m = _REL_RE.search(raw)
+    if not m:
+        return None, None
+    total = _rel_minutes(m.group(1))
+    if total <= 0:
+        return None, None
+    rest = raw[:m.start()] + " " + raw[m.end():]
+    return now + datetime.timedelta(minutes=total), _strip_struct(rest, cluster)
+
+
 def _find_datetime(raw, now):
     # Split once on the first separator so a reason that itself contains
     # "to"/"at" stays with the tail instead of truncating the time.
@@ -127,6 +181,10 @@ def parse(text, clusters, now=None):
     low = [t.lower() for t in tokens]
 
     intent = _find_intent(low)
+    # Plain-English fallback: a bare direction plus a time ("scale down X in 30m",
+    # "unified-dev scale-up tomorrow 6am") means move that next run.
+    if intent is None and _find_kind(low) and _looks_timed(raw):
+        intent = "change"
     if intent in (None, "help"):
         return Parsed("help")
     if intent in ("status", "list"):
@@ -155,16 +213,19 @@ def parse(text, clusters, now=None):
             if lo.strip(",") not in _skip and orig != dur_tok
         ).strip()
         return Parsed("pause", cluster=cluster, kind="down",
-                      duration_min=dur, reason=reason or "(no reason given)")
+                      duration_min=dur, reason=_clean_reason(reason))
 
     # intent == change
     kind = _find_kind(low)
     if not kind:
         raise ParseError("Scale-down or scale-up? Say e.g. `scale-down` or `scale-up`.")
-    when, reason = _find_datetime(raw, now)
+    when, reason = _relative_change(raw, now, cluster)
     if when is None:
-        raise ParseError("I couldn't read the new time. Try e.g. `19 Dec 2:30 AM` "
-                         "(also ok: `2.30am`, `2:30 AM`, `02:30`).")
+        when, reason = _find_datetime(raw, now)
+        reason = _strip_struct(reason, cluster)
+    if when is None:
+        raise ParseError("I couldn't read the new time. Try `19 Dec 2:30 AM` "
+                         "(also ok: `2.30am`, `02:30`) or a relative `in 2h` / `in 30m`.")
     if when <= now:
         raise ParseError(f"That time is in the past: {when.strftime('%d %b %Y, %H:%M IST')}.")
     return Parsed("change", cluster=cluster, kind=kind,

@@ -14,12 +14,13 @@ HELP = (
     "*Saarthi* — one command, plain English.\n"
     "• `/action pause <cluster> <duration> [reason]` — hold scale-down (e.g. `2d`, `12h`, `2d6h`)\n"
     "• `/action resume <cluster>` — restore the regular schedule now\n"
-    "• `/action change <cluster> scale-down to <when>` — move the next scale-down\n"
+    "• `/action change <cluster> scale-down to <when>` — move the next scale-down "
+    "(absolute `19 Dec 2:30 AM` or relative `in 2h`, `in 30m`)\n"
     "• `/action change <cluster> scale-up to <when>` — move the next scale-up\n"
     "• `/action status` — active pauses and reschedules\n"
     "• `/action list` — clusters, next scale-down / scale-up\n"
     "_Examples:_ `/action change unified-dev scale-down to 19 Dec 2:30 AM` · "
-    "`/action scale-up unified-dev change to 19 dec 6am` · `/action pause unified-dev 2d health testing`"
+    "`/action scale-down unified-dev in 30m` · `/action pause unified-dev 2d health testing`"
 )
 
 
@@ -58,8 +59,7 @@ def handle_action(ack, respond, command):
     elif p.intent == "resume":
         respond(blocks=blocks.confirm_resume(p.cluster, p.kind))
     elif p.intent == "change":
-        respond(blocks=blocks.confirm_reschedule(p.cluster, p.kind, p.when.isoformat(),
-                                                 p.reason or "(no reason given)"))
+        respond(blocks=blocks.confirm_reschedule(p.cluster, p.kind, p.when.isoformat(), p.reason))
 
 
 def on_confirm(ack, body, respond):

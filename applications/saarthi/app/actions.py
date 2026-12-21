@@ -21,6 +21,10 @@ def now_utc():
     return datetime.datetime.now(datetime.timezone.utc)
 
 
+def _reason_sfx(reason):
+    return f" — {reason}" if reason else ""
+
+
 def fmt(dt):
     if dt is None:
         return "unknown"
@@ -82,7 +86,7 @@ def do_pause(cluster, minutes, reason, user, respond):
     respond(replace_original=True,
             text=f":white_check_mark: Paused scale-down on `{cluster}` until {fmt(resume_at)}. "
                  f"It resumes automatically.")
-    notify(f":pause_button: <@{user}> paused scale-down on *{cluster}* until {fmt(resume_at)} ({reason}).")
+    notify(f":pause_button: <@{user}> paused scale-down on *{cluster}* until {fmt(resume_at)}{_reason_sfx(reason)}.")
 
 
 def do_resume(cluster, user, respond, kind="down"):
@@ -142,7 +146,7 @@ def do_reschedule(cluster, kind, when_utc, user, reason, respond):
     respond(replace_original=True,
             text=(f":white_check_mark: Rescheduled *{azure_ops.label(kind)}* on `{cluster}` to {fmt(when_utc)}. "
                   f"Regular schedule resumes {fmt(reenable_at)}."))
-    notify(f":calendar: <@{user}> moved *{azure_ops.label(kind)}* on *{cluster}* to {fmt(when_utc)} ({reason}).")
+    notify(f":calendar: <@{user}> moved *{azure_ops.label(kind)}* on *{cluster}* to {fmt(when_utc)}{_reason_sfx(reason)}.")
 
 
 # ---------- timed restore + startup reload ----------

@@ -45,8 +45,9 @@ def confirm_pause(cluster, minutes, reason):
         f"*Pause scale-down on* `{cluster}`?",
         f"Next scale-down now: *{actions.fmt(sd['next_run'])}* (will be skipped)",
         f"Resumes automatically: *{actions.fmt(resume_at)}*",
-        f"Reason: {reason}",
     ]
+    if reason:
+        lines.append(f"Reason: {reason}")
     value = json.dumps({"action": "pause", "cluster": cluster, "minutes": minutes, "reason": reason})
     return [_section("\n".join(lines)), _buttons(value)]
 
@@ -78,7 +79,8 @@ def confirm_reschedule(cluster, kind, when_iso, reason):
         lines.append(f"_Replaces the current pause (would have resumed {actions.fmt_short(existing['reenable_at'])})_")
     elif existing and existing.get("type") == "reschedule":
         lines.append(f"_Replaces the current reschedule (to {actions.fmt_short(existing.get('when'))})_")
-    lines.append(f"Reason: {reason}")
+    if reason:
+        lines.append(f"Reason: {reason}")
     value = json.dumps({"action": "reschedule", "cluster": cluster, "kind": kind,
                         "when": when_iso, "reason": reason})
     return [_section("\n".join(lines)), _buttons(value)]
@@ -91,41 +93,39 @@ def status_blocks():
     blocks = [_header("Active overrides")]
     for ov in overrides.values():
         who = f"<@{ov['user']}>" if ov.get("user") else "unknown"
-        reason = ov.get("reason") or "no reason"
+        reason = ov.get("reason")
+        meta = f"_{who}_" if not reason else f"_{who} · {reason}_"
         if ov.get("type") == "reschedule":
             blocks.append(_section(
                 f"🟠 *`{ov['cluster']}`* · {azure_ops.label(ov['kind'])} moved\n"
                 f"→ runs *{actions.fmt_short(ov.get('when'))}*  ·  restores {actions.fmt_short(ov['reenable_at'])}\n"
-                f"_{who} · {reason}_"
+                f"{meta}"
             ))
         else:
             blocks.append(_section(
                 f"⏸️ *`{ov['cluster']}`* · scale-down paused\n"
                 f"→ resumes *{actions.fmt_short(ov['reenable_at'])}*\n"
-                f"_{who} · {reason}_"
+                f"{meta}"
             ))
     return blocks
 
 
 def list_blocks():
-    rows = []
+    # One field per cluster: Slack lays fields 2-up on desktop and stacks them on
+    # mobile, so this reads cleanly on both (a monospace table overflows on phones).
+    fields = []
     for name in azure_ops.CLUSTERS:
         try:
             dg, _, dnext = _sched_state(name, "down")
             ug, _, unext = _sched_state(name, "up")
-            rows.append((name, dg, actions.fmt_tbl(dnext), ug, actions.fmt_tbl(unext)))
+            fields.append({"type": "mrkdwn", "text":
+                           f"*{name}*\n{dg} down · {actions.fmt_tbl(dnext)}\n{ug} up · {actions.fmt_tbl(unext)}"})
         except Exception as exc:  # noqa: BLE001
-            rows.append((name, "⚠️", str(exc)[:24], "⚠️", ""))
-    w = max([len("CLUSTER")] + [len(r[0]) for r in rows])
-    tw = max([12] + [len(r[2]) for r in rows] + [len(r[4]) for r in rows])
-    head = f"{'CLUSTER'.ljust(w)}     SCALE-DOWN{' ' * (tw - 2)}SCALE-UP"
-    body = "\n".join(
-        f"{name.ljust(w)}   {dg} {dn.ljust(tw)}   {ug} {un}"
-        for name, dg, dn, ug, un in rows
-    )
-    table = f"```\n{head}\n{body}\n```"
-    return [
+            fields.append({"type": "mrkdwn", "text": f"*{name}*\n⚠️ {str(exc)[:40]}"})
+    out = [
         _header("Clusters"),
         _context("Times IST · 🟢 on · 🔴 off · ⏸️ paused · 🟠 moved"),
-        _section(table),
     ]
+    for i in range(0, len(fields), 10):  # Slack caps a section at 10 fields
+        out.append({"type": "section", "fields": fields[i:i + 10]})
+    return out

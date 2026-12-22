@@ -80,6 +80,19 @@ cluster-configs:
               workerClientId: 'citizen',
             },
           };
+        explainer-videos-proxy.conf: |
+          location ^~ /explainer-videos/unified-dev-bucket-s3/CREST/crest-video/ {
+              limit_except GET { deny all; }
+              access_log off;
+
+              proxy_pass http://minio.backbone:9000/unified-dev-bucket-s3/CREST/crest-video/;
+              proxy_set_header Host minio.backbone:9000;
+              proxy_set_header Authorization "";
+              proxy_set_header Cookie "";
+              proxy_connect_timeout 5s;
+              proxy_read_timeout 30s;
+              proxy_max_temp_file_size 0;
+          }
         # Everything below is read by nobody today and kept only so this file still
         # describes the environment if CREST later opts back into the shared block.
         # chart 3.0.1 sets appType "" (its application.yml owns the Hikari pool and
@@ -284,6 +297,12 @@ crest:
         value: https://crest.test-lts.digit.org
       - name: CREST_ISSUER_BASE_URL
         value: https://test-lts.digit.org/crest/api/v1
+      - name: CREST_VIDEO_PUBLIC_STORAGE_URL
+        value: https://crest.test-lts.digit.org/explainer-videos
+      - name: CREST_VIDEO_HOW_CREST_WORKS_FILE_ID
+        value: eaf792e6-db66-4ea7-818d-eafa7047f974
+      - name: CREST_VIDEO_HOW_A_WORK_DEFINITION_IS_BUILT_FILE_ID
+        value: d378c86f-4a71-458a-b3e2-195acf6476bd
 crest-ui:
   chart-version: "3.0.1"
   image:
@@ -298,8 +317,14 @@ crest-ui:
         items:
           - key: config.js
             path: config.js
+          - key: explainer-videos-proxy.conf
+            path: explainer-videos-proxy.conf
   extraVolumeMounts: |
     - name: runtime-config
       mountPath: /usr/share/nginx/html/config.js
       subPath: config.js
+      readOnly: true
+    - name: runtime-config
+      mountPath: /etc/nginx/proxy.d/explainer-videos.conf
+      subPath: explainer-videos-proxy.conf
       readOnly: true

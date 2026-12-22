@@ -72,16 +72,19 @@ cluster-configs:
         # hcm-3-0
         attendance: "http://attendance.hcm-3-0:8080"
         beneficiary-idgen: "http://beneficiary-idgen.hcm-3-0:8080/"
+        census-service: "http://census-service.hcm-3-0:8080"
         excel-ingestion: "http://excel-ingestion.hcm-3-0:8080/"
         expense: "http://expense.hcm-3-0:8080"
         facility: "http://facility.hcm-3-0:8080/"
         health-expense-calculator: "http://health-expense-calculator.hcm-3-0:8080"
         household: "http://household.hcm-3-0:8080/"
         muster-roll: "http://muster-roll.hcm-3-0:8080"
+        plan-service: "http://plan-service.hcm-3-0:8080"
         product: "http://product.hcm-3-0:8080/"
         project: "http://project.hcm-3-0:8080/"
         project-factory: "http://project-factory.hcm-3-0:8080/"
         referralmanagement: "http://referralmanagement.hcm-3-0:8080/"
+        resource-generator: "http://resource-generator.hcm-3-0:8080"
         service-request: "http://service-request.hcm-3-0:8080/"
         worker-registry: "http://worker-registry.hcm-3-0:8080"
         # Until a compatible endpoint is configured, fail calls locally instead of using a legacy host.
@@ -151,6 +154,12 @@ beneficiary-idgen:
     dbMigration:
       image:
         tag: 'develop-1dad703'
+census-service:
+  serviceHostKeys:
+    DIGIT_SERVICES_BOUNDARY_BASE_URL: boundary
+    DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
+    EGOV_PLAN_SERVICE_HOST: plan-service
+
 expense:
   # Verify DIGIT 3 bill workflows, including background transitions, before promotion.
   ingress:
@@ -343,10 +352,24 @@ persister: # Kafka -> Postgres persister for HCM records
     ref: "develop"
     link: "hcmnxt"
   # Project Factory and Excel ingestion keep their mappings under local-setup.
-  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/project-factory-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/excel-ingestion-persister.yml,file:///work-dir/hcmnxt/backend/service-request/src/main/resources/service-request-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-dispatch-log-persister.yml,file:///work-dir/hcmnxt/backend/household/src/main/resources/household-persister.yml,file:///work-dir/hcmnxt/backend/referralmanagement/src/main/resources/referral-management-persister.yml,file:///work-dir/hcmnxt/backend/attendance/src/main/resources/attendance-service-persister.yml,file:///work-dir/hcmnxt/backend/muster-roll/src/main/resources/muster-roll-persister.yml,file:///work-dir/hcmnxt/backend/expense/src/main/resources/expense-persister.yml"
+  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/project-factory-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/excel-ingestion-persister.yml,file:///work-dir/hcmnxt/backend/service-request/src/main/resources/service-request-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-dispatch-log-persister.yml,file:///work-dir/hcmnxt/backend/household/src/main/resources/household-persister.yml,file:///work-dir/hcmnxt/backend/referralmanagement/src/main/resources/referral-management-persister.yml,file:///work-dir/hcmnxt/backend/attendance/src/main/resources/attendance-service-persister.yml,file:///work-dir/hcmnxt/backend/muster-roll/src/main/resources/muster-roll-persister.yml,file:///work-dir/hcmnxt/backend/expense/src/main/resources/expense-persister.yml,file:///work-dir/hcmnxt/backend/census-service/src/main/resources/census-service-persister.yml,file:///work-dir/hcmnxt/backend/plan-service/src/main/resources/plan-service-persister.yml"
   chart-version: '3.0.0'
   image:
     tag: 'v2.9.2-4a60f20'
+plan-service:
+  serviceHostKeys:
+    DIGIT_SERVICES_BOUNDARY_BASE_URL: boundary
+    DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
+    DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
+    EGOV_CENSUS_HOST: census-service
+    EGOV_USER_SERVICE_HOST: hcm-dependency-unconfigured
+  extraEnv:
+    app: |
+      - name: EGOV_FACILITY_HOST
+        value: "http://facility.hcm-3-0:8080"
+      - name: EGOV_PROJECT_FACTORY_HOST
+        value: "http://project-factory.hcm-3-0:8080"
+
 product: # Product & product-variant master data
   chart-version: "3.0.1"
   replicas: 1
@@ -475,9 +498,9 @@ project-factory: # Campaign setup (projects / facilities / resources)
       - name: EGOV_SERVICE_REQUEST_HOST
         value: "http://not-deployed.invalid/"
       - name: EGOV_PLAN_SERVICE_HOST
-        value: "http://not-deployed.invalid/"
+        value: "http://plan-service.hcm-3-0:8080/"
       - name: EGOV_CENSUS_HOST
-        value: "http://not-deployed.invalid/"
+        value: "http://census-service.hcm-3-0:8080/"
   image:
     tag: 'develop-7b7b177'
   initContainers:
@@ -509,6 +532,19 @@ referralmanagement:
     dbMigration:
       image:
         tag: 'develop-1dad703'
+resource-generator:
+  serviceHostKeys:
+    DIGIT_SERVICES_BOUNDARY_BASE_URL: boundary
+    DIGIT_SERVICES_FILESTORE_BASE_URL: filestore
+    DIGIT_SERVICES_LOCALIZATION_BASE_URL: localization
+    DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
+    EGOV_CENSUS_HOST: census-service
+    EGOV_PLAN_CONFIG_HOST: plan-service
+  extraEnv:
+    app: |
+      - name: EGOV_PROJECT_FACTORY_HOST
+        value: "http://project-factory.hcm-3-0:8080"
+
 service-request:
   # Kargo writes the chart version and image tags on first promotion.
   ingress:

@@ -29,8 +29,11 @@ secret: sdip-analytics-stack
 #   catalog  the catalog, and schema, that unqualified tables in the pack
 #            (silver.beneficiary_spine) are read from
 # The account is sdip-trino's analyticsUser (set it there only, in the env
-# file): its own, which Trino lets read only the department schemas the packs
-# use (clickhouse.silver, oracle.sdip, sqlserver.dbo, postgres.raw).
+# file). Each query runs as lp_<the caller's schemes> (run_as, in
+# templates/deployment.yaml), which Trino lets read the registry and only
+# those schemes' department tables (sdip-trino files/etc/rules.json).
+# Deploy an sdip-analytics image with run_as before these rules: an older one
+# queries as the account itself, which may no longer read anything.
 trino:
   host: sdip-trino
   port: 8443
@@ -114,7 +117,21 @@ config: |
     - { pack: /app/sdip/beneficiary.pack.yaml, source: spine, boards: /app/sdip/boards }
     # The citizen registry with employees (SQL Server), pensions (Oracle) and
     # MMMDSY (Postgres); its tables are fully qualified, so the same source.
-    - { pack: /app/sdip/registry.pack.yaml, source: spine, boards: /app/sdip/boards-registry }
+    # Everyone sees the registry (enrolments and links, so per-scheme counts);
+    # a department's own records only with that scheme in X-Forwarded-Schemes
+    # (signIn.mode sdip). With signIn.mode password the admin has no schemes,
+    # so sees the registry only.
+    - pack: /app/sdip/registry.pack.yaml
+      source: spine
+      boards: /app/sdip/boards-registry
+      access:
+        - match: { role: "*" }
+          reason: your department has no SDIP access permit for this scheme's data.
+          entities:
+            employees: { attribute: { schemes: IHRMS } }
+            pensioners: { attribute: { schemes: PENSION } }
+            pension_links: { attribute: { schemes: PENSION } }
+            mmmdsy: { attribute: { schemes: MMMDSY } }
   store: { kind: duckdb, path: /data/boards.duckdb }
   host: 0.0.0.0
   state: /data/state

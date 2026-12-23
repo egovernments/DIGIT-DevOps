@@ -44,9 +44,26 @@ variable "kubernetes_version" {
   default = "1.35"
 }
 
+# PostgreSQL 18 is required by CREST: its migrations use uuidv7(), a built-in that does not
+# exist before 18. RDS supports 15.18 -> 18.7 as a SINGLE-HOP major upgrade in ap-south-1
+# (verified with: aws rds describe-db-engine-versions --engine postgres --engine-version 15.18
+# --query 'DBEngineVersions[0].ValidUpgradeTarget[?IsMajorVersionUpgrade==`true`]').
+#
+# This instance is SHARED by every service on the sandbox (core, lpms, studio, keycloak), so
+# changing this is a cluster-wide outage of 15-40 min and is only rolled back by restoring the
+# pre-upgrade snapshot. Follow the runbook: snapshot -> set db_allow_major_version_upgrade
+# -> apply -> verify -> re-pin. 18.6 is the conservative alternative to 18.7.
 variable "db_version" {
   description = "DB version"
-  default = "15.18"
+  default = "18.7"
+}
+
+# Opt-in guard for the major upgrade above. Keep false in normal operation; set true only for
+# the single apply that performs the version change, then set it back.
+variable "db_allow_major_version_upgrade" {
+  description = "Allow an RDS MAJOR engine version upgrade on the next apply"
+  type        = bool
+  default     = false
 }
 
 variable "db_storage_gb" {
@@ -342,7 +359,53 @@ variable "argocd_github_team_roles" {
     "micro-service-devops" = "admin"
     "digit-lts"            = "readonly"
     "esmagico"             = "readonly"
+    # CREST UAT. readonly is the BASE role (it is also what lets Dex load the team at all --
+    # this map is the `orgs.teams` allow-list for the GitHub connector). Project-scoped write
+    # on the crest apps comes from role:crest-uat in argocd_extra_rbac_policy_csv below;
+    # Argo CD unions the permissions of every role a user holds.
+    "crest"                = "readonly"
   }
+}
+
+# Extra policy.csv lines appended after the team -> built-in role bindings. Argo CD's built-in
+# roles are all-or-nothing (admin or readonly), so anything scoped to ONE project has to be a
+# custom role defined here.
+#
+# role:crest-uat = manage the CREST UAT applications and nothing else: sync, restart/refresh
+# actions, rollback and pod logs/exec within the `crest` AppProject. No access to core, lpms,
+# studio, backbone or security apps, and no cluster/repo/account administration.
+variable "argocd_extra_rbac_policy_csv" {
+  description = "Extra Argo CD policy.csv lines (custom project-scoped roles and their group bindings)."
+  type        = string
+  default     = <<-EOT
+    p, role:crest-uat, applications, get, crest/*, allow
+    p, role:crest-uat, applications, sync, crest/*, allow
+    p, role:crest-uat, applications, action/*, crest/*, allow
+    p, role:crest-uat, applications, override, crest/*, allow
+    p, role:crest-uat, logs, get, crest/*, allow
+    p, role:crest-uat, exec, create, crest/*, allow
+    p, role:crest-uat, projects, get, crest, allow
+    g, egovernments:crest, role:crest-uat
+  EOT
+}
+
+# EKS access entries: IAM principal ARN -> Kubernetes groups (authentication_mode is
+# API_AND_CONFIG_MAP, so these are honoured). The group name is what the in-cluster
+# RoleBinding binds; namespace-scoped permissions themselves live in
+# argocd/rbac/crest-team-access.yaml, NOT here -- an access entry only establishes identity.
+#
+# Deliberately empty by default: fill in the real principals, e.g.
+#   eks_access_entries = {
+#     nikhil   = { principal_arn = "arn:aws:iam::349271159511:user/nikhil",   kubernetes_groups = ["crest-uat"] }
+#     priyanga = { principal_arn = "arn:aws:iam::349271159511:user/priyanga", kubernetes_groups = ["crest-uat"] }
+#     alisha   = { principal_arn = "arn:aws:iam::349271159511:user/alisha",   kubernetes_groups = ["crest-uat"] }
+#   }
+# None of these IAM users exist in account 349271159511 yet -- create them (or map an existing
+# SSO role) before applying. See the runbook.
+variable "eks_access_entries" {
+  description = "EKS access entries keyed by a short name: {principal_arn, kubernetes_groups}."
+  type        = any
+  default     = {}
 }
 
 variable "argocd_admin_enabled" {

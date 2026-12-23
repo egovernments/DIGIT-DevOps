@@ -217,6 +217,7 @@ module "db" {
   availability_zone            = element(var.availability_zones, 0)
   instance_class               = var.db_instance_class ## postgres db instance type
   engine_version               = var.db_version        ## postgres version
+  allow_major_version_upgrade  = var.db_allow_major_version_upgrade ## required to change the MAJOR version
   storage_type                 = "gp3"
   storage_gb                   = var.db_storage_gb     ## postgres disk size
   max_storage_gb               = var.db_max_storage_gb ## storage autoscaling ceiling
@@ -251,6 +252,9 @@ module "eks" {
   endpoint_private_access                  = true
   endpoint_public_access_cidrs             = var.endpoint_public_access_cidrs
   authentication_mode                      = "API_AND_CONFIG_MAP"
+  # Named humans/roles that may reach the EKS API (var.eks_access_entries). The Kubernetes
+  # groups listed there carry no rights on their own; RoleBindings grant them per namespace.
+  access_entries                           = var.eks_access_entries
   create_cloudwatch_log_group              = true
   # AWS-0038: the module default is api/audit/authenticator; add the other two.
   enabled_log_types                      = ["api", "audit", "authenticator", "controllerManager", "scheduler"]

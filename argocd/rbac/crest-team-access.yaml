@@ -1,0 +1,55 @@
+# Namespace-scoped Kubernetes access to crest for the CREST UAT team.
+#
+# Identity comes from the EKS access entries (var.eks_access_entries in
+# infra-as-code/terraform/aws/variables.tf), which map each IAM principal to the Kubernetes
+# group `crest-uat`. An access entry grants NOTHING on its own -- these bindings are what give
+# the group permissions, and they are scoped to the crest namespace only.
+#
+# Applied by the unified-sandbox-bootstrap app-of-apps (it recurses over argocd/**.yaml).
+---
+# Day-to-day work: read and edit every namespaced object in crest, including scaling and
+# deleting pods. `edit` deliberately excludes Role/RoleBinding, so the team cannot widen its
+# own access. ServiceAccount token creation is likewise not included.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: crest-uat-edit
+  namespace: crest
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: edit
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: crest-uat
+---
+# Debugging: exec into a pod and port-forward to it. These are separate from `edit` because
+# they are the two verbs that reach INSIDE a running container, and keeping them in their own
+# Role makes them easy to withdraw without touching everything else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: crest-uat-debug
+  namespace: crest
+rules:
+  - apiGroups: [""]
+    resources: [pods/exec, pods/portforward]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: crest-uat-debug
+  namespace: crest
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: crest-uat-debug
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: crest-uat

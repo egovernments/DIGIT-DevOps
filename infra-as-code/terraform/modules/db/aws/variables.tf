@@ -24,3 +24,11 @@ variable "deletion_protection" {
   type    = bool
   default = false
 }
+
+# Required by RDS for any ENGINE MAJOR version change (e.g. 15.18 -> 18.7). Without it the
+# apply fails with InvalidParameterCombination rather than upgrading. Left false so a major
+# upgrade is always a deliberate, opt-in change and never a side effect of bumping db_version.
+variable "allow_major_version_upgrade" {
+  type    = bool
+  default = false
+}

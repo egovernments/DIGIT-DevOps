@@ -1,0 +1,19 @@
+# The crest namespace, owned by the bootstrap app-of-apps.
+#
+# It has to be declared here rather than left to the CREST ApplicationSet's
+# CreateNamespace=true, because argocd/rbac/crest-team-access.yaml binds roles INSIDE this
+# namespace and is applied by the same bootstrap sync. Argo CD runs `kubectl auth reconcile`
+# for RBAC objects, which fails outright if the namespace is absent:
+#
+#   error running rbacReconcile: ... error getting namespace crest: namespaces "crest" not found
+#
+# That failure aborts the whole bootstrap sync -- including the crest AppProject in it -- so the
+# CREST Applications never get the permission they need to create the namespace. Declaring it
+# here breaks that deadlock: Argo CD applies Namespace well before RBAC in its resource
+# ordering, and the sync-wave makes that explicit rather than implicit.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: crest
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"

@@ -1,9 +1,15 @@
 # CREST UAT on unified-sandbox. Namespace-scoped to crest: the backend, the UI and CREST's
 # own cluster-configs release all deploy there and nowhere else.
 #
-# No clusterResourceWhitelist: CREST owns no cluster-scoped object. The namespace is created
-# by the ApplicationSet's CreateNamespace=true sync option, and kong's routes are reconciled
-# by the platform's gateway-sync (which must list `crest` in kong.gatewaySync.namespaces).
+# Namespace is the ONLY cluster-scoped resource CREST may touch. The ApplicationSet's
+# CreateNamespace=true sync option creates `crest`, but Argo CD still applies that Namespace
+# as a managed resource, so it is checked against this whitelist -- an empty list fails every
+# sync with "resource :Namespace is not permitted in project crest". (The studio project gets
+# away with an empty list only because it deploys into egov, which already exists, making
+# CreateNamespace a no-op there.)
+#
+# Everything else stays namespaced: kong's routes are reconciled by the platform's gateway-sync
+# (which must list `crest` in kong.gatewaySync.namespaces), not by CREST's own Applications.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -17,6 +23,7 @@ spec:
     - https://helm.digit.org/digit3/cluster-configs
   destinations:
     - {server: https://kubernetes.default.svc, namespace: crest}
-  clusterResourceWhitelist: []
+  clusterResourceWhitelist:
+    - {group: '', kind: Namespace}
   namespaceResourceWhitelist:
     - {group: '*', kind: '*'}

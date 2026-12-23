@@ -28,27 +28,29 @@ clickhouse:
 passwordSecret: sdip-analytics-stack
 
 # SDIP's databases. Created if missing; SDIP's users can read these and
-# nothing else on the shared server.
-databases: [raw, silver]
-defaultDatabase: silver
+# nothing else on the shared server. ubi: the unified beneficiary registry
+# (citizen and link).
+databases: [ubi]
+defaultDatabase: ubi
+
+# Databases SDIP no longer uses: the Job drops the synthetic tables its seed
+# made there (comment SYNTHETIC...), then each database once it is empty.
+# Tables anyone else made are left, and so is the database then.
+retiredDatabases: []
 
 # Read-only users. Prefixed, because the server is shared.
 readUser: sdip_read_user      # Trino's clickhouse catalog and Lenspack
 nlSqlUser: sdip_nl_sql_user   # natural-language SQL, with tighter limits
 
-# Creates silver.beneficiary_spine with 5,000 invented people (files/synthetic_spine.sql:
-# no Aadhaar, names, mobiles or addresses) when the table is missing or empty, so
-# AI Analytics' beneficiary boards have data before a real loader exists. Never
-# replaces or adds to rows already there. Needs CREATE TABLE and INSERT on that
-# table for adminUser. Leave off wherever real data will be loaded.
-seedSyntheticSpine: false
-
-# Creates the synthetic citizen registry in silver (files/synthetic_registry.sql,
-# from SDIP's Phase-2/services/registry-demo/data: every value invented):
-# citizen, identity_xref, enrolment_status, link_reversal, match_config,
-# match_result, load_run, load_reject, scheme, participant and the staged
-# src_* loads. Each table is created if missing and filled only while empty.
-# Needs CREATE TABLE and INSERT on those tables for adminUser.
+# Creates the synthetic unified beneficiary registry in ubi: ubi.citizen
+# (50,000 invented people over Punjab's 23 districts) and ubi.link (one exact
+# link per department record), written by files/ubi_seed.py. The same file
+# seeds sdip-postgres, sdip-sqlserver and sdip-oracle with the linked records,
+# so every database gets the same people. Synthetic data for a test
+# environment only. The tables are dropped and refilled when the generator
+# changes (its version is kept in the table comment) or a failed run left a table
+# part-filled (the comment also names its row count), never otherwise. Needs
+# CREATE TABLE, DROP TABLE and INSERT on ubi.citizen and ubi.link for adminUser.
 seedSyntheticRegistry: false
 
 resources:
@@ -58,3 +60,9 @@ resources:
   limits:
     cpu: 500m
     memory: 512Mi
+
+# The image that runs files/ubi_seed.py (standard library only).
+generatorImage:
+  repository: python
+  tag: "3.12.16-slim"
+  pullPolicy: IfNotPresent

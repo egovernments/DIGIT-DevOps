@@ -26,8 +26,8 @@ secret: sdip-analytics-stack
 # TRINO_ANALYTICS_PASSWORD. Trino's certificate is verified with ca.crt from
 # caSecret (cert-manager, sdip-trino's templates/certificates.yaml).
 #   host     sdip-trino's Service (same namespace)
-#   catalog  the catalog, and schema, that unqualified tables in the pack
-#            (silver.beneficiary_spine) are read from
+#   catalog  the catalog that unqualified tables in a pack are read from (the
+#            registry pack's tables are fully qualified)
 # The account is sdip-trino's analyticsUser (set it there only, in the env
 # file). Each query runs as lp_<the caller's schemes> (run_as, in
 # templates/deployment.yaml), which Trino lets read the registry and only
@@ -114,7 +114,8 @@ config: |
   sources:
     spine: { url: env:TRINO_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }
   packs:
-    - { pack: /app/sdip/beneficiary.pack.yaml, source: spine, boards: /app/sdip/boards }
+    # The registry pack only: the beneficiary pack (silver.beneficiary_spine) was
+    # removed from SDIP (23 Dec 2026), superseding the earlier decision to keep it open.
     # The citizen registry with employees (SQL Server), pensions (Oracle) and
     # MMMDSY (Postgres); its tables are fully qualified, so the same source.
     # Everyone sees the registry (enrolments and links, so per-scheme counts);
@@ -126,7 +127,12 @@ config: |
       boards: /app/sdip/boards-registry
       access:
         - match: { role: "*" }
-          reason: your department has no SDIP access permit for this scheme's data.
+          reason: your department's SDIP access does not include it.
+          # Fields the department's field policy keeps from this person (SDIP, by role in the owning department;
+          # Public and Internal only for other departments with a permit).
+          # DEPLOY ORDER: promote an sdip-analytics image built from SDIP PR #754 (Lenspack with hideFrom) BEFORE
+          # this chart change: an older image refuses the unknown option and AI Analytics does not start.
+          hideFrom: hidden
           entities:
             employees: { attribute: { schemes: IHRMS } }
             pensioners: { attribute: { schemes: PENSION } }
@@ -136,6 +142,11 @@ config: |
   host: 0.0.0.0
   state: /data/state
   budget: { usdPerDay: 5 }
+  # CSV downloads, including the rows behind a KPI (its download button). No
+  # practical row limit: 10,000,000 is the most Lenspack allows in one file. The
+  # file streams, so the pod's memory limit does not apply to its size; an export
+  # still stops after 600 seconds (export.maxSeconds default), and says so.
+  export: { formats: [csv], maxRows: 10000000 }
 
 resources:
   requests:

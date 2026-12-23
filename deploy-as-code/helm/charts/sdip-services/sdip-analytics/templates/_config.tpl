@@ -26,8 +26,10 @@ auth:
   rolesHeader: x-forwarded-groups
   # The schemes whose department data the caller's departments may see
   # (sdip-backend: owned schemes plus active access permits), for the packs'
-  # access rules and Trino's run_as principal.
-  attributeHeaders: { schemes: x-forwarded-schemes }
+  # access rules and Trino's run_as principal. hidden: the field keys the
+  # departments' field policy keeps from the caller (sdip-backend), for the
+  # packs' hideFrom rule.
+  attributeHeaders: { schemes: x-forwarded-schemes, hidden: x-forwarded-hidden }
   editors: ["*"]
   maintainers: {{ $roles | toJson }}
   admins: {{ $roles | toJson }}

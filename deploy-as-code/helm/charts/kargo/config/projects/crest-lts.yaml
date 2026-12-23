@@ -46,11 +46,28 @@ kargo:
       envFile: deploy-as-code/helm/environments/uat-saas.yaml
       verifyKubeconfigSecret: verify-kubeconfig-uat-saas
       autoPromotion: false
+    # CREST UAT on the unified-sandbox EKS cluster. Gated on digit-lts: only Freight that has
+    # already been promoted to staging can reach UAT, so a build is never deployed here
+    # without having run there first.
+    #
+    # The env file lives on the unified-sandbox branch, whose layout differs from this one
+    # (top-level environments/, no deploy-as-code prefix) -- hence the short path.
+    #
+    # No verifyKubeconfigSecret and no argocdUpdate: that cluster is remote to this Kargo,
+    # so the promotion ends at the git push and the sandbox's own Argo CD syncs it (within
+    # the ApplicationSet's 60s requeue). Add verify-kubeconfig-unified-sandbox later if a
+    # read-only kubeconfig for the sandbox EKS API is minted.
+    - name: unified-sandbox
+      from: digit-lts
+      color: "#2F9E44"
+      branch: unified-sandbox
+      envFile: environments/crest.yaml
+      autoPromotion: false
 
   teams:
     - name: kargo-crest               # view + create Freight + promote to stages (not admin)
       role: promoter
-      promoteStages: [digit-lts, uat-saas]
+      promoteStages: [digit-lts, uat-saas, unified-sandbox]
       manageFreight: true
       groups: [egovernments:kargo-crest]
     - name: devops                    # micro-service-devops needs crest admin (re-adopts pre-rename RBAC)

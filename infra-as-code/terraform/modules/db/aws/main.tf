@@ -21,6 +21,8 @@ resource "aws_db_instance" "rds_postgres" {
   engine                  = "postgres"
   db_name                 = "${var.db_name}"
   engine_version          = "${var.engine_version}"
+  # Major version upgrades (15 -> 18) are refused by RDS unless this is set; see the variable.
+  allow_major_version_upgrade = var.allow_major_version_upgrade
   instance_class          = "${var.instance_class}"
   identifier              = "${var.identifier}"
   availability_zone       = "${var.availability_zone}"

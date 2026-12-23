@@ -68,9 +68,11 @@ locals {
       rbac = local.argocd_github_sso ? {
         "policy.default" = ""
         "scopes"         = "[groups]"
-        "policy.csv" = join("\n", [
-          for team, role in var.argocd_github_team_roles : "g, ${var.argocd_github_org}:${team}, role:${role}"
-        ])
+        # Team -> built-in role bindings, then the custom project-scoped roles.
+        "policy.csv" = join("\n", concat(
+          [for team, role in var.argocd_github_team_roles : "g, ${var.argocd_github_org}:${team}, role:${role}"],
+          [trimspace(var.argocd_extra_rbac_policy_csv)],
+        ))
       } : {}
       secret = local.argocd_github_sso ? {
         extra = { "dex.github.clientSecret" = var.argocd_github_client_secret }

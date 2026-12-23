@@ -1,0 +1,360 @@
+# CREST UAT on unified-sandbox (AWS EKS), namespace crest.
+#
+# Its own env file + ApplicationSet (argocd/appsets/unified-sandbox-crest-apps.yaml), the same
+# self-contained-module shape as environments/studio.yaml. Never layered onto
+# unified-sandbox.yaml: the egov-config rendered here is CREST's own and would otherwise
+# replace the platform's.
+#
+# UI  -> https://crest.try.digit.org        (wildcard *.try.digit.org already resolves to the
+#                                            sandbox ingress LB; cert-manager issues the cert)
+# API -> https://try.digit.org/crest        (through kong, as on digit-lts)
+#
+# Promotion: the crest-lts Kargo project's `unified-sandbox` stage (gated `from: digit-lts`)
+# writes <service>.image.tag and <service>.chart-version into THIS file. Only Freight already
+# promoted to the digit-lts staging stage can reach here.
+#
+# The charts are published (helm.digit.org/digit3/crest), not in this repo. Anything
+# environment-specific belongs here; the charts carry only platform-neutral defaults.
+
+# ==========================================================================
+#  DEPLOYMENT
+#  ApplicationSet app list: one Application per app with a chart-version
+# ==========================================================================
+deployment:
+  repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+  revision: unified-sandbox
+  apps:
+    # Renders CREST's namespace, egov-config, egov-service-host and Secrets into crest.
+    # A separate cluster-configs release from the platform one (which runs in backbone and
+    # owns egov/lpms); the two never write the same object.
+    crest-cluster-configs:
+      project: crest
+      namespace: crest
+      chart: cluster-configs
+      releaseName: crest-cluster-configs
+      chartRepo: https://helm.digit.org/digit3/cluster-configs
+    crest:
+      project: crest
+      namespace: crest
+      chartRepo: https://helm.digit.org/digit3/crest
+    crest-ui:
+      project: crest
+      namespace: crest
+      chartRepo: https://helm.digit.org/digit3/crest
+
+# ==========================================================================
+#  GLOBAL
+#  Namespace, mode and public domain
+# ==========================================================================
+global:
+  # The UI's host. crest-ui takes "/" here; the API lives on try.digit.org/crest
+  # (crest.ingress.hostName below) and the UI calls it cross-origin, see crest-ui.
+  domain: crest.try.digit.org
+  setup: fullsetup
+  namespace: crest
+  containerRegistry: egovio
+  # dev: each service runs the image.tag pinned in its section below, instead of the
+  # chart's appVersion. Lets Kargo promote a UI/backend image without a new chart version.
+  mode: dev
+
+# ==========================================================================
+#  CLUSTER-CONFIGS
+#  Namespace, shared config and secrets -- all of it in crest
+# ==========================================================================
+cluster-configs:
+  chart-version: "3.2.2"
+  # The published chart is a GENERIC renderer (templates/{configmaps,secrets,namespaces,
+  # root-ingress}.yaml): every entry under configmaps/secrets becomes an object only if it
+  # carries `data`, and its `cc.checkUnique` helper walks every entry. Two consequences,
+  # both different from the vendored digit-lts chart:
+  #   * never set an entry to `null` to switch it off -- that nil-pointers the render.
+  #     The chart's own defaults are data-less, so they already render nothing; just leave
+  #     them alone. Only the entries given data below are created.
+  #   * data keys are rendered verbatim, so they use the Secret's real key names
+  #     (openai-api-key, not openaiApiKey).
+  # There is no cluster-roles / db-Service / nginx-errors in this chart, so nothing to disable.
+  #
+  # The namespace itself comes from the ApplicationSet's CreateNamespace=true sync option
+  # (as for studio), so the crest AppProject stays purely namespace-scoped and needs no
+  # cluster-resource grant.
+  namespaces:
+    create: false
+  configmaps:
+    egov-config:
+      name: egov-config
+      # Overrides the chart default [egov]: CREST's config belongs only in its own namespace.
+      namespace: [crest]
+      data:
+        # CREST's own database on the shared sandbox RDS, NOT the platform's `postgres`
+        # database: CREST owns the whole database and uses the public schema, which is what
+        # its own docker-compose and test containers do.
+        #
+        # This requires the instance to be on PostgreSQL 18 -- CREST's migrations use
+        # uuidv7(), a built-in that does not exist before 18. The RDS major upgrade
+        # (15.18 -> 18.7) is a prerequisite for this environment; see the runbook.
+        #
+        # On RDS nothing provisions the database for us: `crest` the database and `crest` the
+        # role are created by hand once (runbook), unlike digit-lts where the CloudNativePG
+        # reconciler reads db-name and does it.
+        db-host: unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com
+        db-port: "5432"
+        db-name: crest
+        # RDS only accepts TLS; the chart default is "disable".
+        db-ssl-mode: require
+        db-url: jdbc:postgresql://unified-sandbox-db.czvokiourya9.ap-south-1.rds.amazonaws.com:5432/crest?sslmode=require
+        # The crest-db image ships its migrations at /flyway/sql.
+        flyway-locations: "filesystem:/flyway/sql"
+        # crest-ui's runtime settings, mounted as /config.js (see crest-ui below).
+        # One UI image runs everywhere; only this file differs per environment.
+        # keycloak switches sign-in on: console uses the employee client, worker
+        # the citizen client. apiBaseUrl is where the browser calls the API.
+        config.js: |
+          window.crestConfig = {
+            apiBaseUrl: 'https://try.digit.org/crest',
+            keycloak: {
+              url: 'https://try.digit.org/keycloak',
+              realm: 'CREST',
+              consoleClientId: 'employee',
+              workerClientId: 'citizen',
+            },
+          };
+        # Read by nobody today (the chart sets appType "", so common injects no datasource,
+        # Tomcat, timezone or Kafka env, and CREST publishes nothing to Kafka). Kept so this
+        # file still describes the environment if CREST opts into the shared block later.
+        db-pool-max-size: "10"
+        db-pool-min-idle: "2"
+        db-pool-connection-timeout-ms: "5000"
+        timezone: "Asia/Kolkata"
+        spring-jpa-show-sql: "false"
+        server-tomcat-threads-max: "200"
+        server-tomcat-max-connections: "8192"
+        kafka-brokers: "kafka-kraft-controller-headless.backbone:9092"
+    # The DIGIT v3 services CREST calls. Its own copy in crest, pointing at the platform
+    # services in egov -- CREST's namespace does not get the platform's egov-service-host.
+    # NOTE: these merge ON TOP of the chart's default host map, so the resulting ConfigMap
+    # also carries the defaults for services CREST never calls (account, billing, ...).
+    # Harmless, and they already point at *.egov, which is correct for this cluster.
+    egov-service-host:
+      name: egov-service-host
+      namespace: [crest]
+      data:
+        # CREST builds "<host>/notify", so this is notify (not notification) and carries no
+        # trailing slash. Email and SMS both go out through notify.
+        notification: http://notify.egov:8080
+        localization: http://localization.egov:8080
+        filestore: http://filestore.egov:8080
+        boundary: http://boundary.egov:8080
+        registry: http://registry.egov:8080
+        # Sandbox Vault lives in backbone (the chart default points at openbao).
+        vault: http://vault.backbone:8200
+  secrets:
+    # VALUES live in crest-secrets.yaml (SOPS, AWS KMS alias/unified-sandbox-sops); this file
+    # only names each Secret and the namespace it lands in. An entry with no `data` renders
+    # nothing, so until that file is encrypted and committed these three simply do not exist.
+    #
+    # A dedicated "crest" role on the RDS instance, not the sandboxadmin master user.
+    db:
+      name: db
+      namespace: [crest]
+    # CREST's own credentials - the OpenAI key the service calls out with, the Keycloak
+    # service client secret, and the fake source's connection token.
+    crest:
+      name: crest
+      namespace: [crest]
+    vault-approle:
+      name: vault-approle
+      namespace: [crest]
+
+# The chart reads the `cluster-configs:` key above; this block only carries chart-version for
+# the ApplicationSet (the crest-cluster-configs Application).
+crest-cluster-configs:
+  chart-version: "3.2.2"
+
+# ==========================================================================
+#  CREST SERVICES
+#  Application charts (chart-version + image.tag per service)
+# ==========================================================================
+
+# Per-service values, one section per chart. The ApplicationSet gives each service
+# `global` plus its own section as the chart's root values (the charts read plain root
+# values: .Values.image.tag, .Values.global). chart-version pins the published chart;
+# image.tag is the running build (global.mode: dev makes the chart honour it).
+# Both are written by the crest-lts Kargo project's `unified-sandbox` stage.
+# Keep BOTH services here -- one env file per environment, never a file per service.
+crest:
+  chart-version: "3.0.5"
+  # Seeded with the build currently on the digit-lts staging stage. The first Kargo
+  # promotion to unified-sandbox replaces this; until then UAT runs what staging ran.
+  image:
+    tag: "main-c018b48"
+  # dev mode defaults the migration image to "latest"; pin it to the backend build.
+  initContainers:
+    dbMigration:
+      image:
+        tag: "main-c018b48"
+  # Front the API with kong on the main domain: try.digit.org/crest. hostName overrides
+  # global.domain (crest-ui stays on the subdomain). The backend ingress (crest ns) points
+  # at the local kong-proxy ExternalName the gateway-sync reconciler creates -- which is why
+  # `crest` must be in kong.gatewaySync.namespaces in unified-sandbox.yaml. Route + keycloak
+  # plugins come from the Service annotations below.
+  # context crest -> path /crest and Service gateway/route-path crest.
+  ingress:
+    gateway: true
+    hostName: try.digit.org
+    context: crest
+    additionalAnnotations: |
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+      nginx.ingress.kubernetes.io/upstream-vhost: try.digit.org
+      # The UI (crest.try.digit.org) calls this API cross-origin with a bearer token. The
+      # Ingress answers the CORS preflight itself, before kong, whose dynamic-jwt would
+      # reject the token-less OPTIONS. Do not also add kong's cors plugin: duplicate CORS
+      # headers make browsers reject the response.
+      nginx.ingress.kubernetes.io/enable-cors: "true"
+      nginx.ingress.kubernetes.io/cors-allow-origin: "https://crest.try.digit.org"
+      nginx.ingress.kubernetes.io/cors-allow-methods: "GET, POST, PUT, PATCH, DELETE, OPTIONS"
+      nginx.ingress.kubernetes.io/cors-allow-headers: "Authorization, Content-Type, Accept"
+      nginx.ingress.kubernetes.io/cors-max-age: "3600"
+  # Adapter submissions carry CREST's connection token, not a Keycloak JWT, so kong lets
+  # them through without dynamic-jwt and CREST checks the token itself. The regex covers
+  # only /ingestion/{connection}/submissions and below, all of which CREST's adapter
+  # security chain claims and which ignore X-User-ID. The cross-connection audit list
+  # (/ingestion/submissions) and every other path stay protected.
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: protected
+      # Invitees open the emailed link before they have an account, so these must work without a token.
+      # Regex paths, because a plain path loses to the protected /crest route.
+      # Swagger UI and the OpenAPI description are read-only and public, so people can browse the API docs.
+      # Verifiers have no account, so the issuer documents, status lists and credential status reads are public.
+      # A browser's video player can't send a token. CREST only serves the explainer video ids set below.
+      # PawaPay sends callbacks without a user JWT. CREST verifies sandbox callbacks and reconciles payouts with the merchant API.
+      gateway/open-paths: "~/crest/api/v1/invitations/resolve$ (POST), ~/crest/api/v1/invitations/account$ (POST), ~/crest/api/v1/ingestion/[^/]+/submissions(/[^/]+(/retry)?)?$ (GET,POST), ~/crest/api/swagger-ui[.]html$ (GET), ~/crest/api/swagger-ui/.+$ (GET), ~/crest/api/v3/api-docs(/swagger-config)?$ (GET), ~/crest/api/v1/did[.]json$ (GET), ~/crest/api/v1/issuers/[^/]+/did[.]json$ (GET), ~/crest/api/v1/contexts/.+$ (GET), ~/crest/api/v1/schemas/.+$ (GET), ~/crest/api/v1/render/.+$ (GET), ~/crest/api/v1/status-lists/[^/]+$ (GET), ~/crest/api/v1/trusted-issuers$ (GET), ~/crest/api/v1/how-to-verify$ (GET), ~/crest/api/v1/credentials/[^/]+/status$ (GET), ~/crest/api/v1/summarised-credentials/[^/]+/status$ (GET), ~/crest/api/v1/work-definitions-summary/[^/]+$ (GET), ~/crest/api/v1/explainer-videos/[^/]+$ (GET), ~/crest/api/v1/verification-visits$ (POST), ~/crest/integrations/pawapay/payouts/callback$ (POST)"
+  # Probes hit the pod directly; context-path /crest moves them under /crest.
+  healthChecks:
+    enabled: true
+    livenessProbe: |
+      httpGet:
+        path: "/crest/health/liveness"
+        port: {{ .Values.httpPort }}
+      initialDelaySeconds: 30
+      timeoutSeconds: 3
+      periodSeconds: 60
+      failureThreshold: 5
+    readinessProbe: |
+      httpGet:
+        path: "/crest/health/readiness"
+        port: {{ .Values.httpPort }}
+      initialDelaySeconds: 30
+      timeoutSeconds: 3
+      periodSeconds: 30
+      failureThreshold: 5
+  # common merges extraEnv.app onto the chart's own `env` block by name, last wins, so
+  # this adds the key without a chart release.
+  extraEnv:
+    app: |
+      - name: CREST_OPENAI_API_KEY
+        valueFrom:
+          secretKeyRef:
+            name: crest
+            key: openai-api-key
+      # The fake source's connection token, checked by CREST on the open submission paths
+      # above. optional: until ingestionFakeToken is added to crest-secrets.yaml the key is
+      # missing, the variable stays unset and CREST falls back to its public default token.
+      # Restart the pod after adding it: env is read only at start.
+      - name: CREST_INGESTION_FAKE_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: crest
+            key: ingestion-fake-token
+            optional: true
+      - name: CREST_VAULT_URL
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: vault
+      - name: CREST_VAULT_ROLE_ID
+        valueFrom:
+          secretKeyRef:
+            name: vault-approle
+            key: role-id
+            optional: true
+      - name: CREST_VAULT_SECRET_ID
+        valueFrom:
+          secretKeyRef:
+            name: vault-approle
+            key: secret-id
+            optional: true
+      - name: SERVER_SERVLET_CONTEXT_PATH
+        value: /crest
+      - name: CREST_DIGIT_FILESTORE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: filestore
+      - name: CREST_DIGIT_FILESTORE_URL
+        value: "$(CREST_DIGIT_FILESTORE_HOST)/filestore"
+      - name: CREST_DIGIT_BOUNDARY_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: boundary
+      - name: CREST_DIGIT_BOUNDARY_URL
+        value: "$(CREST_DIGIT_BOUNDARY_HOST)/boundary"
+      - name: CREST_DIGIT_TENANT_ID
+        value: CREST
+      - name: CREST_NOTIFY_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: notification
+      - name: CREST_NOTIFY_URL
+        value: "$(CREST_NOTIFY_HOST)/notify"
+      - name: CREST_NOTIFY_INVITATION_TEMPLATE
+        value: crest-invitation
+      # Sandbox Keycloak runs in egov (digit-lts has it in its own keycloak namespace).
+      - name: CREST_KEYCLOAK_URL
+        value: http://keycloak.egov.svc.cluster.local:8080/keycloak
+      - name: CREST_KEYCLOAK_CLIENT_ID
+        value: crest-backend
+      - name: CREST_KEYCLOAK_CLIENT_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: crest
+            key: keycloak-client-secret
+            optional: true
+      - name: CREST_KEYCLOAK_CONSOLE_CLIENT_ID
+        value: employee
+      - name: CREST_FRONTEND_URL
+        value: https://crest.try.digit.org
+      - name: CREST_ISSUER_BASE_URL
+        value: https://try.digit.org/crest/api/v1
+      # Explainer videos are filestore ids. These are the digit-lts ids and are almost
+      # certainly NOT valid against the sandbox filestore/S3 bucket -- re-upload the two
+      # videos and replace these during the application one-time setup.
+      - name: CREST_VIDEO_HOW_CREST_WORKS_FILE_ID
+        value: eaf792e6-db66-4ea7-818d-eafa7047f974
+      - name: CREST_VIDEO_HOW_A_WORK_DEFINITION_IS_BUILT_FILE_ID
+        value: d378c86f-4a71-458a-b3e2-195acf6476bd
+
+crest-ui:
+  chart-version: "3.0.3"
+  image:
+    tag: "main-f43bf94"
+  ingress:
+    additionalAnnotations: |
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+  # Serve the environment's settings at /config.js from egov-config (rendered by
+  # cluster-configs above). subPath mounts do not follow ConfigMap edits: restart the
+  # pod after changing config.js.
+  extraVolumes: |
+    - name: runtime-config
+      configMap:
+        name: egov-config
+        items:
+          - key: config.js
+            path: config.js
+  extraVolumeMounts: |
+    - name: runtime-config
+      mountPath: /usr/share/nginx/html/config.js
+      subPath: config.js
+      readOnly: true

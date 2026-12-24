@@ -119,28 +119,51 @@ config: |
     # The unified beneficiary registry (ClickHouse ubi.citizen and ubi.link)
     # with employees (SQL Server), pensions (Oracle), and MMMDSY and old age
     # pension (Postgres), each read from its own database. Everyone sees the
-    # registry (people, and their links, so per-scheme counts); a department's
-    # own records only with that scheme in X-Forwarded-Schemes (signIn.mode
-    # sdip). With signIn.mode password the admin has no schemes, so sees the
-    # registry only.
+    # registry's people; a scheme's enrolment counts (links) and its
+    # department's own records only with that scheme in X-Forwarded-Schemes
+    # (signIn.mode sdip); Platform Admins see every scheme's counts. With
+    # signIn.mode password the admin has no schemes, so sees the registry's
+    # people only.
     - pack: /app/sdip/registry.pack.yaml
       source: registry
       boards: /app/sdip/boards-registry
       access:
-        - match: { role: "*" }
+        # The same as SDIP Phase-2/lenspack/sdip/access.registry.yaml, which SDIP's tests check against the pack.
+        # hideFrom: fields the department's field policy keeps from this person (SDIP, by role in the owning
+        # department; Public and Internal only for other departments with a permit).
+        # DEPLOY ORDER: promote an sdip-analytics image that knows a scope's entity (SDIP PR #760)
+        # BEFORE this chart change. An older image ignores entity and then refuses the count of people too.
+        # The entity names must match the image's registry pack (registry.pack.yaml v2).
+        # Platform Admins: registry totals for every scheme; departments' own records still only for a scheme they hold.
+        - match: { role: SDIP_PLATFORM_ADMIN }
           reason: your department's SDIP access does not include it.
-          # Fields the department's field policy keeps from this person (SDIP, by role in the owning department;
-          # Public and Internal only for other departments with a permit).
-          # DEPLOY ORDER: promote an sdip-analytics image built from SDIP PR #754 (Lenspack with hideFrom) BEFORE
-          # this chart change: an older image refuses the unknown option and AI Analytics does not start.
-          # The same holds for the entity names below (oap; no pension_links): they must match the image's
-          # registry pack, so the image must be built from SDIP's ubi registry change (registry.pack.yaml v2).
           hideFrom: hidden
           entities:
             employees: { attribute: { schemes: IHRMS } }
             pensioners: { attribute: { schemes: PENSION } }
             mmmdsy: { attribute: { schemes: MMMDSY } }
             oap: { attribute: { schemes: OAP } }
+        # People whose departments hold a scheme: registry totals (links) for those schemes only, and their records.
+        - match: { attribute: schemes }
+          reason: your department's SDIP access does not include it.
+          hideFrom: hidden
+          scope:
+            - { entity: links, dimension: scheme, op: in, value: "{attribute:schemes}" }
+          entities:
+            employees: { attribute: { schemes: IHRMS } }
+            pensioners: { attribute: { schemes: PENSION } }
+            mmmdsy: { attribute: { schemes: MMMDSY } }
+            oap: { attribute: { schemes: OAP } }
+        # Everyone else signed in: the registry's people only.
+        - match: { role: "*" }
+          reason: your department's SDIP access does not include it.
+          hideFrom: hidden
+          entities:
+            employees: { attribute: { schemes: IHRMS } }
+            pensioners: { attribute: { schemes: PENSION } }
+            mmmdsy: { attribute: { schemes: MMMDSY } }
+            oap: { attribute: { schemes: OAP } }
+            links: { attribute: schemes }
   store: { kind: duckdb, path: /data/boards.duckdb }
   host: 0.0.0.0
   state: /data/state

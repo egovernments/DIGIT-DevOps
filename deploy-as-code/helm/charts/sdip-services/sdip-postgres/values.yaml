@@ -1,7 +1,8 @@
-# Postgres for SDIP analytics: stands in for Social Security's MMMDSY database
-# (raw.mmmdsy_full_enriched in database sswcd), one of sdip-trino's sources.
-# ClusterIP only; Trino reads it as sdip_read, which may read raw.mmmdsy_full_enriched
-# and nothing else.
+# Postgres for SDIP analytics: stands in for Social Security's databases, MMMDSY
+# (raw.mmmdsy_full_enriched in database sswcd) and old age pension
+# (raw.old_age_pension in database oap), two of sdip-trino's sources (catalogs
+# postgres and oap). ClusterIP only; Trino reads them as sdip_read, which may
+# read those two tables and nothing else.
 
 image:
   repository: postgres
@@ -11,6 +12,9 @@ image:
 imagePullSecrets: []
 
 database: sswcd
+# The old age pension database (created by the seed Job with seedSynthetic). sdip-trino's catalog oap
+# (files/catalog/oap.properties) names it too: change both together.
+oapDatabase: oap
 
 # Secret with POSTGRES_PASSWORD (the postgres superuser) and
 # POSTGRES_READ_USER_PASSWORD (sdip_read, Trino's catalog user), rendered by
@@ -33,9 +37,16 @@ resources:
     cpu: 500m
     memory: 512Mi
 
-# Loads SDIP's synthetic MMMDSY table (files/seed.sql, from SDIP's
-# Phase-2/services/registry-demo/data: every value invented) with a PostSync Job,
-# and creates or updates sdip_read. The table is created if missing and filled
-# only while empty, so re-syncs change nothing. Leave off wherever real data
-# will be loaded (sdip_read is then still created).
+# Loads SDIP's synthetic MMMDSY (15,000 women) and old age pension (3,000)
+# tables, written by files/ubi_seed.py (every value invented; the same file
+# seeds the registry and the other department databases), with a PostSync Job,
+# and creates or updates sdip_read. A table is dropped and refilled only when
+# the generator changed (its version is in the table comment). Leave off
+# wherever real data will be loaded (sdip_read is then still created).
 seedSynthetic: false
+
+# The image that runs files/ubi_seed.py (standard library only).
+generatorImage:
+  repository: python
+  tag: "3.12.16-slim"
+  pullPolicy: IfNotPresent

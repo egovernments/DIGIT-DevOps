@@ -50,27 +50,43 @@ hint() {
 ch <<<"$sql" || hint
 ch --queries-file /setup/udfs.sql || hint
 echo "SDIP setup done on $CH_HOST: databases $SDIP_DATABASES; users $READ_USER, $NL_SQL_USER (SHOW, SELECT on those databases only)"
-# Synthetic silver.beneficiary_spine (seedSyntheticSpine): created if missing,
-# filled only while empty.
-if [ "${SEED_SYNTHETIC_SPINE:-false}" = true ]; then
-  ch --queries-file /setup/synthetic_spine.sql || {
-    echo "Seeding the synthetic silver.beneficiary_spine failed as $CH_ADMIN_USER. If the error above is" >&2
-    echo "ACCESS_DENIED (Code: 497), that user needs CREATE TABLE and INSERT on silver.beneficiary_spine" >&2
-    echo "(backbone-services/clickhouse values, users.sdip_setup.grants)." >&2
-    exit 1
-  }
-  rows=$(ch --query "SELECT count() FROM silver.beneficiary_spine")
-  echo "silver.beneficiary_spine: $rows rows (synthetic seed; existing rows are never replaced)"
-fi
-# Synthetic citizen registry (seedSyntheticRegistry): silver.citizen,
-# identity_xref, enrolment_status and the rest, each created if missing and
-# filled only while empty.
+# Databases SDIP no longer uses (RETIRED_DATABASES, e.g. "raw silver" after the move to ubi): drop the
+# synthetic tables SDIP's seed made there (their comment starts with SYNTHETIC), then each database if
+# nothing else is left in it. Tables anyone else made are never touched.
+# Each query's result is assigned first, so a failed query stops the Job (set -e) rather than reading as "none".
+for db in ${RETIRED_DATABASES:-}; do
+  exists=$(ch --query "SELECT count() FROM system.databases WHERE name = '$(lit "$db")'") || hint
+  [ "$exists" = 1 ] || continue
+  synthetic=$(ch --query "SELECT name FROM system.tables WHERE database = '$(lit "$db")' AND comment LIKE 'SYNTHETIC%'") || hint
+  for t in $synthetic; do
+    ch --query "DROP TABLE IF EXISTS \`$db\`.\`$t\`" || hint
+    echo "Dropped the retired synthetic table $db.$t"
+  done
+  left=$(ch --query "SELECT count() FROM system.tables WHERE database = '$(lit "$db")'") || hint
+  if [ "$left" = 0 ]; then
+    ch --query "DROP DATABASE IF EXISTS \`$db\`" || hint
+    echo "Dropped the empty retired database $db"
+  else
+    echo "Kept the retired database $db: it still holds tables SDIP's seed did not make"
+  fi
+done
+# Synthetic unified beneficiary registry (seedSyntheticRegistry): ubi.citizen and ubi.link, written by
+# ubi_seed.py (the init container) into /work. A table is recreated only when its comment does not carry
+# this generator's version and the table holds the rows= count the comment names (the comment is set when the
+# table is created, before it is filled, so a failed run's part-filled table is refilled).
 if [ "${SEED_SYNTHETIC_REGISTRY:-false}" = true ]; then
-  ch --queries-file /setup/synthetic_registry.sql || {
-    echo "Seeding the synthetic registry tables in silver failed as $CH_ADMIN_USER. If the error above is" >&2
-    echo "ACCESS_DENIED (Code: 497), that user needs CREATE TABLE and INSERT on each of them" >&2
-    echo "(backbone-services/clickhouse values, users.sdip_setup.grants)." >&2
-    exit 1
-  }
-  echo "Synthetic registry tables in silver: $(ch --query "SELECT count() FROM system.tables WHERE database = 'silver' AND comment LIKE 'SYNTHETIC%seedSyntheticRegistry%'") present"
+  version=$(cat /work/clickhouse.version)
+  have=$(ch --query "SELECT count() FROM system.tables WHERE database = 'ubi' AND name IN ('citizen', 'link') AND position(comment, '$(lit "$version") rows=') > 0 AND total_rows = toUInt64OrNull(extract(comment, ' rows=([0-9]+):'))")
+  if [ "$have" = 2 ]; then
+    echo "ubi.citizen and ubi.link already hold seed $version"
+  else
+    ch --queries-file /work/clickhouse.sql || {
+      echo "Seeding ubi.citizen and ubi.link failed as $CH_ADMIN_USER. If the error above is ACCESS_DENIED (Code: 497)," >&2
+      echo "that user needs CREATE TABLE, DROP TABLE and INSERT on ubi.citizen and ubi.link" >&2
+      echo "(backbone-services/clickhouse values, users.sdip_setup.grants)." >&2
+      exit 1
+    }
+    echo "Seeded $version"
+  fi
+  echo "ubi.citizen: $(ch --query "SELECT count() FROM ubi.citizen") rows; ubi.link: $(ch --query "SELECT count() FROM ubi.link") rows (synthetic)"
 fi

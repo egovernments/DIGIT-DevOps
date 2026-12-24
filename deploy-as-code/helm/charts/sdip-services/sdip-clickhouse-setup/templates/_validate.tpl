@@ -7,8 +7,12 @@
 {{- fail (printf "sdip-clickhouse-setup: %q is not a plain identifier (letters, digits, _)" (toString $n)) }}
 {{- end }}
 {{- end }}
-{{- if and (or (eq (toString $cfg.seedSyntheticSpine) "true") (eq (toString $cfg.seedSyntheticRegistry) "true")) (not (has "silver" $cfg.databases)) }}
-{{- fail "sdip-clickhouse-setup: seedSyntheticSpine and seedSyntheticRegistry write to silver, so databases must include silver" }}
+{{- if and (eq (toString $cfg.seedSyntheticRegistry) "true") (not (has "ubi" $cfg.databases)) }}
+{{- fail "sdip-clickhouse-setup: seedSyntheticRegistry writes to ubi, so databases must include ubi" }}
+{{- end }}
+{{- range $cfg.retiredDatabases | default list }}
+{{- if not (regexMatch "^[A-Za-z_][A-Za-z0-9_]*$" (toString .)) }}{{ fail (printf "sdip-clickhouse-setup: retired database %q is not a plain identifier" (toString .)) }}{{ end }}
+{{- if has . $cfg.databases }}{{ fail (printf "sdip-clickhouse-setup: %s is in both databases and retiredDatabases" .) }}{{ end }}
 {{- end }}
 {{- if not (has $cfg.defaultDatabase $cfg.databases) }}
 {{- fail (printf "sdip-clickhouse-setup: defaultDatabase %q must be one of databases" $cfg.defaultDatabase) }}

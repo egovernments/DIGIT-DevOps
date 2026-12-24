@@ -26,8 +26,8 @@ secret: sdip-analytics-stack
 # TRINO_ANALYTICS_PASSWORD. Trino's certificate is verified with ca.crt from
 # caSecret (cert-manager, sdip-trino's templates/certificates.yaml).
 #   host     sdip-trino's Service (same namespace)
-#   catalog  the catalog that unqualified tables in a pack are read from (the
-#            registry pack's tables are fully qualified)
+#   catalog  the catalog that unqualified tables are read from (the registry
+#            pack names every table in full: catalog.schema.table)
 # The account is sdip-trino's analyticsUser (set it there only, in the env
 # file). Each query runs as lp_<the caller's schemes> (run_as, in
 # templates/deployment.yaml), which Trino lets read the registry and only
@@ -38,7 +38,7 @@ trino:
   host: sdip-trino
   port: 8443
   catalog: clickhouse
-  schema: silver
+  schema: ubi
   caSecret: sdip-trino-tls
 
 service:
@@ -112,18 +112,19 @@ signIn:
 # passed separately (LENSPACK_LLM_PROVIDERS, from chat above).
 config: |
   sources:
-    spine: { url: env:TRINO_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }
+    registry: { url: env:TRINO_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }
   packs:
     # The registry pack only: the beneficiary pack (silver.beneficiary_spine) was
     # removed from SDIP (23 Dec 2026), superseding the earlier decision to keep it open.
-    # The citizen registry with employees (SQL Server), pensions (Oracle) and
-    # MMMDSY (Postgres); its tables are fully qualified, so the same source.
-    # Everyone sees the registry (enrolments and links, so per-scheme counts);
-    # a department's own records only with that scheme in X-Forwarded-Schemes
-    # (signIn.mode sdip). With signIn.mode password the admin has no schemes,
-    # so sees the registry only.
+    # The unified beneficiary registry (ClickHouse ubi.citizen and ubi.link)
+    # with employees (SQL Server), pensions (Oracle), and MMMDSY and old age
+    # pension (Postgres), each read from its own database. Everyone sees the
+    # registry (people, and their links, so per-scheme counts); a department's
+    # own records only with that scheme in X-Forwarded-Schemes (signIn.mode
+    # sdip). With signIn.mode password the admin has no schemes, so sees the
+    # registry only.
     - pack: /app/sdip/registry.pack.yaml
-      source: spine
+      source: registry
       boards: /app/sdip/boards-registry
       access:
         - match: { role: "*" }
@@ -132,12 +133,14 @@ config: |
           # Public and Internal only for other departments with a permit).
           # DEPLOY ORDER: promote an sdip-analytics image built from SDIP PR #754 (Lenspack with hideFrom) BEFORE
           # this chart change: an older image refuses the unknown option and AI Analytics does not start.
+          # The same holds for the entity names below (oap; no pension_links): they must match the image's
+          # registry pack, so the image must be built from SDIP's ubi registry change (registry.pack.yaml v2).
           hideFrom: hidden
           entities:
             employees: { attribute: { schemes: IHRMS } }
             pensioners: { attribute: { schemes: PENSION } }
-            pension_links: { attribute: { schemes: PENSION } }
             mmmdsy: { attribute: { schemes: MMMDSY } }
+            oap: { attribute: { schemes: OAP } }
   store: { kind: duckdb, path: /data/boards.duckdb }
   host: 0.0.0.0
   state: /data/state

@@ -11,8 +11,13 @@ chooses. values.config must not have an auth: of its own.
 {{- if regexMatch "(?m)^auth:" $cfg.config }}
 {{- fail "sdip-analytics.config must not set auth: (it comes from sdip-analytics.signIn)" }}
 {{- end }}
+{{- if regexMatch "(?m)^sharing:" $cfg.config }}
+{{- fail "sdip-analytics.config must not set sharing: (it comes from sdip-analytics.boardSharing)" }}
+{{- end }}
 {{- $mode := $cfg.signIn.mode | default "password" }}
 {{- $cfg.config | trimSuffix "\n" }}
+# Whether people may share the dashboards they make (values boardSharing). false: each stays its maker's alone.
+sharing: {{ ternary "true" "false" (eq (toString $cfg.boardSharing) "true") }}
 {{- if eq $mode "password" }}
 auth: { kind: password, dir: /data/auth }
 {{- else if eq $mode "sdip" }}
@@ -31,7 +36,10 @@ auth:
   # packs' hideFrom rule.
   attributeHeaders: { schemes: x-forwarded-schemes, hidden: x-forwarded-hidden }
   editors: ["*"]
-  maintainers: {{ $roles | toJson }}
+  # Maintainers may change the packs' own (common) dashboards: no one, so they change only through their board files.
+  maintainers: []
+  # The AI usage page, which names every user: it followed the maintainers before, now the admin roles.
+  usage: {{ $roles | toJson }}
   admins: {{ $roles | toJson }}
   signOutUrl: {{ printf "https://%s/" (required "sdip-analytics.signIn.sdipHost is required for signIn.mode sdip" $cfg.signIn.sdipHost) | quote }}
 {{- else }}

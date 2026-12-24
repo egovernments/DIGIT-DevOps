@@ -33,6 +33,28 @@ spec:
         runAsNonRoot: true
         runAsUser: 101
         runAsGroup: 101
+      {{- if eq (toString $cfg.seedSyntheticRegistry) "true" }}
+      initContainers:
+        # Writes the synthetic registry's SQL (ubi_seed.py, standard library only) for the setup
+        # container; the same generator seeds the department databases, so every database gets the
+        # same people.
+        - name: generate
+          image: "{{ $cfg.generatorImage.repository }}:{{ $cfg.generatorImage.tag }}"
+          imagePullPolicy: {{ $cfg.generatorImage.pullPolicy }}
+          command: ["python3", "-I", "/setup/ubi_seed.py", "clickhouse", "/work"]
+          env:
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+          volumeMounts:
+            - { name: setup, mountPath: /setup, readOnly: true }
+            - { name: work, mountPath: /work }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+      {{- end }}
       containers:
         - name: setup
           image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
@@ -50,7 +72,7 @@ spec:
             - { name: DEFAULT_DATABASE, value: {{ $cfg.defaultDatabase | quote }} }
             - { name: READ_USER, value: {{ $cfg.readUser | quote }} }
             - { name: NL_SQL_USER, value: {{ $cfg.nlSqlUser | quote }} }
-            - { name: SEED_SYNTHETIC_SPINE, value: {{ eq (toString $cfg.seedSyntheticSpine) "true" | quote }} }
+            - { name: RETIRED_DATABASES, value: {{ join " " ($cfg.retiredDatabases | default list) | quote }} }
             - { name: SEED_SYNTHETIC_REGISTRY, value: {{ eq (toString $cfg.seedSyntheticRegistry) "true" | quote }} }
             - name: READ_USER_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: CLICKHOUSE_READ_USER_PASSWORD } }
@@ -59,6 +81,7 @@ spec:
           volumeMounts:
             - { name: setup, mountPath: /setup, readOnly: true }
             - { name: tmp, mountPath: /tmp }
+            - { name: work, mountPath: /work, readOnly: true }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -70,3 +93,5 @@ spec:
           configMap: { name: {{ .Release.Name }} }
         - name: tmp
           emptyDir: { sizeLimit: 64Mi }
+        - name: work
+          emptyDir: { sizeLimit: 128Mi }

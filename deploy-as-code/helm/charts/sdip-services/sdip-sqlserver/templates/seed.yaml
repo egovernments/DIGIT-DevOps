@@ -1,9 +1,12 @@
 {{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
 {{- if eq (toString $cfg.seedSynthetic) "true" }}
-# Synthetic iHRMS employee table (files/seed.sql: database ihrms, dbo.employee_detail,
-# every value invented), so AI Analytics' registry pack has data on this env. Runs
-# after every sync once SQL Server is healthy; the table is created if missing and
-# filled only while empty, so a re-run changes nothing.
+# Synthetic iHRMS employee table (database ihrms, dbo.employee_detail: 3,000
+# invented employees, written by files/ubi_seed.py, which also seeds the registry
+# and the other department databases), so AI Analytics' registry pack has data on
+# this env. Runs after every sync once SQL Server is healthy; the table is dropped
+# and refilled only when the generator changed (its version is kept in the
+# table's extended property sdip_seed), so a re-run with the same generator
+# changes nothing.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -12,10 +15,10 @@ metadata:
     app.kubernetes.io/name: {{ .Chart.Name }}
     app.kubernetes.io/instance: {{ .Release.Name }}
   annotations:
-    checksum/seed: {{ .Files.Get "files/seed.sql" | sha256sum }}
+    checksum/seed: {{ .Files.Get "files/ubi_seed.py" | sha256sum }}
 data:
-  seed.sql: |
-{{ .Files.Get "files/seed.sql" | indent 4 }}
+  ubi_seed.py: |
+{{ .Files.Get "files/ubi_seed.py" | indent 4 }}
 ---
 apiVersion: batch/v1
 kind: Job
@@ -47,6 +50,25 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
+      initContainers:
+        # Writes the synthetic table's SQL (ubi_seed.py, standard library only); the same generator
+        # seeds the registry and the other department databases, so every database gets the same people.
+        - name: generate
+          image: "{{ $cfg.generatorImage.repository }}:{{ $cfg.generatorImage.tag }}"
+          imagePullPolicy: {{ $cfg.generatorImage.pullPolicy }}
+          command: ["python3", "-I", "/seed/ubi_seed.py", "ihrms", "/work"]
+          env:
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+          volumeMounts:
+            - { name: seed, mountPath: /seed, readOnly: true }
+            - { name: work, mountPath: /work }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
       containers:
         - name: seed
           # Only sqlcmd is used; same image as the server, so nothing new is pulled.
@@ -65,17 +87,27 @@ spec:
                 [ "$i" = 60 ] && { echo "SQL Server at {{ .Release.Name }} did not answer" >&2; exit 1; }
                 echo "Waiting for SQL Server ($i/60)"; sleep 10
               done
-              $q -f 65001 -i /seed/seed.sql
-              echo "ihrms.dbo.employee_detail: $($q -h -1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM ihrms.dbo.employee_detail") rows (synthetic seed; existing rows are never replaced)"
+              version=$(cat /work/ihrms.version)
+              have=$($q -h -1 -W -Q "SET NOCOUNT ON; IF DB_ID('ihrms') IS NOT NULL AND OBJECT_ID(N'ihrms.dbo.employee_detail', N'U') IS NOT NULL SELECT CAST(value AS nvarchar(100)) FROM ihrms.sys.extended_properties WHERE name = N'sdip_seed' AND major_id = OBJECT_ID(N'ihrms.dbo.employee_detail') AND minor_id = 0" | tr -d '[:space:]')
+              if [ "$have" = "$version" ]; then
+                echo "ihrms.dbo.employee_detail already holds seed $version"
+              else
+                $q -f 65001 -i /work/ihrms.sql
+                echo "Seeded ihrms.dbo.employee_detail ($version)"
+              fi
+              echo "ihrms.dbo.employee_detail: $($q -h -1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM ihrms.dbo.employee_detail") rows (synthetic)"
           env:
             - name: MSSQL_SA_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: MSSQL_SA_PASSWORD } }
           volumeMounts:
             - { name: seed, mountPath: /seed, readOnly: true }
+            - { name: work, mountPath: /work, readOnly: true }
           resources:
             requests: { cpu: 50m, memory: 128Mi }
             limits: { cpu: 500m, memory: 256Mi }
       volumes:
         - name: seed
           configMap: { name: {{ .Release.Name }}-seed }
+        - name: work
+          emptyDir: { sizeLimit: 64Mi }
 {{- end }}

@@ -1,7 +1,10 @@
 {{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+{{- if not (regexMatch "^[a-z_][a-z0-9_]{0,62}$" (toString $cfg.oapDatabase)) }}{{ fail "sdip-postgres: oapDatabase must be a lower-case Postgres identifier" }}{{ end }}
 # Creates or updates sdip_read (Trino's catalog user: may read only what the seed
-# grants it) after every sync, and with seedSynthetic also loads the synthetic
-# MMMDSY table (files/seed.sql). Every statement is safe to repeat.
+# grants it) after every sync. With seedSynthetic it also creates the old age
+# pension database and loads the synthetic MMMDSY (sswcd) and old age pension
+# (oap) tables that files/ubi_seed.py writes. A table is dropped and refilled
+# only when the generator changed (its version is in the table comment).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -10,7 +13,7 @@ metadata:
     app.kubernetes.io/name: {{ .Chart.Name }}
     app.kubernetes.io/instance: {{ .Release.Name }}
   annotations:
-    checksum/seed: {{ printf "%v|%s" (eq (toString $cfg.seedSynthetic) "true") (.Files.Get "files/seed.sql") | sha256sum }}
+    checksum/seed: {{ printf "%v|%s|%s" (eq (toString $cfg.seedSynthetic) "true") $cfg.oapDatabase (.Files.Get "files/ubi_seed.py") | sha256sum }}
 data:
   read-user.sql: |
     \set ON_ERROR_STOP on
@@ -21,8 +24,8 @@ data:
     ALTER ROLE sdip_read PASSWORD :'pw';
     REVOKE CREATE ON SCHEMA public FROM PUBLIC;
   {{- if eq (toString $cfg.seedSynthetic) "true" }}
-  seed.sql: |
-{{ .Files.Get "files/seed.sql" | indent 4 }}
+  ubi_seed.py: |
+{{ .Files.Get "files/ubi_seed.py" | indent 4 }}
   {{- end }}
 ---
 apiVersion: batch/v1
@@ -55,6 +58,27 @@ spec:
       securityContext:
         runAsNonRoot: true
         runAsUser: 70
+      {{- if eq (toString $cfg.seedSynthetic) "true" }}
+      initContainers:
+        # Writes the synthetic tables' SQL (ubi_seed.py, standard library only); the same generator
+        # seeds the registry and the other department databases, so every database gets the same people.
+        - name: generate
+          image: "{{ $cfg.generatorImage.repository }}:{{ $cfg.generatorImage.tag }}"
+          imagePullPolicy: {{ $cfg.generatorImage.pullPolicy }}
+          command: ["/bin/sh", "-c", "python3 -I /seed/ubi_seed.py sswcd /work && python3 -I /seed/ubi_seed.py oap /work"]
+          env:
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+          volumeMounts:
+            - { name: seed, mountPath: /seed, readOnly: true }
+            - { name: work, mountPath: /work }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+      {{- end }}
       containers:
         - name: seed
           image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
@@ -72,9 +96,25 @@ spec:
                 echo "Waiting for Postgres ($i/60)"; sleep 5
               done
               psql -f /seed/read-user.sql
-              if [ -f /seed/seed.sql ]; then
-                psql -f /seed/seed.sql
-                echo "raw.mmmdsy_full_enriched: $(psql -tA -c 'SELECT count(*) FROM raw.mmmdsy_full_enriched') rows (synthetic seed; existing rows are never replaced)"
+              if [ -f /work/sswcd.version ]; then
+                # The old age pension database, readable by sdip_read like sswcd.
+                printf '%s\n' "SELECT 'CREATE DATABASE {{ $cfg.oapDatabase }}' WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = '{{ $cfg.oapDatabase }}')" '\gexec' \
+                  | command psql -X -q -h {{ .Release.Name }} -p {{ $cfg.service.port }} -U postgres -d postgres
+                psql -c 'GRANT CONNECT ON DATABASE {{ $cfg.oapDatabase }} TO sdip_read'
+                command psql -X -q -h {{ .Release.Name }} -p {{ $cfg.service.port }} -U postgres -d {{ $cfg.oapDatabase }} -c 'REVOKE CREATE ON SCHEMA public FROM PUBLIC'
+                # Each table is recreated only when its comment does not carry this generator's version.
+                for t in "sswcd {{ $cfg.database }} raw.mmmdsy_full_enriched" "oap {{ $cfg.oapDatabase }} raw.old_age_pension"; do
+                  set -- $t
+                  version=$(cat /work/$1.version)
+                  have=$(command psql -X -q -tA -h {{ .Release.Name }} -p {{ $cfg.service.port }} -U postgres -d "$2" \
+                    -c "SELECT coalesce(obj_description(to_regclass('$3'), 'pg_class'), '')")
+                  case "$have" in
+                    *"$version"*) echo "$2.$3 already holds seed $version" ;;
+                    *) command psql -X -q -h {{ .Release.Name }} -p {{ $cfg.service.port }} -U postgres -d "$2" -f /work/$1.sql
+                       echo "Seeded $2.$3 ($version)" ;;
+                  esac
+                  echo "$2.$3: $(command psql -X -q -tA -h {{ .Release.Name }} -p {{ $cfg.service.port }} -U postgres -d "$2" -c "SELECT count(*) FROM $3") rows (synthetic)"
+                done
               fi
               echo "sdip_read ready on {{ $cfg.database }}"
           env:
@@ -84,9 +124,12 @@ spec:
               valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: POSTGRES_READ_USER_PASSWORD } }
           volumeMounts:
             - { name: seed, mountPath: /seed, readOnly: true }
+            - { name: work, mountPath: /work, readOnly: true }
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { cpu: 500m, memory: 256Mi }
       volumes:
         - name: seed
           configMap: { name: {{ .Release.Name }}-seed }
+        - name: work
+          emptyDir: { sizeLimit: 64Mi }

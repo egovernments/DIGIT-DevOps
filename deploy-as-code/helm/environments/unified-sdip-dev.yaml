@@ -426,7 +426,13 @@ sdip-backend:
     ## sdip-backend sends the result as X-Forwarded-Schemes; Lenspack and
     ## Trino (run_as) both enforce it.
     - name: SDIP_ANALYTICS_SCHEME_OWNERS
-      value: "SSWCD=MMMDSY,PERSONNEL=IHRMS,FIN-001=PENSION"
+      value: "SSWCD=MMMDSY,SSWCD=OAP,PERSONNEL=IHRMS,FIN-001=PENSION"
+    ## Audit Logs -> Data activity lists AI Analytics questions and downloads,
+    ## read from Lenspack's audit log inside the cluster (no path). It signs in
+    ## with SDIP_ANALYTICS_PROXY_SECRET as SDIP_PLATFORM_ADMIN, one of the
+    ## chart's adminRoles. Unset: Data activity lists data exchanges only.
+    - name: SDIP_ANALYTICS_AUDIT_URL
+      value: "http://sdip-analytics:8787"
 
   volumeMounts:
     - name: sdip-runtime-files
@@ -542,7 +548,7 @@ analyticsStackSecretRevision: 1
 ## profiles and functions on it. SQL Server, Oracle and Postgres are Trino
 ## sources, Trino reads all four, and sdip-analytics (Lenspack) reads only
 ## through Trino. On this env each database is seeded with SDIP's synthetic
-## registry data (seedSynthetic / seedSyntheticRegistry / seedSyntheticSpine:
+## registry data (seedSynthetic / seedSyntheticRegistry:
 ## every value invented). Databases are ClusterIP; Trino has an Ingress
 ## (trino.unified-dev.digit.org) and Lenspack one behind SDIP sign-in
 ## (sdip-analytics.unified-dev.digit.org, the UI's AI Analytics tab).
@@ -562,13 +568,15 @@ sdip-clickhouse-setup:
     # not the server's admin. Its password is clickhouseAdminPassword in
     # unified-sdip-dev-secrets.yaml.
     adminUser: sdip_setup
-  databases: [raw, silver]
-  # DEV has no beneficiary loader yet: give AI Analytics a synthetic
-  # silver.beneficiary_spine (5,000 invented people, no personal data) so its
-  # boards and chat can be shown. Filled only while the table is empty.
-  seedSyntheticSpine: true
-  # And the synthetic citizen registry (silver.citizen, identity_xref,
-  # enrolment_status ...) that AI Analytics' registry pack reads.
+  # The unified beneficiary registry (ubi.citizen, ubi.link). raw and silver
+  # held the earlier synthetic data: the Job drops SDIP's synthetic tables
+  # there, then the databases once empty.
+  databases: [ubi]
+  defaultDatabase: ubi
+  retiredDatabases: [raw, silver]
+  # DEV has no registry loader yet: a synthetic registry (50,000 invented
+  # people, one exact link per department record) that AI Analytics'
+  # registry pack reads. Refilled only when SDIP's generator changes.
   seedSyntheticRegistry: true
 
 sdip-sqlserver:
@@ -577,8 +585,9 @@ sdip-sqlserver:
     # What 2022-latest pointed to on 2026-12-17 (same digest). Pinned so a
     # restart cannot pick up a new cumulative update.
     tag: "2022-CU28-GDR1-ubuntu-22.04"
-  # Synthetic iHRMS employees (database ihrms, dbo.employee_detail; every value
-  # invented) for AI Analytics' registry pack. Filled only while empty.
+  # Synthetic iHRMS employees (database ihrms, dbo.employee_detail: 3,000, every
+  # value invented) for AI Analytics' registry pack. Refilled only when SDIP's
+  # generator changes.
   seedSynthetic: true
 
 sdip-oracle:
@@ -590,19 +599,22 @@ sdip-oracle:
     # volume and the database never opens (ORA-00205). The slim image unpacks
     # the database into the volume on first start.
     tag: "23.26.4-slim"
-  # Synthetic Treasury pensions (PENSION_DATA, PSP_PENSIONERS in schema sdip;
-  # every value invented) for AI Analytics' registry pack. Filled only while empty.
+  # Synthetic Treasury pensions (PENSION_DATA, PSP_PENSIONERS in schema sdip:
+  # 1,000 orders, every value invented) for AI Analytics' registry pack.
+  # Refilled only when SDIP's generator changes.
   seedSynthetic: true
 
-# Social Security's MMMDSY data (database sswcd, raw.mmmdsy_full_enriched),
-# a Trino source like the two above. Passwords: postgresPassword and
+# Social Security's MMMDSY data (database sswcd, raw.mmmdsy_full_enriched) and
+# old age pension data (database oap, raw.old_age_pension), Trino sources
+# (catalogs postgres and oap) like the two above. Passwords: postgresPassword and
 # postgresReadUserPassword in unified-sdip-dev-secrets.yaml.
 sdip-postgres:
   image:
     repository: postgres
     tag: "16.16-alpine"
-  # Synthetic MMMDSY beneficiaries (every value invented) for AI Analytics'
-  # registry pack. Filled only while empty.
+  # Synthetic MMMDSY beneficiaries (15,000 women) and old age pensioners (3,000;
+  # every value invented) for AI Analytics' registry pack. Refilled only when
+  # SDIP's generator changes.
   seedSynthetic: true
 
 sdip-trino:

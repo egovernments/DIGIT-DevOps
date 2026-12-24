@@ -1,0 +1,99 @@
+# CMS (complaints / PGR) Kargo pipeline on digit-lts. See ../../../argo-cd/kargo/README.md.
+#
+# Images: docker.io/egovio/<repo>, built from egovernments/Citizen-Complaint-Resolution-System.
+# Tags promoted: vX.Y[.Z] releases (e.g. v2.20, the charts' appVersion) and develop-<sha> /
+# master-<sha> builds. nightly-*, feature-branch and -amd64/-arm64 arch children are excluded.
+kargo:
+  # Dedicated project namespace, not the app ns `cms` (Kargo creates+labels its own).
+  project: cms-lts
+  registry: docker.io/egovio
+  argocdAppPrefix: cms-
+  git:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+  chartRepo: https://helm.digit.org/digit3/cms
+  chartSemver: "^3.0.0"
+  allowTags: '^(v?[0-9]+\.[0-9]+(\.[0-9]+)?|(develop|master)-[0-9a-f]{7,})$'
+  releaseOnlyStages: []
+  # merge creates the image.tag / chart-version keys on first promotion, so cms-lts.yaml
+  # does not seed image.tag (until then each chart runs its appVersion).
+  envFileWrite: merge
+  verify:
+    enabled: true
+    namespace: cms
+
+  services:
+    - name: pgr-services
+      chart: pgr-services
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: identity-bff
+      chart: identity-bff
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: digit-config-service
+      chart: digit-config-service
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: digit-user-preferences-service
+      chart: digit-user-preferences-service
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: novu-bridge
+      chart: novu-bridge
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: xstate-chatbot
+      chart: xstate-chatbot
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: digit-ui
+      chart: digit-ui
+      repo: digit-ui-esbuild          # chart digit-ui runs image egovio/digit-ui-esbuild
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: configurator
+      chart: configurator
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+
+  stages:
+    - name: digit-lts
+      color: "#C23B5A"
+      branch: digit-lts
+      envFile: deploy-as-code/helm/environments/cms-lts.yaml
+      verifyKubeconfigSecret: verify-kubeconfig-digit-lts
+      autoPromotion: false
+
+  teams:
+    - name: devops                    # micro-service-devops administers the cms pipeline
+      role: admin
+      groups: [egovernments:micro-service-devops]

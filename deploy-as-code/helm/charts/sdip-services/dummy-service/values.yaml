@@ -1,0 +1,44 @@
+# Mock department APIs for SDIP (egovernments/SDIP Phase-2/services/dummy-service).
+# Reads the synthetic department databases directly: IHRMS from sdip-sqlserver, pensions
+# from sdip-oracle, MMMDSY and old age pension from sdip-postgres, each as sdip_read, a user
+# that may only read that table. For synthetic data only: do not deploy it next to real data.
+#
+# While image.tag is "unconfigured" the chart renders nothing; the first Kargo promotion
+# creates it. ClusterIP only, no public address:
+#   kubectl -n sdip port-forward svc/dummy-service 18150:8080
+image:
+  repository: registry.invalid/dummy-service
+  tag: "unconfigured"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+# Access tokens are kept in memory, so more than one replica would refuse valid tokens.
+replicas: 1
+httpPort: 8080
+
+service:
+  type: ClusterIP
+  port: 8080
+
+# Rendered by cluster-configs. The pod does not start until it has
+# DUMMY_SERVICE_PERSONNEL_SECRET, DUMMY_SERVICE_FINANCE_SECRET and
+# DUMMY_SERVICE_SOCIAL_SECURITY_SECRET (the three OAuth clients), and
+# MSSQL_READ_USER_PASSWORD, ORACLE_READ_USER_PASSWORD and POSTGRES_READ_USER_PASSWORD.
+passwordSecret: sdip-analytics-stack
+
+# Hosts are the database charts' release names. The table names are in the image.
+databases:
+  readUser: sdip_read
+  ihrms: { host: sdip-sqlserver, port: 1433, name: ihrms }
+  # schema: the owner of PENSION_DATA (sdip-oracle appUser).
+  pension: { host: sdip-oracle, port: 1521, name: FREEPDB1, schema: sdip }
+  mmmdsy: { host: sdip-postgres, port: 5432, name: sswcd }
+  oap: { host: sdip-postgres, port: 5432, name: oap }
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 96Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi

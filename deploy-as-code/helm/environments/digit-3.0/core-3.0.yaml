@@ -280,6 +280,12 @@ filestore: # File storage (S3 / Blob / MinIO)
     tag: 'master-c6fddfb'
 
 idgen: # Formatted ID generation
+  # 2.9's egov-idgen runs in IST. 3.0 defaults to UTC, so a {DATE:...} id created between 00:00 and
+  # 05:30 IST would carry the previous day. Match 2.9 before migrating ids across (RUNBOOK.md, 05-idgen).
+  extraEnv:
+    app: |
+      - name: IDGEN_TIMEZONE
+        value: "Asia/Kolkata"
   initContainers:
     dbMigration:
       enabled: true
@@ -551,6 +557,17 @@ workflow: # Configurable workflow engine
 
 keycloak: # Identity (Keycloak)
   replicas: 1
+  # Chart default: 250m request / 500m limit. core-data-migration creates one realm role per migrated
+  # 2.9 role and one user per migrated 2.9 user (unified-dev's `dev` tenant: 593 roles, ~187k users),
+  # at about 5 admin API calls each. At half a CPU that import runs for hours. Lower it again when the
+  # migration is done.
+  resources: |
+    requests:
+      cpu: "2"
+      memory: "512Mi"
+    limits:
+      cpu: "2"
+      memory: "1Gi"
   ingress:
     enabled: true
     zuul: false

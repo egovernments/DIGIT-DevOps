@@ -20,6 +20,12 @@
 {{- if and $svc.stages (not (has $stage.name $svc.stages)) }}
 {{- continue }}
 {{- end }}
+{{- /* Opt in per destination branch. Argo CD must never see the new repositories
+       with the previous tags, so write both in the same promotion document. */}}
+{{- $writeRepo := has $stage.branch ($svc.writeRepositoryBranches | default list) }}
+{{- if and $writeRepo (not $mergeWrite) }}
+{{- fail (printf "%s: writeRepositoryBranches requires envFileWrite: merge" $svc.name) }}
+{{- end }}
 {{- /* Config promotion is only meaningful on a stage that has an upstream. The
        first stage IS the authoring branch -- its ArgoCD already auto-syncs that
        branch, so copying there is at best a no-op and at worst reverts an edit
@@ -124,11 +130,17 @@ spec:
               {{ $valuesKey }}:
               {{- if $hasImage }}
                 image:
+                  {{- if $writeRepo }}
+                  repository: {{ $repo | quote }}
+                  {{- end }}
                   tag: {{ squote $imageTag }}
               {{- if $svc.dbMigration }}
                 initContainers:
                   dbMigration:
                     image:
+                      {{- if $writeRepo }}
+                      repository: {{ printf "%s-db" $repo | quote }}
+                      {{- end }}
                       tag: {{ squote $imageTag }}
               {{- end }}
               {{- end }}

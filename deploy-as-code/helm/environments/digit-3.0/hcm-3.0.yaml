@@ -463,18 +463,21 @@ project:
       image:
         tag: 'develop-5e72d05'
 project-factory: # Campaign setup (projects / facilities / resources)
-  useHcmnxtImages: true
+  # Kargo writes both repository overrides together with the promoted tags.
   chart-version: "3.0.1"
   replicas: 1
   lifecycle:
     preStop:
-      exec: null
-      sleep:
-        seconds: 10
+      # Replace the chart's shell command. The pinned distroless image has no sh.
+      exec:
+        command: ["node", "-e", "setTimeout(() => {}, 10000)"]
   # The migration writes the eg_cm_* tables to coredb.public (egov-config db-url).
   # Chart 3.0.1 points the app at postgresql.backbone-3-0/postgres, which does not exist.
   extraEnv:
     app: |
+      # The pinned image installs Node in /nodejs/bin. HCMNXT uses /usr/local/bin.
+      - name: PATH
+        value: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/nodejs/bin"
       - name: DB_HOST
         valueFrom:
           configMapKeyRef: { name: egov-config, key: db-host }
@@ -653,8 +656,7 @@ resource-generator:
   image:
     tag: 'develop-3754bdb'
 service-request:
-  useHcmnxtImages: true
-  # Kargo writes the chart version and image tags on first promotion.
+  # Kargo writes both repository overrides together with the promoted tags.
   ingress:
     enabled: true
     gateway: true

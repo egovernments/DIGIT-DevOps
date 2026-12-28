@@ -73,6 +73,8 @@ cluster-configs:
         attendance: "http://attendance.hcm-3-0:8080"
         beneficiary-idgen: "http://beneficiary-idgen.hcm-3-0:8080/"
         census-service: "http://census-service.hcm-3-0:8080"
+        egov-indexer: "http://egov-indexer.hcm-3-0:8080/"
+        egov-notification-push: "http://egov-notification-push.hcm-3-0:8080"
         excel-ingestion: "http://excel-ingestion.hcm-3-0:8080/"
         expense: "http://expense.hcm-3-0:8080"
         facility: "http://facility.hcm-3-0:8080/"
@@ -80,6 +82,7 @@ cluster-configs:
         health-notification-service: "http://health-notification-service.hcm-3-0:8080/"
         household: "http://household.hcm-3-0:8080/"
         muster-roll: "http://muster-roll.hcm-3-0:8080"
+        pgr-services: "http://pgr-services.hcm-3-0:8080/"
         plan-service: "http://plan-service.hcm-3-0:8080"
         product: "http://product.hcm-3-0:8080/"
         project: "http://project.hcm-3-0:8080/"
@@ -98,6 +101,9 @@ cluster-configs:
       namespace: [hcm-3-0]
     # Supply role-id and secret-id in hcm-3.0-secrets.yaml before the first promotion.
     vault-approle:
+      namespace: [hcm-3-0]
+    # Grant this account write access only to the HCM indices in backbone-3-0.
+    hcm-indexer-es-writer:
       namespace: [hcm-3-0]
     # SSH deploy key for the persister's config-sync (HCMNXT is private); keys ssh + known_hosts
     # in hcm-3.0-secrets.yaml. Rendered only once those values exist.
@@ -177,6 +183,43 @@ dashboard-analytics:
   chart-version: '3.0.0'
   image:
     tag: 'develop-cd02934'
+dashboard-ui:
+  useHcmnxtImages: true
+  browserConfig:
+    KEYCLOAK_URL: "https://digit-3.unified-dev.digit.org/keycloak"
+    KEYCLOAK_REALM: "DEVHCM"
+    KEYCLOAK_CLIENT_ID: "employee"
+    STATE_LEVEL_TENANT_ID: "DEVHCM"
+    LOCALE_REGION: "IN"
+egov-indexer:
+  useHcmnxtImages: true
+  configSync:
+    repo: "git@github.com:egovernments/HCMNXT.git"
+    ref: "5e9469193271007e0e0637a3f41ddf1e4270ddf5"
+  elasticsearch:
+    host: elasticsearch-master.backbone-3-0
+    port: 9200
+    existingSecret: hcm-indexer-es-writer
+  serviceHostKeys:
+    EGOV_MDMS_HOST: mdms-v2
+    EGOV_PT_HOST: hcm-dependency-unconfigured
+    EGOV_EDCR_HOST: hcm-dependency-unconfigured
+    EGOV_BPA_HOST: hcm-dependency-unconfigured
+  extraEnv:
+    app: |
+      - name: EGOV_STATELEVEL_TENANTID
+        value: DEVHCM
+      - name: EGOV_SERVICE_HOST
+        value: "http://kong-proxy.core-3-0:8000/"
+egov-notification-push:
+  useHcmnxtImages: true
+  # Register devices without sending notifications through Firebase in Dev.
+  fcm:
+    enabled: false
+  extraEnv:
+    app: |
+      - name: STATE_LEVEL_TENANT_ID
+        value: DEVHCM
 expense:
   useHcmnxtImages: true
   # Verify DIGIT 3 bill workflows, including background transitions, before promotion.
@@ -319,8 +362,7 @@ health-notification-service:
     EGOV_HOUSEHOLD_HOST: household
     EGOV_PROJECT_HOST: project
     EGOV_STOCK_HOST: stock
-    # Push uses Kafka. The reserved REST endpoint has no DIGIT 3 deployment.
-    EGOV_PUSH_NOTIFICATION_HOST: hcm-dependency-unconfigured
+    EGOV_PUSH_NOTIFICATION_HOST: egov-notification-push
     VAULT_URI: vault
   vault:
     appRoleSecret: vault-approle
@@ -401,8 +443,20 @@ muster-roll:
     dbMigration:
       image:
         tag: 'develop-becb489'
+payments-ui:
+  useHcmnxtImages: true
+  browserConfig:
+    KEYCLOAK_URL: "https://digit-3.unified-dev.digit.org/keycloak"
+    KEYCLOAK_REALM: "DEVHCM"
+    KEYCLOAK_CLIENT_ID: "employee"
+    STATE_LEVEL_TENANT_ID: "DEVHCM"
+    LOCALE_REGION: "IN"
+    ATTENDANCE_CONTEXT_PATH: "attendance"
+    MUSTER_ROLL_CONTEXT_PATH: "muster-roll"
+    EXPENSE_CONTEXT_PATH: "expense"
+    PGR_SERVICE_PATH: "pgr-services"
 persister: # Kafka -> Postgres persister for HCM records
-  # chart-version / image.tag are written by Kargo on promotion (the app appears after the first one).
+  # Kargo writes hcmnxt-egov-persister and its matching tag together on Dev promotion.
   # Kafka + DB come from egov-config above: kafka-kraft-controller-headless.backbone-3-0:9092,
   # postgresql-18-rw.backbone-3-0:5432/coredb.
   replicas: 1
@@ -411,11 +465,27 @@ persister: # Kafka -> Postgres persister for HCM records
     repo: "git@github.com:egovernments/HCMNXT.git"
     ref: "develop"
     link: "hcmnxt"
-  # Use the local-setup notification mapping. The backend copy writes to the absent health schema.
-  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/project-factory-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/excel-ingestion-persister.yml,file:///work-dir/hcmnxt/backend/service-request/src/main/resources/service-request-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-dispatch-log-persister.yml,file:///work-dir/hcmnxt/backend/household/src/main/resources/household-persister.yml,file:///work-dir/hcmnxt/backend/referralmanagement/src/main/resources/referral-management-persister.yml,file:///work-dir/hcmnxt/backend/attendance/src/main/resources/attendance-service-persister.yml,file:///work-dir/hcmnxt/backend/muster-roll/src/main/resources/muster-roll-persister.yml,file:///work-dir/hcmnxt/backend/expense/src/main/resources/expense-persister.yml,file:///work-dir/hcmnxt/backend/census-service/src/main/resources/census-service-persister.yml,file:///work-dir/hcmnxt/backend/plan-service/src/main/resources/plan-service-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/health-notification-persister.yml"
+  # Both backend notification mappings target the absent health schema. Use the local-setup copies.
+  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/project-factory-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/excel-ingestion-persister.yml,file:///work-dir/hcmnxt/backend/service-request/src/main/resources/service-request-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-dispatch-log-persister.yml,file:///work-dir/hcmnxt/backend/household/src/main/resources/household-persister.yml,file:///work-dir/hcmnxt/backend/referralmanagement/src/main/resources/referral-management-persister.yml,file:///work-dir/hcmnxt/backend/attendance/src/main/resources/attendance-service-persister.yml,file:///work-dir/hcmnxt/backend/muster-roll/src/main/resources/muster-roll-persister.yml,file:///work-dir/hcmnxt/backend/expense/src/main/resources/expense-persister.yml,file:///work-dir/hcmnxt/backend/census-service/src/main/resources/census-service-persister.yml,file:///work-dir/hcmnxt/backend/plan-service/src/main/resources/plan-service-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/health-notification-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/egov-notification-push-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/pgr-services-persister.yml,file:///work-dir/hcmnxt/backend/egov-indexer/src/main/resources/config/persister.yml"
   chart-version: '3.0.0'
   image:
     tag: 'v2.9.2-4a60f20'
+pgr-services:
+  useHcmnxtImages: true
+  serviceHostKeys:
+    DIGIT_SERVICES_EMPLOYEE_BASE_URL: employee
+    DIGIT_SERVICES_IDGEN_BASE_URL: idgen
+    DIGIT_SERVICES_INDIVIDUAL_BASE_URL: individual
+    DIGIT_SERVICES_LOCALIZATION_BASE_URL: localization
+    DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
+    DIGIT_SERVICES_URLSHORTENER_BASE_URL: url-shortener
+    DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
+  extraEnv:
+    app: |
+      - name: PGR_STATELEVEL_TENANTID
+        value: DEVHCM
+      - name: EGOV_UI_APP_HOST
+        value: "https://digit-3.unified-dev.digit.org"
 plan-service:
   useHcmnxtImages: true
   employeeHostKey: employee

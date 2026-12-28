@@ -135,6 +135,11 @@ cluster-configs:
     kafka-kraft-cluster-id:
       name: kafka-kraft-cluster-id
       namespace: [backbone-3-0]
+    # `elastic` superuser (username/password) of the backbone-3-0 Elasticsearch. Value in
+    # core-3.0-secrets.yaml. Services use their own limited accounts, not this one.
+    elasticsearch-master-creds:
+      name: elasticsearch-master-credentials
+      namespace: [backbone-3-0]
     # pgAdmin login (PGADMIN_DEFAULT_EMAIL/PASSWORD). Value in core-3.0-secrets.yaml.
     pgadmin:
       name: pgadmin
@@ -687,6 +692,49 @@ kafka-kraft: # Dedicated Kafka (isolates digit-3.0 consumer groups from shared b
   listeners:
     client:
       protocol: PLAINTEXT
+
+# Dedicated Elasticsearch: 3.0 index names (e.g. pgr-services) clash with 2.9's in `backbone`.
+# Same master/data split as `backbone`, one node each. HTTP + basic auth at
+# http://elasticsearch-master.backbone-3-0:9200/
+elasticsearch-master:
+  chart-version: '3.0.1'
+  namespace: backbone-3-0
+  replicas: 1
+  image:
+    tag: 8.19.26
+  esJavaOpts: "-Xmx512m -Xms512m"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 1Gi
+    limits:
+      memory: 1Gi
+  # One data node cannot host replica shards, so health stays yellow; green would never pass.
+  clusterHealthCheckParams: "wait_for_status=yellow&timeout=1s"
+  # The sidecar waits for another master to take over; with one master it only delays shutdown.
+  masterTerminationFix: false
+  # 0 renders no PodDisruptionBudget; with one replica it would not protect anything.
+  maxUnavailable: 0
+
+elasticsearch-data:
+  chart-version: '3.0.0'
+  namespace: backbone-3-0
+  replicas: 1
+  image:
+    tag: 8.19.26
+  esJavaOpts: "-Xmx1g -Xms1g"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 2Gi
+    limits:
+      memory: 2Gi
+  volumeClaimTemplate:
+    resources:
+      requests:
+        storage: 20Gi
+  clusterHealthCheckParams: "wait_for_status=yellow&timeout=1s"
+  maxUnavailable: 0
 
 kafka-ui: # kafbat/kafka-ui - inspect the backbone-3-0 Kafka topics (notification-sms/email), served at /kafka-ui (no auth)
   # Chart version is pinned in argo-cd/<env>/digit-3.0/analytics-3.0/kafka-ui-application.yaml (standalone app).

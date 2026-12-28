@@ -73,3 +73,8 @@ components. Prefer the narrowest scope that fixes the false block.
 | CVE | Severity (scanner / vendor) | Why accepted | Added | Expires | Reference |
 |---|---|---|---|---|---|
 | CVE-2026-47884 | CRITICAL / MEDIUM | Spring `XsltView` SSRF/RCE; not exploitable (no XsltView in any repo); only Spring Boot 4 fixes it; interim acceptance pending that migration | 2026-12-04 | 2027-03-31 | eGov RFD thread "Handling CVE-2026-47884 across 60 Java microservices" |
+| CVE-2026-47890 | CRITICAL / see advisory | Spring MVC SSE stream corruption with view fragments; not exploitable (no SSE / view rendering in the audited services); only Spring Boot 4 fixes it | 2026-12-28 | 2027-03-31 | Citizen-Complaint-Resolution-System #2908 |
+| CVE-2026-59313 | CRITICAL / see advisory | Spring MVC functional-endpoint SSE stream corruption; not exploitable (no RouterFunction / SSE); only Spring Boot 4 fixes it | 2026-12-28 | 2027-03-31 | Citizen-Complaint-Resolution-System #2908 |
+| CVE-2026-59414 | CRITICAL / see advisory | Spring Boot `EndpointRequest` / `PathRequest` trailing-slash bypass; not exploitable without Spring Security (not used by the audited services); no OSS 3.5 fix | 2026-12-28 | 2027-03-31 | Citizen-Complaint-Resolution-System #2908 |
+| CVE-2026-111108 | CRITICAL / see advisory | Kafka broker OOM via array pre-allocation; services are clients of internal brokers; fix needs kafka-clients 4 (Spring Boot 4) | 2026-12-28 | 2027-03-31 | Citizen-Complaint-Resolution-System #2908 |
+| CVE-2026-111115 | CRITICAL / see advisory | Kafka broker OOM via tagged-field amplification; services are clients of internal brokers; fix needs kafka-clients 4 (Spring Boot 4) | 2026-12-28 | 2027-03-31 | Citizen-Complaint-Resolution-System #2908 |

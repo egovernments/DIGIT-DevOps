@@ -117,8 +117,8 @@ config: |
     # The registry pack only: the beneficiary pack (silver.beneficiary_spine) was
     # removed from SDIP (23 Dec 2026), superseding the earlier decision to keep it open.
     # The unified beneficiary registry (ClickHouse ubi.citizen and ubi.link)
-    # with employees (SQL Server), pensions (Oracle), and MMMDSY and old age
-    # pension (Postgres), each read from its own database. Everyone sees the
+    # with employees (SQL Server), pensions (Oracle), and MMMDSY and the old age,
+    # widow, disability and orphan pensions (Postgres), each read from its own database. Everyone sees the
     # registry's people; a scheme's enrolment counts (links) and its
     # department's own records only with that scheme in X-Forwarded-Schemes
     # (signIn.mode sdip); Platform Admins see every scheme's counts. With
@@ -133,15 +133,16 @@ config: |
         # department; Public and Internal only for other departments with a permit).
         # DEPLOY ORDER: promote an sdip-analytics image that knows a scope's entity (SDIP PR #760)
         # BEFORE this chart change. An older image ignores entity and then refuses the count of people too.
+        # maskFrom: fields this person sees masked (first and last characters only). aggregateFrom: fields kept to
+        # counts and groupings, never listed or downloaded record by record. Both from the same field policy, and on
+        # every rule: the first rule that matches decides, so one without them would show those fields in full.
         # The entity names must match the image's registry pack (registry.pack.yaml v2).
+        # DEPLOY ORDER: an sdip-analytics image that knows maskFrom and aggregateFrom (SDIP PR #765) and has the widow,
+        # disability and orphan pension entities must be running first: an older one refuses these rules.
         # Platform Admins: registry totals for every scheme; departments' own records still only for a scheme they hold.
         - match: { role: SDIP_PLATFORM_ADMIN }
           reason: your department's SDIP access does not include it.
           hideFrom: hidden
-          # Fields this person sees masked (first and last characters only) and fields kept to counts and groupings
-          # (never listed or downloaded record by record), from the same field policy.
-          # DEPLOY ORDER: an sdip-analytics image built from SDIP PR "Masked and Aggregate-only treatments"
-          # (feature/field-treatments) must be running first: an older image refuses these options and does not start.
           maskFrom: masked
           aggregateFrom: aggregate
           entities:
@@ -149,10 +150,15 @@ config: |
             pensioners: { attribute: { schemes: PENSION } }
             mmmdsy: { attribute: { schemes: MMMDSY } }
             oap: { attribute: { schemes: OAP } }
+            widow_pension: { attribute: { schemes: WP } }
+            disability_pension: { attribute: { schemes: DP } }
+            orphan_pension: { attribute: { schemes: OP } }
         # People whose departments hold a scheme: registry totals (links) for those schemes only, and their records.
         - match: { attribute: schemes }
           reason: your department's SDIP access does not include it.
           hideFrom: hidden
+          maskFrom: masked
+          aggregateFrom: aggregate
           scope:
             - { entity: links, dimension: scheme, op: in, value: "{attribute:schemes}" }
           entities:
@@ -160,15 +166,23 @@ config: |
             pensioners: { attribute: { schemes: PENSION } }
             mmmdsy: { attribute: { schemes: MMMDSY } }
             oap: { attribute: { schemes: OAP } }
+            widow_pension: { attribute: { schemes: WP } }
+            disability_pension: { attribute: { schemes: DP } }
+            orphan_pension: { attribute: { schemes: OP } }
         # Everyone else signed in: the registry's people only.
         - match: { role: "*" }
           reason: your department's SDIP access does not include it.
           hideFrom: hidden
+          maskFrom: masked
+          aggregateFrom: aggregate
           entities:
             employees: { attribute: { schemes: IHRMS } }
             pensioners: { attribute: { schemes: PENSION } }
             mmmdsy: { attribute: { schemes: MMMDSY } }
             oap: { attribute: { schemes: OAP } }
+            widow_pension: { attribute: { schemes: WP } }
+            disability_pension: { attribute: { schemes: DP } }
+            orphan_pension: { attribute: { schemes: OP } }
             links: { attribute: schemes }
   store: { kind: duckdb, path: /data/boards.duckdb }
   host: 0.0.0.0

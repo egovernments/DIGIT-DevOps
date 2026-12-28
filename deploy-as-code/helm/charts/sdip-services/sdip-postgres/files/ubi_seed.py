@@ -7,11 +7,15 @@ PAN, mobile or account appears.
               ubi.link                         one row per department record, all exact links
   Postgres    sswcd.raw.mmmdsy_full_enriched   15,000 MMMDSY beneficiaries (women only)
               oap.raw.old_age_pension           3,000 old age pensioners
+              oap.raw.widow_pension             3,000 widow pensioners (women only)
+              oap.raw.disability_pension        2,000 disability pensioners
+              oap.raw.orphan_pension            1,000 dependent children (orphan pension)
   SQL Server  ihrms.dbo.employee_detail         3,000 employees (iHRMS)
   Oracle      PENSION_DATA, PSP_PENSIONERS      1,000 pension payment orders (Treasury)
 
-Every department record belongs to one registry person and has one link. 1,000 people appear in two
-schemes (400 MMMDSY + iHRMS, 200 iHRMS + pension, 400 pension + old age pension); nobody is in three.
+Every department record belongs to one registry person and has one link. 1,500 people appear in two
+schemes (400 MMMDSY + iHRMS, 200 iHRMS + pension, 400 pension + old age pension, 300 MMMDSY + widow
+pension, 200 MMMDSY + disability pension); nobody is in three.
 
 The same person always gets the same values: values come from SHA-256 of the person's number, not from
 random(), so every database gets matching rows on any Python 3 and the output never changes between
@@ -19,7 +23,7 @@ runs. SEED_VERSION changes with this file; the seed jobs recreate a table only w
 version differs (they drop and refill it then).
 
 usage: python3 ubi_seed.py <target> <out_dir>
-  target: clickhouse | sswcd | oap | ihrms | treasury | all
+  target: clickhouse | sswcd | oap | widow_pension | disability_pension | orphan_pension | ihrms | treasury | all
 Writes <target>.sql and <target>.version into out_dir (`all` writes every target).
 Runs with the standard library only.
 """
@@ -58,15 +62,25 @@ PEN_FROM_EMP = (33_400, 33_600)             # the last 200 of them also draw a p
 PEN_RANGE = (34_000, 34_800)                # 800 more pension orders
 OAP_FROM_PEN = (34_400, 34_800)             # the last 400 of them also get old age pension
 OAP_RANGE = (35_000, 37_600)                # 2,600 more old age pensioners
+WP_FROM_MMMDSY = (14_000, 14_300)           # women's numbers: 300 MMMDSY women also get widow pension
+WP_WOMEN = (19_000, 21_700)                 # women's numbers: 2,700 more widows
+DP_FROM_MMMDSY = (13_800, 14_000)           # women's numbers: 200 MMMDSY women also get disability pension
+DP_RANGE = (43_700, 45_500)                 # 1,800 more disability pensioners
+OP_RANGE = (46_000, 47_000)                 # 1,000 dependent children
 
-PARTICIPANT = {"MMMDSY": "SSWCD", "OAP": "SSWCD", "IHRMS": "PERSONNEL", "PENSION": "FIN-001"}
+PARTICIPANT = {"MMMDSY": "SSWCD", "OAP": "SSWCD", "WP": "SSWCD", "DP": "SSWCD", "OP": "SSWCD",
+               "IHRMS": "PERSONNEL", "PENSION": "FIN-001"}
 SOURCE = {  # where each scheme's records live, as Trino names them
     "MMMDSY": ("postgres", "raw", "mmmdsy_full_enriched"),
     "OAP": ("oap", "raw", "old_age_pension"),
+    "WP": ("oap", "raw", "widow_pension"),
+    "DP": ("oap", "raw", "disability_pension"),
+    "OP": ("oap", "raw", "orphan_pension"),
     "IHRMS": ("sqlserver", "dbo", "employee_detail"),
     "PENSION": ("oracle", "sdip", "pension_data"),
 }
-LINKED_ON = {"MMMDSY": date(2026, 12, 2), "IHRMS": date(2026, 12, 3), "PENSION": date(2026, 12, 4), "OAP": date(2026, 12, 5)}
+LINKED_ON = {"MMMDSY": date(2026, 12, 2), "IHRMS": date(2026, 12, 3), "PENSION": date(2026, 12, 4), "OAP": date(2026, 12, 5),
+             "WP": date(2026, 12, 6), "DP": date(2026, 12, 6), "OP": date(2026, 12, 6)}
 
 
 def h(i, tag):
@@ -101,6 +115,12 @@ def schemes_of(i):
         out.append("PENSION")
     if in_range(i, OAP_FROM_PEN) or in_range(i, OAP_RANGE):
         out.append("OAP")
+    if w is not None and (in_range(w, WP_FROM_MMMDSY) or in_range(w, WP_WOMEN)):
+        out.append("WP")
+    if (w is not None and in_range(w, DP_FROM_MMMDSY)) or in_range(i, DP_RANGE):
+        out.append("DP")
+    if in_range(i, OP_RANGE):
+        out.append("OP")
     return out
 
 
@@ -114,6 +134,12 @@ def age_range(i):
         return (24, 57)
     if "MMMDSY" in s:
         return (21, 58)
+    if "WP" in s:
+        return (25, 59)
+    if "DP" in s:
+        return (18, 75)
+    if "OP" in s:
+        return (3, 20)
     return (18, 90)
 
 
@@ -134,7 +160,8 @@ class Person:
         if self.birth > date(AS_OF.year - age, AS_OF.month, AS_OF.day):  # keep the age exact on AS_OF
             self.birth = date(self.birth.year - 1, self.birth.month, self.birth.day)
         father = f"{pick(MALE, i, 'father')} {pick(['Singh', 'Kumar'], i, 'father_last')}"
-        if female and age >= 24 and h(i, "married") % 4:
+        schemes = schemes_of(i)
+        if "WP" in schemes or (female and age >= 24 and h(i, "married") % 4):
             self.relation_type, self.relation_name = "W/O", f"{pick(MALE, i, 'husband')} {pick(['Singh', 'Kumar'], i, 'husband_last')}"
         else:
             self.relation_type, self.relation_name = ("D/O" if female else "S/O"), father
@@ -145,8 +172,8 @@ class Person:
         self.pincode = str(140001 + (self.district_no * 400) + h(i, "pin") % 300)
         self.mobile = f"99{i + 1:08d}"  # 99 + person number: plainly synthetic
         self.caste = pick(CASTES, i, "caste")
-        self.income = (h(i, "income") % 30) * 10_000
-        self.schemes = schemes_of(i)
+        self.income = 0 if "OP" in schemes else (h(i, "income") % 30) * 10_000
+        self.schemes = schemes
 
     @property
     def name(self):
@@ -252,7 +279,8 @@ def psp_rows(pensions):
     return out
 
 
-# Old age pension (Social Security): the column list of the department's beneficiary table.
+# Social Security's pensions (old age, widow, disability, orphan): the column list of the department's
+# beneficiary table. One table per scheme, all with these columns, so access can be given scheme by scheme.
 OAP_COLUMNS = """Beneficiary_ID Scheme_Id PLA_Number Name FH_Name DOB Age Gender Village_ID Block_ID Distt_ID Region_Type Bank_ID
 IFSC_Code IFSC_Not_In_DB Branch_ID Bank_Account NPCI_Status NPCI_Activation_Date Demo_Auth_Status Manual_Auth_Status
 Manual_Auth_Updated_By Duplicate_UID_Status UID_Status IFSC_Status Bank_Status Bank_Acc_Status Bank_Acc_CBS_Status PLA_Status
@@ -291,46 +319,56 @@ OAP_TYPES = {
     "HashValue": "varchar(64)", "AadhaarNumber": "varchar(12)", "IP": "varchar(45)",
 }
 OAP_CASTE_ID = {"SC": 1, "ST": 2, "OBC": 3, "General": 4}
+# Per scheme: Scheme_Id and the first Beneficiary_ID (both invented; real data needs the department's own
+# Scheme_Id codes), the PLA number prefix, the age from which a pension can start, and the prefix of the
+# hash tags (none for old age pension, whose rows must stay as first published).
+SOCIAL = {"OAP": (1, 30_000_000, "PLA", 60, ""), "WP": (2, 31_000_000, "PLA-WP", 19, "wp_"),
+          "DP": (3, 32_000_000, "PLA-DP", 5, "dp_"), "OP": (4, 33_000_000, "PLA-OP", 1, "op_")}
 
 
-def oap_rows():
+def social_rows(scheme):
+    scheme_id, first_id, pla, from_age, t = SOCIAL[scheme]
     rows = []
-    for k, p in enumerate(members("OAP"), 1):
-        # Sanctioned after the 60th birthday (and from 2015), at least two months before AS_OF where possible.
-        first = max(date(2015, 1, 1), date(p.birth.year + 60, p.birth.month, p.birth.day) + timedelta(days=1))
-        sanction = first + timedelta(days=h(p.n, "sanc") % max(1, (AS_OF - timedelta(days=60) - first).days))
+    for k, p in enumerate(members(scheme), 1):
+        # Sanctioned after the birthday the scheme starts from (60th for old age; and from 2015), at least two
+        # months before AS_OF where possible.
+        first = max(date(2015, 1, 1), date(p.birth.year + from_age, p.birth.month, p.birth.day) + timedelta(days=1))
+        sanction = first + timedelta(days=h(p.n, t + "sanc") % max(1, (AS_OF - timedelta(days=60) - first).days))
         start = date(sanction.year + (sanction.month == 12), sanction.month % 12 + 1, 1)
-        stopped = h(p.n, "oap_stop") % 100 < 7
-        died = stopped and h(p.n, "oap_died") % 2 == 0
-        entered = sanction - timedelta(days=10 + h(p.n, "entered") % 40)
-        bid = 30_000_000 + k
-        discontinued = max(start, AS_OF - timedelta(days=30 + h(p.n, "disc") % 300)) if stopped else None
+        stopped = h(p.n, t + "oap_stop") % 100 < 7
+        died = stopped and h(p.n, t + "oap_died") % 2 == 0
+        entered = sanction - timedelta(days=10 + h(p.n, t + "entered") % 40)
+        bid = first_id + k
+        discontinued = max(start, AS_OF - timedelta(days=30 + h(p.n, t + "disc") % 300)) if stopped else None
         r = {c: None for c in OAP_COLUMNS}
         r.update(
-            Beneficiary_ID=bid, Scheme_Id=1, PLA_Number=f"PLA/{p.district_no + 1:02d}/{k:06d}", Name=p.name, FH_Name=p.relation_name,
+            Beneficiary_ID=bid, Scheme_Id=scheme_id, PLA_Number=f"{pla}/{p.district_no + 1:02d}/{k:06d}", Name=p.name, FH_Name=p.relation_name,
             DOB=p.birth, Age=p.age(), Gender=p.gender, Village_ID=(p.district_no + 1) * 100000 + int(p.village[-3:]),
             Block_ID=(p.district_no + 1) * 10 + BLOCK_SUFFIX.index(p.block.rsplit("-", 1)[1]) + 1, Distt_ID=p.district_no + 1,
-            Region_Type=1 if h(p.n, "rural") % 10 < 7 else 2, Bank_ID=1 + h(p.n, "bank") % 25,
-            IFSC_Code=f"SYNB0{h(p.n, 'oifsc') % 1000000:06d}", IFSC_Not_In_DB=0, Branch_ID=1000 + h(p.n, "branch") % 9000,
-            Bank_Account=f"XXXXXXXX{h(p.n, 'oacct') % 10000:04d}", NPCI_Status=1 if h(p.n, "npci") % 10 else 0,
+            Region_Type=1 if h(p.n, t + "rural") % 10 < 7 else 2, Bank_ID=1 + h(p.n, t + "bank") % 25,
+            IFSC_Code=f"SYNB0{h(p.n, t + 'oifsc') % 1000000:06d}", IFSC_Not_In_DB=0, Branch_ID=1000 + h(p.n, t + "branch") % 9000,
+            Bank_Account=f"XXXXXXXX{h(p.n, t + 'oacct') % 10000:04d}", NPCI_Status=1 if h(p.n, t + "npci") % 10 else 0,
             NPCI_Activation_Date=f"{start.isoformat()} 10:00:00", Demo_Auth_Status=1, Manual_Auth_Status=0,
             Duplicate_UID_Status=0, UID_Status=1, IFSC_Status=1, Bank_Status=1, Bank_Acc_Status=1, Bank_Acc_CBS_Status=1,
             PLA_Status=1, PLA_Duplicate_Status=0, Allow_Duplication=0, Delete_Status_Flag=1 if died else 0,
-            No_of_Beneficiaries=1, nsap_ben_flag=1 if h(p.n, "nsap") % 3 == 0 else 0,
+            No_of_Beneficiaries=1, nsap_ben_flag=1 if h(p.n, t + "nsap") % 3 == 0 else 0,
             Delete_Reason_Id=1 if died else None, Delete_Remarks="Death reported (synthetic)" if died else None,
             Entered_On=f"{entered.isoformat()} 11:30:00", Entered_By=f"op_{p.district_no + 1:02d}",
             Updated_On=f"{start.isoformat()} 09:15:00", Updated_By=f"op_{p.district_no + 1:02d}",
             Cast_ID=OAP_CASTE_ID[p.caste], Mobile_No=p.mobile, Name_As_Aadhaar=p.name.upper(), Sanction_Date=sanction,
             Pension_Start_Date=start, Full_Addrss=f"VPO {p.village}, Block {p.block}, Distt {p.district}, Punjab",
             NSAP_Inserted=0, NSAP_Updated=0, NSAP_Deleted=0, NSAP_SYNC=0, Verify_Status=1, Verify_Date=f"{sanction.isoformat()} 12:00:00",
-            Locality=p.village, Source="Synthetic", HashValue=hashlib.sha256(f"oap:{p.n}".encode()).hexdigest(),
+            Locality=p.village, Source="Synthetic", HashValue=hashlib.sha256(f"{scheme.lower()}:{p.n}".encode()).hexdigest(),
             Is_DBT_Consent=1, DBT_Consent_Date=sanction, IsMGSVY=0, Is_Aadhaar_Consent=1,
             Pension_DisContinue_Date=discontinued,
             Hold_Status=1 if stopped and not died else 0, Beneficiary_Code_PFMS=f"PFMS{bid}", Update_For_PFMS=0,
             Duplicate_UID_Status_SameScheme=0, Duplicate_Bank_IFSC_Status=0, SentForPFMSReg=1, IsCovid19Affected=0, SelfFlag=0,
             Check_Status_2021=1, Temporary_disabledFlag=0, AadhaarNumber=f"XXXXXXXX{h(p.n, 'uid') % 10000:04d}",
-            Stop_flag=1 if stopped else 0, ReadyForUpdateOnNSAP=0, Delete_DeathDate=max(sanction, discontinued - timedelta(days=h(p.n, "death") % 20)) if died else None,
+            Stop_flag=1 if stopped else 0, ReadyForUpdateOnNSAP=0, Delete_DeathDate=max(sanction, discontinued - timedelta(days=h(p.n, t + "death") % 20)) if died else None,
             Thread_Status=0)
+        if scheme == "DP":
+            r.update(UDID=f"UDID-SYN-{k:06d}", TypeOfDisability=1 + h(p.n, "dp_type") % 7, PercentageOfDisability=40 + 5 * (h(p.n, "dp_pct") % 13),
+                     Disablity_Category=1 + h(p.n, "dp_cat") % 3, Disability_StartDate=sanction)
         r["_person"], r["_key"], r["_status"] = p, str(bid), "Stopped" if stopped else "Active"
         rows.append(r)
     return rows
@@ -359,7 +397,7 @@ def values(rows, cols, kind):
 
 def link_rows():
     out = []
-    for scheme, rows in (("MMMDSY", MMMDSY), ("IHRMS", IHRMS), ("PENSION", PENSION), ("OAP", OAP)):
+    for scheme, rows in (("MMMDSY", MMMDSY), ("IHRMS", IHRMS), ("PENSION", PENSION), ("OAP", OAP), ("WP", WP), ("DP", DP), ("OP", OP)):
         catalog, schema, table = SOURCE[scheme]
         for r in rows:
             out.append(dict(unified_beneficiary_id=r["_person"].ubi, participant_code=PARTICIPANT[scheme], scheme_code=scheme,
@@ -422,7 +460,10 @@ def postgres_sql(db, version):
     if db == "sswcd":
         out += pg_table("raw.mmmdsy_full_enriched", MMMDSY_COLS, {}, MMMDSY, version, "MMMDSY beneficiaries (women)")
     else:
-        out += pg_table("raw.old_age_pension", OAP_COLUMNS, OAP_TYPES, OAP, version, "old age pension beneficiaries")
+        table, rows, what = {"oap": ("old_age_pension", OAP, "old age pension beneficiaries"), "widow_pension": ("widow_pension", WP, "widow pension beneficiaries (women)"),
+                             "disability_pension": ("disability_pension", DP, "disability pension beneficiaries"),
+                             "orphan_pension": ("orphan_pension", OP, "orphan pension beneficiaries (dependent children)")}[db]
+        out += pg_table(f"raw.{table}", OAP_COLUMNS, OAP_TYPES, rows, version, what)
     out.append("COMMIT;")
     return "\n".join(out) + "\n"
 
@@ -473,12 +514,16 @@ def oracle_sql(version):
     return "\n".join(out) + "\n"
 
 
-MMMDSY, IHRMS, PENSION, OAP = mmmdsy_rows(), ihrms_rows(), pension_rows(), oap_rows()
+MMMDSY, IHRMS, PENSION = mmmdsy_rows(), ihrms_rows(), pension_rows()
+OAP, WP, DP, OP = (social_rows(x) for x in SOCIAL)
 SEED_VERSION = "ubi-seed-" + hashlib.sha256(Path(__file__).read_bytes()).hexdigest()[:12]
 TARGETS = {
     "clickhouse": lambda: clickhouse_sql(SEED_VERSION),
     "sswcd": lambda: postgres_sql("sswcd", SEED_VERSION),
     "oap": lambda: postgres_sql("oap", SEED_VERSION),
+    "widow_pension": lambda: postgres_sql("widow_pension", SEED_VERSION),
+    "disability_pension": lambda: postgres_sql("disability_pension", SEED_VERSION),
+    "orphan_pension": lambda: postgres_sql("orphan_pension", SEED_VERSION),
     "ihrms": lambda: sqlserver_sql(SEED_VERSION),
     "treasury": lambda: oracle_sql(SEED_VERSION),
 }

@@ -688,6 +688,47 @@ kafka-kraft: # Dedicated Kafka (isolates digit-3.0 consumer groups from shared b
     client:
       protocol: PLAINTEXT
 
+# Dedicated Elasticsearch: 3.0 index names (e.g. pgr-services) clash with 2.9's in `backbone`.
+# Same master/data split as `backbone` (three each), smaller nodes. HTTP + basic auth at
+# http://elasticsearch-master.backbone-3-0:9200/
+# Login Secret: cluster-configs.secrets.elasticsearch-3-0-creds in unified-dev.yaml.
+elasticsearch-master:
+  chart-version: '3.0.1'
+  namespace: backbone-3-0
+  replicas: 3
+  image:
+    tag: 8.19.26
+  esJavaOpts: "-Xmx512m -Xms512m"
+  resources:
+    requests:
+      cpu: 25m
+      memory: 1Gi
+    limits:
+      memory: 1Gi
+  # The sidecar has no ES login, so with security on it cannot do its job.
+  masterTerminationFix: false
+  # 0 renders no PodDisruptionBudget: ES budgets have hung the nightly cluster stop (#6430).
+  maxUnavailable: 0
+
+elasticsearch-data:
+  chart-version: '3.0.0'
+  namespace: backbone-3-0
+  replicas: 3
+  image:
+    tag: 8.19.26
+  esJavaOpts: "-Xmx1g -Xms1g"
+  resources:
+    requests:
+      cpu: 25m
+      memory: 2Gi
+    limits:
+      memory: 2Gi
+  volumeClaimTemplate:
+    resources:
+      requests:
+        storage: 20Gi
+  maxUnavailable: 0
+
 kafka-ui: # kafbat/kafka-ui - inspect the backbone-3-0 Kafka topics (notification-sms/email), served at /kafka-ui (no auth)
   # Chart version is pinned in argo-cd/<env>/digit-3.0/analytics-3.0/kafka-ui-application.yaml (standalone app).
   service:

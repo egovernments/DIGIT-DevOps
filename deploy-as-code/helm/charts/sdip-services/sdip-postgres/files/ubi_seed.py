@@ -8,8 +8,8 @@ PAN, mobile or account appears.
   Postgres    sswcd.raw.mmmdsy_full_enriched   15,000 MMMDSY beneficiaries (women only)
               oap.raw.old_age_pension           3,000 old age pensioners
               oap.raw.widow_pension             3,000 widow pensioners (women only)
-              oap.raw.disability_pension        2,000 disability pensioners
-              oap.raw.orphan_pension            1,000 dependent children (orphan pension)
+              oap.raw.disability_pension        3,000 disability pensioners
+              oap.raw.orphan_pension            3,000 dependent children (orphan pension)
   SQL Server  ihrms.dbo.employee_detail         3,000 employees (iHRMS)
   Oracle      PENSION_DATA, PSP_PENSIONERS      1,000 pension payment orders (Treasury)
 
@@ -65,8 +65,8 @@ OAP_RANGE = (35_000, 37_600)                # 2,600 more old age pensioners
 WP_FROM_MMMDSY = (14_000, 14_300)           # women's numbers: 300 MMMDSY women also get widow pension
 WP_WOMEN = (19_000, 21_700)                 # women's numbers: 2,700 more widows
 DP_FROM_MMMDSY = (13_800, 14_000)           # women's numbers: 200 MMMDSY women also get disability pension
-DP_RANGE = (43_700, 45_500)                 # 1,800 more disability pensioners
-OP_RANGE = (46_000, 47_000)                 # 1,000 dependent children
+DP_RANGE = (43_700, 46_500)                 # 2,800 more disability pensioners
+OP_RANGE = (46_700, 49_700)                 # 3,000 dependent children
 
 PARTICIPANT = {"MMMDSY": "SSWCD", "OAP": "SSWCD", "WP": "SSWCD", "DP": "SSWCD", "OP": "SSWCD",
                "IHRMS": "PERSONNEL", "PENSION": "FIN-001"}

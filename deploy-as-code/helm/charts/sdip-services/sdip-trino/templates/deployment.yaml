@@ -57,6 +57,26 @@ spec:
           resources:
             requests: { cpu: 50m, memory: 128Mi }
             limits: { cpu: 500m, memory: 256Mi }
+        # rules.json with this pod's own key for the record-key hashes (@JOIN_KEY@): random, in memory only, never
+        # in the ConfigMap. A link and its record are hashed with the same key within a query, which is all a join needs.
+        - name: access-rules
+          image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
+          imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          command:
+            - /bin/bash
+            - -euc
+            - |
+              key="$(head -c 32 /dev/urandom | base64 -w0 | tr -d '/+=')"
+              [ "${#key}" -ge 32 ]
+              rules="$(cat /opt/sdip/rules.json)"
+              umask 027
+              printf '%s\n' "${rules//@JOIN_KEY@/$key}" > /auth/rules.json
+          volumeMounts:
+            - { name: etc, mountPath: /opt/sdip/rules.json, subPath: rules.json, readOnly: true }
+            - { name: auth, mountPath: /auth }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { cpu: 500m, memory: 128Mi }
       containers:
         - name: trino
           image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
@@ -101,7 +121,6 @@ spec:
             - { name: etc, mountPath: /etc/trino/config.properties, subPath: config.properties, readOnly: true }
             - { name: etc, mountPath: /etc/trino/password-authenticator.properties, subPath: password-authenticator.properties, readOnly: true }
             - { name: etc, mountPath: /etc/trino/access-control.properties, subPath: access-control.properties, readOnly: true }
-            - { name: etc, mountPath: /etc/trino/rules.json, subPath: rules.json, readOnly: true }
             - { name: auth, mountPath: /auth, readOnly: true }
             # The whole Secret as a folder (not subPath), so cert-manager's
             # renewals reach the file Trino reloads.

@@ -29,7 +29,7 @@ auth:
   # access rules and Trino's run_as principal. hidden: the field keys the
   # departments' field policy keeps from the caller (sdip-backend), for the
   # packs' hideFrom rule.
-  attributeHeaders: { schemes: x-forwarded-schemes, hidden: x-forwarded-hidden }
+  attributeHeaders: { schemes: x-forwarded-schemes, hidden: x-forwarded-hidden, masked: x-forwarded-masked, aggregate: x-forwarded-aggregate }
   editors: ["*"]
   maintainers: {{ $roles | toJson }}
   admins: {{ $roles | toJson }}

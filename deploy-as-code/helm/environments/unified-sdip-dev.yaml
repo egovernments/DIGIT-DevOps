@@ -426,7 +426,13 @@ sdip-backend:
     ## sdip-backend sends the result as X-Forwarded-Schemes; Lenspack and
     ## Trino (run_as) both enforce it.
     - name: SDIP_ANALYTICS_SCHEME_OWNERS
-      value: "SSWCD=MMMDSY,SSWCD=OAP,PERSONNEL=IHRMS,FIN-001=PENSION"
+      value: "SSWCD=MMMDSY,SSWCD=OAP,SSWCD=WP,SSWCD=DP,SSWCD=OP,PERSONNEL=IHRMS,FIN-001=PENSION"
+    ## The ingress and Lenspack below pass and apply X-Forwarded-Masked and
+    ## X-Forwarded-Aggregate (maskFrom, aggregateFrom). Until this is true the
+    ## backend sends Masked and Aggregate-only fields as hidden. Set it only
+    ## once the sdip-analytics image and this chart change are deployed.
+    - name: SDIP_ANALYTICS_TREATMENTS_DEPLOYED
+      value: "true"
     ## Audit Logs -> Data activity lists AI Analytics questions and downloads,
     ## read from Lenspack's audit log inside the cluster (no path). It signs in
     ## with SDIP_ANALYTICS_PROXY_SECRET as SDIP_PLATFORM_ADMIN, one of the
@@ -605,15 +611,16 @@ sdip-oracle:
   seedSynthetic: true
 
 # Social Security's MMMDSY data (database sswcd, raw.mmmdsy_full_enriched) and
-# old age pension data (database oap, raw.old_age_pension), Trino sources
+# old age, widow, disability and orphan pension data (database oap,
+# raw.old_age_pension, widow_pension, disability_pension, orphan_pension), Trino sources
 # (catalogs postgres and oap) like the two above. Passwords: postgresPassword and
 # postgresReadUserPassword in unified-sdip-dev-secrets.yaml.
 sdip-postgres:
   image:
     repository: postgres
     tag: "16.16-alpine"
-  # Synthetic MMMDSY beneficiaries (15,000 women) and old age pensioners (3,000;
-  # every value invented) for AI Analytics' registry pack. Refilled only when
+  # Synthetic MMMDSY beneficiaries (15,000 women) and old age, widow,
+  # disability and orphan pensioners (3,000 each; every value invented) for AI Analytics' registry pack. Refilled only when
   # SDIP's generator changes.
   seedSynthetic: true
 

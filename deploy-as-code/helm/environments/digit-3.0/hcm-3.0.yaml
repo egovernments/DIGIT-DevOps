@@ -113,11 +113,8 @@ attendance:
     DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
     DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
     EGOV_EXPENSE_CALCULATOR_HOST: health-expense-calculator
-    EGOV_HRMS_HOST: hcm-dependency-unconfigured
     EGOV_MUSTER_ROLL_HOST: muster-roll
     EGOV_PROJECT_HOST: project
-    EGOV_WORKFLOW_HOST: hcm-dependency-unconfigured
-    WORKS_INDIVIDUAL_HOST: hcm-dependency-unconfigured
   extraEnv:
     app: |
       - name: EGOV_PROJECT_SEARCH_ENDPOINT
@@ -126,8 +123,6 @@ attendance:
         value: project/staff/v1/_search
       - name: EGOV_MUSTER_ROLL_SEARCH_ENDPOINT
         value: /muster-roll/v1/_search
-      - name: WORKS_INDIVIDUAL_SEARCH_ENDPOINT
-        value: /individual/v1/_search
       - name: HCM_CACHE_KEY_PREFIX
         value: "hcm-3-0"
   chart-version: '3.0.0'
@@ -185,13 +180,9 @@ expense:
     DIGIT_SERVICES_LOCALIZATION_BASE_URL: localization
     DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
     DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
-    EGOV_HRMS_HOST: hcm-dependency-unconfigured
-    EGOV_USER_HOST: hcm-dependency-unconfigured
-    EGOV_WORKFLOW_HOST: hcm-dependency-unconfigured
     EXPENSE_CALCULATOR_HOST: health-expense-calculator
     MTN_BASE_URL: hcm-dependency-unconfigured
     WORKS_CONTRACT_HOST: hcm-dependency-unconfigured
-    WORKS_INDIVIDUAL_HOST: hcm-dependency-unconfigured
     WORKS_ORGANISATION_HOST: hcm-dependency-unconfigured
     WORKS_PROJECT_HOST: project
     WORKS_WORKER_REGISTRY_HOST: worker-registry
@@ -218,10 +209,6 @@ facility: # Facility master data & project mapping
   # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142 (chart 3.0.1 has no value for it).
   extraEnv:
     app: |
-      - name: DIGIT_IDGEN_BASE_URL
-        valueFrom:
-          configMapKeyRef: { name: egov-service-host, key: idgen }
-      # Builds with HCMNXT #148 read this name instead of DIGIT_IDGEN_BASE_URL.
       - name: DIGIT_SERVICES_IDGEN_BASE_URL
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: idgen }
@@ -274,13 +261,9 @@ health-expense-calculator:
     DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
     EGOV_BILL_HOST: expense
     EGOV_CONTRACT_SERVICE_HOST: hcm-dependency-unconfigured
-    EGOV_HRMS_HOST: hcm-dependency-unconfigured
-    EGOV_INDIVIDUAL_HOST: hcm-dependency-unconfigured
     EGOV_MUSTERROLL_HOST: muster-roll
     EGOV_ORGANISATION_HOST: hcm-dependency-unconfigured
     EGOV_PDF_SERVICE_HOST: hcm-dependency-unconfigured
-    EGOV_USER_HOST: hcm-dependency-unconfigured
-    EGOV_WORKFLOW_HOST: hcm-dependency-unconfigured
     PROJECT_SERVICE_HOST: project
     WORKS_ATTENDANCE_LOG_HOST: attendance
     WORKS_ESTIMATE_HOST: hcm-dependency-unconfigured
@@ -304,8 +287,6 @@ health-expense-calculator:
         value: /muster-roll/v1/_search
       - name: EGOV_MUSTERROLL_SEARCH_V2_ENDPOINT
         value: /muster-roll/v1/v2/_search
-      - name: EGOV_INDIVIDUAL_SEARCH_ENDPOINT
-        value: /individual/v1/_search
       - name: PROJECT_SEARCH_PATH
         value: project/v1/_search
       - name: WORKS_ATTENDANCE_REGISTER_SEARCH_ENDPOINT
@@ -341,15 +322,12 @@ muster-roll:
     DIGIT_SERVICES_LOCALIZATION_BASE_URL: localization
     DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
     DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
-    EGOV_USER_HOST: hcm-dependency-unconfigured
     EGOV_WORKER_REGISTRY_HOST: worker-registry
-    EGOV_WORKFLOW_HOST: hcm-dependency-unconfigured
     ELASTICSEARCH_HOST: hcm-dependency-unconfigured
     WORKS_ATTENDANCE_LOG_HOST: attendance
     WORKS_BANKACCOUNTS_HOST: hcm-dependency-unconfigured
     WORKS_CONTRACT_HOST: hcm-dependency-unconfigured
     WORKS_EXPENSE_CALCULATOR_HOST: health-expense-calculator
-    WORKS_INDIVIDUAL_HOST: hcm-dependency-unconfigured
     WORKS_ORGANISATION_HOST: hcm-dependency-unconfigured
   extraEnv:
     app: |
@@ -401,8 +379,6 @@ plan-service:
     DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
     DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
     EGOV_CENSUS_HOST: census-service
-    # Keep the legacy User endpoint disabled for the current image and for rollback.
-    EGOV_USER_SERVICE_HOST: hcm-dependency-unconfigured
   extraEnv:
     app: |
       - name: EGOV_FACILITY_HOST
@@ -425,10 +401,6 @@ product: # Product & product-variant master data
     app: |
       - name: HCM_HTTP_PROPAGATION_ENABLED
         value: "false"
-      - name: DIGIT_IDGEN_BASE_URL
-        valueFrom:
-          configMapKeyRef: { name: egov-service-host, key: idgen }
-      # Builds with HCMNXT #148 read this name instead of DIGIT_IDGEN_BASE_URL.
       - name: DIGIT_SERVICES_IDGEN_BASE_URL
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: idgen }
@@ -615,14 +587,6 @@ project-factory: # Campaign setup (projects / facilities / resources)
           configMapKeyRef: { name: egov-service-host, key: worker-registry }
       - name: EGOV_WORKER_REGISTRY_HOST
         value: "$(WORKER_REGISTRY_ORIGIN)/"
-      # Services that do not run on DIGIT 3 yet. The .invalid domain never resolves, so a call fails
-      # at once and sends no token out of the cluster.
-      - name: EGOV_USER_HOST
-        value: "http://not-deployed.invalid/"
-      - name: EGOV_HRMS_HOST
-        value: "http://not-deployed.invalid/"
-      - name: EGOV_HEALTH_INDIVIDUAL_HOST
-        value: "http://not-deployed.invalid/"
       - name: EGOV_PLAN_SERVICE_HOST
         value: "http://plan-service.hcm-3-0:8080/"
       - name: EGOV_CENSUS_HOST
@@ -751,7 +715,6 @@ worker-registry:
   # Verify the compatible encryption service and Individual endpoints before promotion.
   serviceHostKeys:
     DIGIT_SERVICES_IDGEN_BASE_URL: idgen
-    EGOV_ENC_HOST: hcm-dependency-unconfigured
     EGOV_MDMS_HOST: mdms-v2
     INDIVIDUAL_SERVICE_HOST: individual
   extraEnv:

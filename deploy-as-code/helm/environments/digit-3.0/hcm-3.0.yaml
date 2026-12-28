@@ -77,6 +77,7 @@ cluster-configs:
         expense: "http://expense.hcm-3-0:8080"
         facility: "http://facility.hcm-3-0:8080/"
         health-expense-calculator: "http://health-expense-calculator.hcm-3-0:8080"
+        health-notification-service: "http://health-notification-service.hcm-3-0:8080/"
         household: "http://household.hcm-3-0:8080/"
         muster-roll: "http://muster-roll.hcm-3-0:8080"
         plan-service: "http://plan-service.hcm-3-0:8080"
@@ -86,6 +87,7 @@ cluster-configs:
         referralmanagement: "http://referralmanagement.hcm-3-0:8080/"
         resource-generator: "http://resource-generator.hcm-3-0:8080"
         service-request: "http://service-request.hcm-3-0:8080/"
+        stock: "http://stock.hcm-3-0:8080/"
         worker-registry: "http://worker-registry.hcm-3-0:8080"
         # Until a compatible endpoint is configured, fail calls locally instead of using a legacy host.
         hcm-dependency-unconfigured: "http://hcm-dependency.invalid"
@@ -93,6 +95,9 @@ cluster-configs:
     db:
       namespace: [hcm-3-0]
     project-factory:
+      namespace: [hcm-3-0]
+    # Supply role-id and secret-id in hcm-3.0-secrets.yaml before the first promotion.
+    vault-approle:
       namespace: [hcm-3-0]
     # SSH deploy key for the persister's config-sync (HCMNXT is private); keys ssh + known_hosts
     # in hcm-3.0-secrets.yaml. Rendered only once those values exist.
@@ -303,6 +308,42 @@ health-expense-calculator:
     dbMigration:
       image:
         tag: 'develop-becb489'
+health-notification-service:
+  useHcmnxtImages: true
+  serviceHostKeys:
+    DIGIT_SERVICES_INDIVIDUAL_BASE_URL: individual
+    DIGIT_SERVICES_LOCALIZATION_BASE_URL: localization
+    DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
+    EGOV_MDMS_HOST: mdms-v2
+    EGOV_FACILITY_HOST: facility
+    EGOV_HOUSEHOLD_HOST: household
+    EGOV_PROJECT_HOST: project
+    EGOV_STOCK_HOST: stock
+    # Push uses Kafka. The reserved REST endpoint has no DIGIT 3 deployment.
+    EGOV_PUSH_NOTIFICATION_HOST: hcm-dependency-unconfigured
+    VAULT_URI: vault
+  vault:
+    appRoleSecret: vault-approle
+    key: health-notification
+  extraEnv:
+    app: |
+      - name: STATE_LEVEL_TENANT_ID
+        value: DEVHCM
+      # The service appends these paths to URLs that already end in a slash.
+      - name: EGOV_FACILITY_SEARCH_URL
+        value: facility/v1/_search
+      - name: EGOV_HOUSEHOLD_SEARCH_URL
+        value: household/v1/_search
+      - name: EGOV_HOUSEHOLD_MEMBER_SEARCH_URL
+        value: household/member/v1/_search
+      - name: EGOV_PROJECT_SEARCH_URL
+        value: project/v1/_search
+      - name: EGOV_PROJECT_BENEFICIARY_SEARCH_URL
+        value: project/beneficiary/v1/_search
+      - name: EGOV_PROJECT_FACILITY_SEARCH_URL
+        value: project/facility/v1/_search
+      - name: EGOV_STOCK_SEARCH_URL
+        value: stock/v1/_search
 household:
   useHcmnxtImages: true
   cache-key-prefix: "hcm-3-0"
@@ -370,8 +411,8 @@ persister: # Kafka -> Postgres persister for HCM records
     repo: "git@github.com:egovernments/HCMNXT.git"
     ref: "develop"
     link: "hcmnxt"
-  # Project Factory and Excel ingestion keep their mappings under local-setup.
-  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/project-factory-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/excel-ingestion-persister.yml,file:///work-dir/hcmnxt/backend/service-request/src/main/resources/service-request-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-dispatch-log-persister.yml,file:///work-dir/hcmnxt/backend/household/src/main/resources/household-persister.yml,file:///work-dir/hcmnxt/backend/referralmanagement/src/main/resources/referral-management-persister.yml,file:///work-dir/hcmnxt/backend/attendance/src/main/resources/attendance-service-persister.yml,file:///work-dir/hcmnxt/backend/muster-roll/src/main/resources/muster-roll-persister.yml,file:///work-dir/hcmnxt/backend/expense/src/main/resources/expense-persister.yml,file:///work-dir/hcmnxt/backend/census-service/src/main/resources/census-service-persister.yml,file:///work-dir/hcmnxt/backend/plan-service/src/main/resources/plan-service-persister.yml"
+  # Use the local-setup notification mapping. The backend copy writes to the absent health schema.
+  persist-yml-path: "file:///work-dir/hcmnxt/backend/product/src/main/resources/product-persister.yml,file:///work-dir/hcmnxt/backend/facility/src/main/resources/facility-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-persister.yml,file:///work-dir/hcmnxt/backend/project/src/main/resources/project-task-persister.yml,file:///work-dir/hcmnxt/backend/stock/src/main/resources/stock-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/project-factory-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/excel-ingestion-persister.yml,file:///work-dir/hcmnxt/backend/service-request/src/main/resources/service-request-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-persister.yml,file:///work-dir/hcmnxt/backend/beneficiary-idgen/src/main/resources/config/id-pool-dispatch-log-persister.yml,file:///work-dir/hcmnxt/backend/household/src/main/resources/household-persister.yml,file:///work-dir/hcmnxt/backend/referralmanagement/src/main/resources/referral-management-persister.yml,file:///work-dir/hcmnxt/backend/attendance/src/main/resources/attendance-service-persister.yml,file:///work-dir/hcmnxt/backend/muster-roll/src/main/resources/muster-roll-persister.yml,file:///work-dir/hcmnxt/backend/expense/src/main/resources/expense-persister.yml,file:///work-dir/hcmnxt/backend/census-service/src/main/resources/census-service-persister.yml,file:///work-dir/hcmnxt/backend/plan-service/src/main/resources/plan-service-persister.yml,file:///work-dir/hcmnxt/local-setup/persister/health-notification-persister.yml"
   chart-version: '3.0.0'
   image:
     tag: 'v2.9.2-4a60f20'

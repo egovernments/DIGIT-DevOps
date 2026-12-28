@@ -96,9 +96,27 @@ spec:
                 echo "Seeded ihrms.dbo.employee_detail ($version)"
               fi
               echo "ihrms.dbo.employee_detail: $($q -h -1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM ihrms.dbo.employee_detail") rows (synthetic)"
+              # sdip_read, for dummy-service: may read this table and nothing else. Runs every
+              # time, because refilling the table drops its grants.
+              if [ -n "${MSSQL_READ_USER_PASSWORD:-}" ]; then
+                [[ "$MSSQL_READ_USER_PASSWORD" =~ ^[A-Za-z0-9_-]{16,30}$ ]] || { echo "mssqlReadUserPassword must be 16-30 letters, digits, _ or -" >&2; exit 1; }
+                # On stdin, so the password is not on a command line.
+                $q -i /dev/stdin <<SQL
+              IF SUSER_ID(N'sdip_read') IS NULL CREATE LOGIN sdip_read WITH PASSWORD = N'$MSSQL_READ_USER_PASSWORD';
+              ALTER LOGIN sdip_read WITH PASSWORD = N'$MSSQL_READ_USER_PASSWORD';
+              GO
+              USE ihrms;
+              IF USER_ID(N'sdip_read') IS NULL CREATE USER sdip_read FOR LOGIN sdip_read;
+              GRANT SELECT ON dbo.employee_detail TO sdip_read;
+              GO
+              SQL
+                echo "sdip_read ready on ihrms"
+              fi
           env:
             - name: MSSQL_SA_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: MSSQL_SA_PASSWORD } }
+            - name: MSSQL_READ_USER_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: MSSQL_READ_USER_PASSWORD, optional: true } }
           volumeMounts:
             - { name: seed, mountPath: /seed, readOnly: true }
             - { name: work, mountPath: /work, readOnly: true }

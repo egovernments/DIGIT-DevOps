@@ -99,11 +99,34 @@ spec:
                 n=$(printf 'SET HEADING OFF FEEDBACK OFF PAGESIZE 0\nSELECT COUNT(*) FROM %s;\nEXIT\n' "$t" | sql | tr -d '[:space:]')
                 echo "$t: $n rows (synthetic)"
               done
+              # sdip_read, for dummy-service: may read PENSION_DATA and nothing else. Runs every
+              # time, because refilling the table drops its grants.
+              if [ -n "${ORACLE_READ_USER_PASSWORD:-}" ]; then
+                [[ "$ORACLE_READ_USER_PASSWORD" =~ ^[A-Za-z0-9_-]{16,30}$ ]] || { echo "oracleReadUserPassword must be 16-30 letters, digits, _ or -" >&2; exit 1; }
+                out=$({ printf 'CONNECT system/"%s"@%s\nWHENEVER SQLERROR EXIT FAILURE\n' "$ORACLE_PASSWORD" "$db"; cat <<SQL
+              DECLARE n NUMBER;
+              BEGIN
+                SELECT COUNT(*) INTO n FROM dba_users WHERE username = 'SDIP_READ';
+                IF n = 0 THEN EXECUTE IMMEDIATE 'CREATE USER sdip_read IDENTIFIED BY "$ORACLE_READ_USER_PASSWORD"'; END IF;
+              END;
+              /
+              ALTER USER sdip_read IDENTIFIED BY "$ORACLE_READ_USER_PASSWORD";
+              GRANT CREATE SESSION TO sdip_read;
+              GRANT SELECT ON $APP_USER.pension_data TO sdip_read;
+              EXIT
+              SQL
+                } | sqlplus -s -L /nolog 2>&1) || { echo "Creating sdip_read failed: $(echo "$out" | grep -oE '(ORA|SP2)-[0-9]+' | head -1)" >&2; exit 1; }
+                echo "sdip_read ready on PENSION_DATA"
+              fi
           env:
             - name: APP_USER
               value: {{ $cfg.appUser | quote }}
             - name: APP_USER_PASSWORD
               valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: ORACLE_APP_USER_PASSWORD } }
+            - name: ORACLE_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: ORACLE_PASSWORD } }
+            - name: ORACLE_READ_USER_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: ORACLE_READ_USER_PASSWORD, optional: true } }
           volumeMounts:
             - { name: seed, mountPath: /seed, readOnly: true }
             - { name: work, mountPath: /work, readOnly: true }

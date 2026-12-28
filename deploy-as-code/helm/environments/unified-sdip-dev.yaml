@@ -252,7 +252,7 @@ sdip-backend:
   # restored the workflow test gate, and this build ran 691 tests, 0 failures.
   image:
     repository: egovio/sdip-backend
-    tag: dev-c6f306d
+    tag: dev-1fca8d2
 
   replicas: 1
   envFromSecret: ""
@@ -426,7 +426,13 @@ sdip-backend:
     ## sdip-backend sends the result as X-Forwarded-Schemes; Lenspack and
     ## Trino (run_as) both enforce it.
     - name: SDIP_ANALYTICS_SCHEME_OWNERS
-      value: "SSWCD=MMMDSY,SSWCD=OAP,PERSONNEL=IHRMS,FIN-001=PENSION"
+      value: "SSWCD=MMMDSY,SSWCD=OAP,SSWCD=WP,SSWCD=DP,SSWCD=OP,PERSONNEL=IHRMS,FIN-001=PENSION"
+    ## The ingress and Lenspack below pass and apply X-Forwarded-Masked and
+    ## X-Forwarded-Aggregate (maskFrom, aggregateFrom). Until this is true the
+    ## backend sends Masked and Aggregate-only fields as hidden. Set it only
+    ## once the sdip-analytics image and this chart change are deployed.
+    - name: SDIP_ANALYTICS_TREATMENTS_DEPLOYED
+      value: "true"
     ## Audit Logs -> Data activity lists AI Analytics questions and downloads,
     ## read from Lenspack's audit log inside the cluster (no path). It signs in
     ## with SDIP_ANALYTICS_PROXY_SECRET as SDIP_PLATFORM_ADMIN, one of the
@@ -499,7 +505,7 @@ sdip-ui:
   # Same build pipeline and tag scheme as sdip-backend above.
   image:
     repository: egovio/sdip-ui
-    tag: dev-c6f306d
+    tag: dev-1fca8d2
 
   replicas: 1
 
@@ -605,15 +611,16 @@ sdip-oracle:
   seedSynthetic: true
 
 # Social Security's MMMDSY data (database sswcd, raw.mmmdsy_full_enriched) and
-# old age pension data (database oap, raw.old_age_pension), Trino sources
+# old age, widow, disability and orphan pension data (database oap,
+# raw.old_age_pension, widow_pension, disability_pension, orphan_pension), Trino sources
 # (catalogs postgres and oap) like the two above. Passwords: postgresPassword and
 # postgresReadUserPassword in unified-sdip-dev-secrets.yaml.
 sdip-postgres:
   image:
     repository: postgres
     tag: "16.16-alpine"
-  # Synthetic MMMDSY beneficiaries (15,000 women) and old age pensioners (3,000;
-  # every value invented) for AI Analytics' registry pack. Refilled only when
+  # Synthetic MMMDSY beneficiaries (15,000 women) and old age, widow,
+  # disability and orphan pensioners (3,000 each; every value invented) for AI Analytics' registry pack. Refilled only when
   # SDIP's generator changes.
   seedSynthetic: true
 
@@ -634,6 +641,19 @@ sdip-trino:
     annotations:
       cert-manager.io/cluster-issuer: letsencrypt-prod
 
+# Mock department APIs (SDIP Phase-2/services/dummy-service) on the synthetic
+# databases above: IHRMS, pension, MMMDSY and old age pension. ClusterIP only.
+# Nothing is rendered while the tag is "unconfigured"; the first Kargo promotion
+# of a dev-<sha> image creates it. Before that, add to unified-sdip-dev-secrets.yaml
+# (cluster-configs.secrets.sdip-analytics-stack) and bump analyticsStackSecretRevision:
+# mssqlReadUserPassword, oracleReadUserPassword, dummyServicePersonnelSecret,
+# dummyServiceFinanceSecret and dummyServiceSocialSecuritySecret (formats:
+# charts/cluster-configs/templates/secrets/sdip-analytics-stack-secret.yaml).
+dummy-service:
+  image:
+    repository: egovio/dummy-service
+    tag: dev-1fca8d2
+
 sdip-analytics:
   # Built from Phase-2/lenspack by the SDIP build pipeline (image-name
   # sdip-analytics) and promoted by Kargo like sdip-backend and sdip-ui.
@@ -641,7 +661,7 @@ sdip-analytics:
   # promotion of a dev-<sha> image creates it at 1 replica.
   image:
     repository: egovio/sdip-analytics
-    tag: dev-c6f306d
+    tag: dev-1fca8d2
   # The chat (LLM query builder): on, with OpenAI. It sends questions and
   # query results to the provider; approved 21 December 2026 (SDIP repo,
   # Phase-2/lenspack/SDIP-VENDOR.md). Needs llmApiKey in

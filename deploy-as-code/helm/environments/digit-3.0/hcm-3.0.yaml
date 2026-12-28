@@ -105,20 +105,17 @@ cluster-configs:
 attendance:
   useHcmnxtImages: true
   # Promote after the DIGIT 3 workflow read path is available for the target tenant.
-  ingress:
-    context: health-attendance
   serviceHostKeys:
     DIGIT_SERVICES_BOUNDARY_BASE_URL: boundary
+    DIGIT_SERVICES_EMPLOYEE_BASE_URL: employee
     DIGIT_SERVICES_FILESTORE_BASE_URL: filestore
     DIGIT_SERVICES_IDGEN_BASE_URL: idgen
+    DIGIT_SERVICES_INDIVIDUAL_BASE_URL: individual
     DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
     DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
     EGOV_EXPENSE_CALCULATOR_HOST: health-expense-calculator
-    EGOV_HRMS_HOST: hcm-dependency-unconfigured
     EGOV_MUSTER_ROLL_HOST: muster-roll
     EGOV_PROJECT_HOST: project
-    EGOV_WORKFLOW_HOST: hcm-dependency-unconfigured
-    WORKS_INDIVIDUAL_HOST: hcm-dependency-unconfigured
   extraEnv:
     app: |
       - name: EGOV_PROJECT_SEARCH_ENDPOINT
@@ -126,9 +123,7 @@ attendance:
       - name: EGOV_PROJECT_STAFF_SEARCH_ENDPOINT
         value: project/staff/v1/_search
       - name: EGOV_MUSTER_ROLL_SEARCH_ENDPOINT
-        value: /health-muster-roll/v1/_search
-      - name: WORKS_INDIVIDUAL_SEARCH_ENDPOINT
-        value: /individual/v1/_search
+        value: /muster-roll/v1/_search
       - name: HCM_CACHE_KEY_PREFIX
         value: "hcm-3-0"
   chart-version: '3.0.0'
@@ -174,24 +169,23 @@ dashboard-analytics:
   elasticsearch:
     host: hcm-dependency.invalid
     port: 9200
+  chart-version: '3.0.0'
+  image:
+    tag: 'develop-cd02934'
 expense:
   useHcmnxtImages: true
   # Verify DIGIT 3 bill workflows, including background transitions, before promotion.
-  ingress:
-    context: health-expense
   serviceHostKeys:
+    DIGIT_SERVICES_EMPLOYEE_BASE_URL: employee
     DIGIT_SERVICES_FILESTORE_BASE_URL: filestore
     DIGIT_SERVICES_IDGEN_BASE_URL: idgen
+    DIGIT_SERVICES_INDIVIDUAL_BASE_URL: individual
     DIGIT_SERVICES_LOCALIZATION_BASE_URL: localization
     DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
     DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
-    EGOV_HRMS_HOST: hcm-dependency-unconfigured
-    EGOV_USER_HOST: hcm-dependency-unconfigured
-    EGOV_WORKFLOW_HOST: hcm-dependency-unconfigured
     EXPENSE_CALCULATOR_HOST: health-expense-calculator
     MTN_BASE_URL: hcm-dependency-unconfigured
     WORKS_CONTRACT_HOST: hcm-dependency-unconfigured
-    WORKS_INDIVIDUAL_HOST: hcm-dependency-unconfigured
     WORKS_ORGANISATION_HOST: hcm-dependency-unconfigured
     WORKS_PROJECT_HOST: project
     WORKS_WORKER_REGISTRY_HOST: worker-registry
@@ -219,7 +213,7 @@ facility: # Facility master data & project mapping
   # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142 (chart 3.0.1 has no value for it).
   extraEnv:
     app: |
-      - name: DIGIT_IDGEN_BASE_URL
+      - name: DIGIT_SERVICES_IDGEN_BASE_URL
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: idgen }
       - name: DIGIT_SERVICES_BOUNDARY_BASE_URL
@@ -256,6 +250,9 @@ hcm-inbox:
   # Replace before functional testing and verify the pgr-services index.
   elasticsearch:
     url: http://hcm-dependency.invalid:9200/
+  chart-version: '3.0.0'
+  image:
+    tag: 'develop-cd02934'
 health-expense-calculator:
   useHcmnxtImages: true
   # Keep legacy-only endpoints isolated until the corresponding DIGIT 3 calls are verified.
@@ -263,47 +260,44 @@ health-expense-calculator:
     DIGIT_SERVICES_BOUNDARY_BASE_URL: boundary
     DIGIT_SERVICES_FILESTORE_BASE_URL: filestore
     DIGIT_SERVICES_IDGEN_BASE_URL: idgen
+    DIGIT_SERVICES_INDIVIDUAL_BASE_URL: individual
     DIGIT_SERVICES_LOCALIZATION_BASE_URL: localization
     DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
     DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
     EGOV_BILL_HOST: expense
     EGOV_CONTRACT_SERVICE_HOST: hcm-dependency-unconfigured
-    EGOV_HRMS_HOST: hcm-dependency-unconfigured
-    EGOV_INDIVIDUAL_HOST: hcm-dependency-unconfigured
     EGOV_MUSTERROLL_HOST: muster-roll
     EGOV_ORGANISATION_HOST: hcm-dependency-unconfigured
     EGOV_PDF_SERVICE_HOST: hcm-dependency-unconfigured
-    EGOV_USER_HOST: hcm-dependency-unconfigured
-    EGOV_WORKFLOW_HOST: hcm-dependency-unconfigured
     PROJECT_SERVICE_HOST: project
     WORKS_ATTENDANCE_LOG_HOST: attendance
     WORKS_ESTIMATE_HOST: hcm-dependency-unconfigured
   extraEnv:
     app: |
+      - name: STATE_LEVEL_TENANT_ID
+        value: "HCMNXT"
       - name: EGOV_BILL_CREATE_ENDPOINT
-        value: /health-expense/bill/v1/_create
+        value: /expense/bill/v1/_create
       - name: EGOV_BILL_UPDATE_ENDPOINT
-        value: /health-expense/bill/v1/_update
+        value: /expense/bill/v1/_update
       - name: EGOV_BILL_REPORT_META_UPDATE_ENDPOINT
-        value: /health-expense/bill/v1/_updatereportmeta
+        value: /expense/bill/v1/_updatereportmeta
       - name: EGOV_EXPENSE_BILL_SERVICE_SEARCH_ENDPOINT
-        value: /health-expense/bill/v1/_search
+        value: /expense/bill/v1/_search
       - name: EGOV_BILL_DETAIL_STATUS_UPDATE_ENDPOINT
-        value: /health-expense/v1/bill/details/status/_update
+        value: /expense/v1/bill/details/status/_update
       - name: EGOV_MUSTERROLL_SEARCH_ENDPOINT
-        value: /health-muster-roll/v1/_search
+        value: /muster-roll/v1/_search
       - name: EGOV_MUSTERROLL_SEARCH_V1_ENDPOINT
-        value: /health-muster-roll/v1/_search
+        value: /muster-roll/v1/_search
       - name: EGOV_MUSTERROLL_SEARCH_V2_ENDPOINT
-        value: /health-muster-roll/v1/v2/_search
-      - name: EGOV_INDIVIDUAL_SEARCH_ENDPOINT
-        value: /individual/v1/_search
+        value: /muster-roll/v1/v2/_search
       - name: PROJECT_SEARCH_PATH
         value: project/v1/_search
       - name: WORKS_ATTENDANCE_REGISTER_SEARCH_ENDPOINT
-        value: /health-attendance/v1/_search
+        value: /attendance/v1/_search
       - name: WORKS_ATTENDANCE_REGISTER_UPDATE_ENDPOINT
-        value: /health-attendance/v1/_update
+        value: /attendance/v1/_update
   chart-version: '3.0.0'
   image:
     tag: 'develop-becb489'
@@ -327,37 +321,36 @@ household:
 muster-roll:
   useHcmnxtImages: true
   # Verify the DIGIT 3 approval workflow and the Worker Registry lookup before promotion.
-  ingress:
-    context: health-muster-roll
   serviceHostKeys:
     DIGIT_SERVICES_FILESTORE_BASE_URL: filestore
     DIGIT_SERVICES_IDGEN_BASE_URL: idgen
+    DIGIT_SERVICES_INDIVIDUAL_BASE_URL: individual
     DIGIT_SERVICES_LOCALIZATION_BASE_URL: localization
     DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
     DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
-    EGOV_USER_HOST: hcm-dependency-unconfigured
     EGOV_WORKER_REGISTRY_HOST: worker-registry
-    EGOV_WORKFLOW_HOST: hcm-dependency-unconfigured
     ELASTICSEARCH_HOST: hcm-dependency-unconfigured
     WORKS_ATTENDANCE_LOG_HOST: attendance
     WORKS_BANKACCOUNTS_HOST: hcm-dependency-unconfigured
     WORKS_CONTRACT_HOST: hcm-dependency-unconfigured
     WORKS_EXPENSE_CALCULATOR_HOST: health-expense-calculator
-    WORKS_INDIVIDUAL_HOST: hcm-dependency-unconfigured
     WORKS_ORGANISATION_HOST: hcm-dependency-unconfigured
   extraEnv:
     app: |
+      # DIGIT 3 HCM has no bank account service.
+      - name: MUSTERROLL_ADD_BANK_ACCOUNT_DETAILS_ENABLED
+        value: "false"
       - name: MUSTERROLL_WORKFLOW_BUSINESS_SERVICE
         value: HCMMUSTERROLL
       # Campaign billing periods can start on any weekday.
       - name: MUSTERROLL_VALIDATE_START_DATE_MONDAY_ENABLED
         value: "false"
       - name: WORKS_ATTENDANCE_LOG_SEARCH_ENDPOINT
-        value: /health-attendance/log/v1/_search
+        value: /attendance/log/v1/_search
       - name: WORKS_ATTENDANCE_REGISTER_SEARCH_ENDPOINT
-        value: /health-attendance/v1/_search
+        value: /attendance/v1/_search
       - name: WORKS_ATTENDANCE_REGISTER_UPDATE_ENDPOINT
-        value: /health-attendance/v1/_update
+        value: /attendance/v1/_update
       - name: WORKS_EXPENSE_CALCULATOR_ENDPOINT
         value: /health-expense-calculator/v1/_estimate
       - name: EGOV_WORKER_REGISTRY_SEARCH_PATH
@@ -392,8 +385,6 @@ plan-service:
     DIGIT_SERVICES_MDMS_BASE_URL: mdms-v2
     DIGIT_SERVICES_WORKFLOW_BASE_URL: workflow
     EGOV_CENSUS_HOST: census-service
-    # Keep the legacy User endpoint disabled for the current image and for rollback.
-    EGOV_USER_SERVICE_HOST: hcm-dependency-unconfigured
   extraEnv:
     app: |
       - name: EGOV_FACILITY_HOST
@@ -417,7 +408,7 @@ product: # Product & product-variant master data
     app: |
       - name: HCM_HTTP_PROPAGATION_ENABLED
         value: "false"
-      - name: DIGIT_IDGEN_BASE_URL
+      - name: DIGIT_SERVICES_IDGEN_BASE_URL
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: idgen }
       - name: HCM_CACHE_KEY_PREFIX
@@ -446,6 +437,21 @@ project:
   # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142 and chart 3.1.0
   # (helm-charts #241).
   cache-key-prefix: "hcm-3-0"
+  # DIGIT 3 URLs that current builds read and chart 3.1.0 does not set.
+  extraEnv:
+    app: |
+      - name: DIGIT_SERVICES_IDGEN_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: idgen }
+      - name: DIGIT_SERVICES_EMPLOYEE_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: employee }
+      - name: DIGIT_SERVICES_INDIVIDUAL_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: individual }
+      # No trailing slash: Project appends /household/v1/_search.
+      - name: EGOV_HOUSEHOLD_HOST
+        value: "http://household.hcm-3-0:8080"
   ingress:
     enabled: true
     gateway: true
@@ -503,6 +509,12 @@ project-factory: # Campaign setup (projects / facilities / resources)
       - name: EGOV_EMPLOYEE_ONBOARDING_HOST
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: employee-onboarding }
+      - name: EGOV_EMPLOYEE_HOST
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: employee }
+      - name: DIGIT_NOTIFICATION_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: notification }
       # HCM services in hcm-3-0:
       - name: EGOV_PROJECT_HOST
         valueFrom:
@@ -516,27 +528,74 @@ project-factory: # Campaign setup (projects / facilities / resources)
       - name: EXCEL_INGESTION_HOST
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: excel-ingestion }
+      # Project and Service Request run under /project and /service-request here. The code defaults are
+      # DIGIT 2's /health-project and /health-service-request.
+      - name: EGOV_SERVICE_REQUEST_HOST
+        value: "http://service-request.hcm-3-0:8080/"
+      - name: HEALTH_PROJECT_CREATE_PATH
+        value: "project/v1/_create"
+      - name: HEALTH_PROJECT_SEARCH_PATH
+        value: "project/v1/_search"
+      - name: HEALTH_PROJECT_UPDATE_PATH
+        value: "project/v1/_update"
+      - name: EGOV_PROJECT_STAFF_CREATE_PATH
+        value: "project/staff/v1/_create"
+      - name: EGOV_PROJECT_STAFF_BULK_CREATE_PATH
+        value: "project/staff/v1/bulk/_create"
+      - name: EGOV_HEALTH_PROJECT_STAFF_SEARCH
+        value: "project/staff/v1/_search"
+      - name: EGOV_HEALTH_PROJECT_STAFF_BULK_DELETE
+        value: "project/staff/v1/bulk/_delete"
+      - name: EGOV_PROJECT_RESOURCE_CREATE_PATH
+        value: "project/resource/v1/_create"
+      - name: EGOV_PROJECT_RESOURCE_BULK_CREATE_PATH
+        value: "project/resource/v1/bulk/_create"
+      - name: EGOV_PROJECT_RESOURCE_SEARCH_PATH
+        value: "project/resource/v1/_search"
+      - name: EGOV_PROJECT_RESOURCE_FACILITY_PATH
+        value: "project/facility/v1/_create"
+      - name: EGOV_PROJECT_FACILITY_BULK_CREATE_PATH
+        value: "project/facility/v1/bulk/_create"
+      - name: EGOV_HEALTH_PROJECT_FACILITY_SEARCH
+        value: "project/facility/v1/_search"
+      - name: EGOV_HEALTH_PROJECT_FACILITY_BULK_DELETE
+        value: "project/facility/v1/bulk/_delete"
+      - name: EGOV_SERVICE_DEFINITION_CREATE_PATH
+        value: "service-request/service/definition/v1/_create"
+      - name: EGOV_SERVICE_DEFINITION_SEARCH_PATH
+        value: "service-request/service/definition/v1/_search"
       # Project Factory appends relative paths, so each base URL needs a trailing slash.
       - name: ATTENDANCE_ORIGIN
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: attendance }
       - name: EGOV_ATTENDANCE_HOST
         value: "$(ATTENDANCE_ORIGIN)/"
+      # Attendance runs under /attendance. The code default is DIGIT 2's /health-attendance.
+      - name: ATTENDANCE_REGISTER_CREATE_PATH
+        value: "attendance/v1/_create"
+      - name: ATTENDANCE_REGISTER_SEARCH_PATH
+        value: "attendance/v1/_search"
+      - name: ATTENDANCE_REGISTER_UPDATE_PATH
+        value: "attendance/v1/_update"
+      - name: ATTENDANCE_ATTENDEE_CREATE_PATH
+        value: "attendance/attendee/v1/_create"
+      - name: ATTENDANCE_ATTENDEE_DELETE_PATH
+        value: "attendance/attendee/v1/_delete"
+      - name: ATTENDANCE_ATTENDEE_UPDATE_TAG_PATH
+        value: "attendance/attendee/v1/_updateTag"
+      - name: ATTENDANCE_ATTENDEE_SEARCH_PATH
+        value: "attendance/attendee/v1/_search"
+      - name: ATTENDANCE_STAFF_CREATE_PATH
+        value: "attendance/staff/v1/_create"
+      - name: ATTENDANCE_STAFF_DELETE_PATH
+        value: "attendance/staff/v1/_delete"
+      - name: ATTENDANCE_STAFF_SEARCH_PATH
+        value: "attendance/staff/v1/_search"
       - name: WORKER_REGISTRY_ORIGIN
         valueFrom:
           configMapKeyRef: { name: egov-service-host, key: worker-registry }
       - name: EGOV_WORKER_REGISTRY_HOST
         value: "$(WORKER_REGISTRY_ORIGIN)/"
-      # Services that do not run on DIGIT 3 yet. The .invalid domain never resolves, so a call fails
-      # at once and sends no token out of the cluster.
-      - name: EGOV_USER_HOST
-        value: "http://not-deployed.invalid/"
-      - name: EGOV_HRMS_HOST
-        value: "http://not-deployed.invalid/"
-      - name: EGOV_HEALTH_INDIVIDUAL_HOST
-        value: "http://not-deployed.invalid/"
-      - name: EGOV_SERVICE_REQUEST_HOST
-        value: "http://not-deployed.invalid/"
       - name: EGOV_PLAN_SERVICE_HOST
         value: "http://plan-service.hcm-3-0:8080/"
       - name: EGOV_CENSUS_HOST
@@ -560,6 +619,10 @@ referralmanagement:
   # Wait for Household to deploy first. Referral Management migrations read Household tables.
   # Kargo writes the chart version and image tags on first promotion.
   cache-key-prefix: "hcm-3-0"
+  # Added to the chart's own serviceHostKeys. Current builds read staff and people from DIGIT 3.
+  serviceHostKeys:
+    DIGIT_SERVICES_EMPLOYEE_BASE_URL: employee
+    DIGIT_SERVICES_INDIVIDUAL_BASE_URL: individual
   downsync:
     pregenEnabled: false
     serviceRequestEnabled: false
@@ -609,6 +672,15 @@ stock:
   # hcm-3-0 shares redis.backbone with the DIGIT 2 health namespace. The prefix keeps the Redis cache
   # hashes apart (hcm-3-0:<table>). It needs an image with HCMNXT #142.
   cache-key-prefix: "hcm-3-0"
+  # DIGIT 3 URLs that current builds read and chart 3.1.0 does not set.
+  extraEnv:
+    app: |
+      - name: DIGIT_SERVICES_IDGEN_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: idgen }
+      - name: DIGIT_SERVICES_EMPLOYEE_BASE_URL
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: employee }
   ingress:
     enabled: true
     gateway: true
@@ -628,6 +700,13 @@ excel-ingestion:
       image:
         tag: 'develop-55f69aa'
   chart-version: '3.0.0'
+  # Excel ingestion appends relative paths, so each host needs a trailing slash.
+  extraEnv:
+    app: |
+      - name: EGOV_ATTENDANCE_HOST
+        value: "http://attendance.hcm-3-0:8080/"
+      - name: EGOV_WORKER_REGISTRY_HOST
+        value: "http://worker-registry.hcm-3-0:8080/"
 workbench-ui:
   useHcmnxtImages: true
   # The first promotion supplies the chart version and image tag.
@@ -640,6 +719,9 @@ workbench-ui:
     KEYCLOAK_CLIENT_ID: "employee"
     STATE_LEVEL_TENANT_ID: "HCMNXT"
     LOCALE_REGION: "HCMNXT"
+    ATTENDANCE_CONTEXT_PATH: "attendance"
+    MUSTER_ROLL_CONTEXT_PATH: "muster-roll"
+    EXPENSE_CONTEXT_PATH: "expense"
   chart-version: '3.0.0'
   image:
     tag: 'develop-135d162'
@@ -648,11 +730,21 @@ worker-registry:
   # Verify the compatible encryption service and Individual endpoints before promotion.
   serviceHostKeys:
     DIGIT_SERVICES_IDGEN_BASE_URL: idgen
-    EGOV_ENC_HOST: hcm-dependency-unconfigured
     EGOV_MDMS_HOST: mdms-v2
     INDIVIDUAL_SERVICE_HOST: individual
   extraEnv:
     app: |
+      # Builds with HCMNXT #232 encrypt payment details with Vault Transit (key worker-registry). They need a
+      # vault-approle Secret in hcm-3-0 with access to that key. Do not promote them before it exists.
+      - name: VAULT_URI
+        valueFrom:
+          configMapKeyRef: { name: egov-service-host, key: vault }
+      - name: VAULT_APP_ROLE_ROLE_ID
+        valueFrom:
+          secretKeyRef: { name: vault-approle, key: role-id, optional: true }
+      - name: VAULT_APP_ROLE_SECRET_ID
+        valueFrom:
+          secretKeyRef: { name: vault-approle, key: secret-id, optional: true }
       - name: STATE_LEVEL_TENANT_ID
         value: HCMNXT
       - name: HCM_CACHE_KEY_PREFIX

@@ -13,6 +13,9 @@ chooses. values.config must not have an auth: of its own.
 {{- end }}
 {{- $mode := $cfg.signIn.mode | default "password" }}
 {{- $cfg.config | trimSuffix "\n" }}
+{{- if not (regexMatch "(?m)^budget:" $cfg.config) }}
+budget: { usdPerDay: {{ $cfg.chat.usdPerDay }} }
+{{- end }}
 {{- if eq $mode "password" }}
 auth: { kind: password, dir: /data/auth }
 {{- else if eq $mode "sdip" }}

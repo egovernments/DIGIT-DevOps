@@ -152,14 +152,15 @@ kubernetesToolset:
 
 # Limits the agent pod to the proxy and DNS, and the fixer pod to the
 # sherlog-fixer-proxy and DNS (the chart refuses the fixer without it). A
-# NetworkPolicy has an effect only with a policy engine. Without one, the
-# fixer pod (Claude Code on code from GitHub) can reach Loki, Prometheus,
-# Jaeger and the internet. Sherlog's check.sh shows it ("REACHABLE").
-#   EKS: the VPC CNI network policy agent (addons.vpc-cni in
-#        infra-as-code/terraform/unified-dev-aws/main.tf). The DevOps team
-#        applies it. Do not merge the fixer before it is on.
-#   AKS: infra-as-code/terraform/modules/kubernetes/azure sets no
-#        network_policy. A change of network_policy can replace the cluster:
-#        run terraform plan first.
+# NetworkPolicy has an effect only with a policy engine. Without one, the agent
+# pod can read Loki, Prometheus and Jaeger directly (not through the redacting
+# proxy), and the fixer pod (Claude Code on code from GitHub) can reach them and
+# the internet. Sherlog's check.sh shows it ("REACHABLE").
+# unified-dev runs on AKS: Calico is the engine (network_policy in
+# infra-as-code/terraform/unified-dev-azure/main.tf). The DevOps team installs
+# it with `az aks update --network-policy calico` BEFORE the merge, and before
+# any terraform apply of that line (from no policy, terraform replaces the
+# cluster). Then check.sh must show "blocked" for Loki, Prometheus and Jaeger
+# from the agent's pod.
 networkPolicy:
   enabled: true

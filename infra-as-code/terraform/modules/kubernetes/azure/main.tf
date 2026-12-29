@@ -55,6 +55,11 @@ resource "azurerm_kubernetes_cluster" "aks" {
 
   network_profile {
     network_plugin = "azure"
+    # Network policy engine. null = none (NetworkPolicies have no effect).
+    # From null, azurerm REPLACES the cluster to set a value: install the engine
+    # with `az aks update --network-policy <engine>` first, then set the same value
+    # here (see unified-dev-azure/main.tf).
+    network_policy = var.network_policy
     outbound_type  = "userAssignedNATGateway" # Use NAT Gateway
     dns_service_ip = "10.2.0.10"
     service_cidr   = "10.2.0.0/16"

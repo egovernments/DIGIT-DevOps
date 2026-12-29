@@ -33,8 +33,27 @@ ingress:
 # "grafana", and reusing that name makes two Argo apps fight over it.
 envFromSecret: grafana-oauth
 
+# 13.3.1 matches the version Apache DevLake 1.0.3's dashboards are built for, and
+# GitHub org_mapping (below) needs 11.2+. Upgrades migrate grafana.db one way: take a
+# copy of /var/lib/grafana/grafana.db first, a plain image rollback will not work.
+image:
+  tag: 13.3.1
+
+# The PVC is ReadWriteOnce and the database is SQLite: never run two pods at once.
+deploymentStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
+
 grafana.ini:
   auth.github:
+    # DevLake lives in its own Grafana organization (id 2, "DevLake") because its
+    # database holds private-repo data and OSS Grafana cannot restrict a data source
+    # per team. Org 2 must exist BEFORE Grafana starts with the provisioning below, or it
+    # exits with "[org.notFound]". On a fresh volume: comment out the orgId 2 entries,
+    # start, create the org (POST /api/orgs {"name":"DevLake"}), then restore them.
+    org_mapping: "@egovernments/egov-devops:1:Admin @egovernments/micro-service-qa:1:Viewer @egovernments/unified-dev-devlake-admins:2:Editor"
     # env: grafana.github.allowed_organizations
     allowed_organizations: [egovernments]
     # env: grafana.github.role_attribute_path — grants Admin to egov-devops and
@@ -58,3 +77,88 @@ admin:
   existingSecret: grafana-admin
   userKey: admin-user
   passwordKey: admin-password
+
+# Apache DevLake dashboards, copied from the image that ships them so they always match
+# the DevLake version. Their links assume DevLake's own Grafana (/grafana, org 1).
+extraInitContainers:
+  - name: devlake-dashboards
+    image: docker.io/apache/devlake-dashboard:v1.0.3
+    command:
+      - sh
+      - -c
+      - |
+        cp -r /etc/grafana/dashboards/. /devlake/
+        find /devlake -name '*.json' -exec sed -i -e 's#/grafana/#/monitoring/#g' -e 's#orgId=1#orgId=2#g' {} +
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: [ALL]
+    resources:
+      requests: {cpu: 20m, memory: 64Mi}
+      limits: {cpu: 200m, memory: 128Mi}
+    volumeMounts:
+      - name: devlake-dashboards
+        mountPath: /devlake
+extraContainerVolumes:
+  - name: devlake-dashboards
+    emptyDir: {}
+extraVolumeMounts:
+  - name: devlake-dashboards
+    mountPath: /var/lib/grafana-devlake
+    readOnly: true
+
+envValueFrom:
+  DEVLAKE_MYSQL_PASSWORD:
+    secretKeyRef:
+      name: grafana-devlake-db   # rendered by cluster-configs-tools
+      key: MYSQL_PASSWORD
+
+# Helm replaces lists, so the base Prometheus/Loki and Kubernetes entries are repeated.
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+    - name: Prometheus
+      type: prometheus
+      url: http://kube-prometheus-stack-prometheus:9090
+      basicAuth: false
+      access: proxy
+      isDefault: true
+    - name: Loki
+      type: loki
+      access: proxy
+      editable: false
+      url: http://loki-stack:3100
+    - name: mysql
+      uid: devlake-mysql-api     # referenced by the DevLake dashboards
+      orgId: 2
+      type: mysql
+      access: proxy
+      isDefault: true
+      editable: false
+      url: devlake-mysql.tools.svc.cluster.local:3306
+      user: devlake
+      jsonData:
+        database: lake
+      secureJsonData:
+        password: $DEVLAKE_MYSQL_PASSWORD
+
+dashboardProviders:
+  dashboardproviders.yaml:
+    apiVersion: 1
+    providers:
+    - name: 'grafana-dashboards-kubernetes'
+      orgId: 1
+      folder: 'Kubernetes'
+      type: file
+      disableDeletion: true
+      editable: true
+      options:
+        path: /var/lib/grafana/dashboards/grafana-dashboards-kubernetes
+    - name: devlake
+      orgId: 2
+      folder: DevLake
+      type: file
+      disableDeletion: true
+      options:
+        path: /var/lib/grafana-devlake

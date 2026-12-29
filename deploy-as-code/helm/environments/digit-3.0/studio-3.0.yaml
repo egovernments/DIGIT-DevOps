@@ -92,8 +92,8 @@ cluster-configs:
         studio-pdf-helper-service: "http://studio-pdf-helper-service.studio-3-0:8080/"
         service-request: "http://studio-service-request.studio-3-0:8080/"
         studio-analytics: "http://studio-analytics.studio-3-0:8080/"
-        # pdf-v3 (digitnxt/license-certificate), deployed in the lpms-3-0 module.
-        pdf-service: "http://pdf-v3.lpms-3-0:8080/"
+        # The core pdf service (core-3-0).
+        pdf-service: "http://pdf.core-3-0:8080/"
   secrets:
     db:
       namespace: [studio-3-0]
@@ -140,7 +140,7 @@ digit-studio:
   image:
     tag: studio-keycloak-ui-4ad29c2-2277
 public-service:
-  chart-version: "3.0.3"
+  chart-version: "3.0.5"
   db-sslmode: disable
   replicas: 1
   heap: '-Xmx256m -Xms118m'
@@ -202,13 +202,13 @@ public-service:
             key: realm-secret-key
             optional: true
   image:
-    tag: studio-digit3-migration-7ef99e1
+    tag: studio-digit3-migration-a74b3d3
   initContainers:
     dbMigration:
       image:
-        tag: studio-digit3-migration-7ef99e1
+        tag: studio-digit3-migration-a74b3d3
 public-service-init:
-  chart-version: "3.0.3"
+  chart-version: "3.0.4"
   db-sslmode: disable
   replicas: 1
   heap: '-Xmx256m -Xms118m'
@@ -261,7 +261,7 @@ public-service-init:
             name: egov-service-host
             key: localization
       # Tenant onboarding (Enable Studio, public-service-init 3.0 builds with /v1/onboarding):
-      # the account check, the document categories, notify templates and pdf-v3 tables.
+      # the account check, the document categories and notify templates.
       - name: DIGIT3_ACCOUNT_HOST
         valueFrom:
           configMapKeyRef:
@@ -277,11 +277,6 @@ public-service-init:
           configMapKeyRef:
             name: egov-service-host
             key: notify
-      - name: EGOV_PDF_HOST
-        valueFrom:
-          configMapKeyRef:
-            name: egov-service-host
-            key: pdf-service
       # Per-environment keys of the UI settings record (MDMS env.GlobalConfig) that Enable Studio
       # creates for a new tenant: the values this environment's UI uses today
       # (globalConfigsStudioLTS.js). ONBOARDING_UI_ENVIRONMENT and ONBOARDING_UI_MATOMO_* stay
@@ -335,19 +330,20 @@ public-service-init:
             name: egov-config
             key: db-name
   image:
-    tag: studio-digit3-migration-83585fe
+    tag: studio-digit3-migration-a74b3d3
   initContainers:
     dbMigration:
       image:
-        tag: studio-digit3-migration-83585fe
+        tag: studio-digit3-migration-a74b3d3
 # Per-tenant reporting schemas for BI tools. Only /studio-analytics/v1/ is public (the chart's route).
+
 studio-analytics:
-  chart-version: "3.0.0"
+  chart-version: "3.0.2"
   db-sslmode: disable
   image:
-    tag: 'studio-digit3-migration-analytics-d6076c9'
+    tag: 'studio-digit3-migration-a74b3d3'
 studio-pdf:
-  chart-version: "3.0.2"
+  chart-version: "3.0.3"
   # The published chart reads old egov-service-host key names; the entries below (same env
   # names; merged by name, last wins) read the DIGIT 3.0 names instead.
   # EGOV_USER/WORKFLOW/COLLECTION_HOST are not read by the DIGIT 3.0 build: left empty. EGOV_MDMS_HOST is
@@ -388,11 +384,11 @@ studio-pdf:
       cpu: "50m"
       memory: "256Mi"
   image:
-    tag: studio-digit3-migration-bb034bb
+    tag: studio-digit3-migration-2573360
 studio-pdf-helper-service:
-  chart-version: "3.0.2"
+  chart-version: "3.0.4"
   db-sslmode: disable
-  # Saves the designer's PDF designs as pdf-v3 templates (EGOV_PDF_HOST below) and embeds their
+  # Saves the designer's PDF designs in the core pdf service (EGOV_PDF_HOST below) and embeds their
   # images, downloading them only from PDF_IMAGE_HOSTS: the hosts filestore's file links point
   # to. core-3-0 filestore signs links for minio-3-0.unified-dev.digit.org (#6387); the old in-cluster
   # host stays for designs that embed links made before. Check one real link.
@@ -402,7 +398,7 @@ studio-pdf-helper-service:
   extraEnv:
     app: |
       - name: EGOV_PDF_HOST
-        value: "http://pdf-v3.lpms-3-0:8080"
+        value: "http://pdf.core-3-0:8080"
       - name: PDF_IMAGE_HOSTS
         value: "minio-3-0.unified-dev.digit.org,minio.backbone-3-0:9000,minio.backbone-3-0"
       - name: KUBE_API_URL
@@ -417,13 +413,13 @@ studio-pdf-helper-service:
       cpu: "50m"
       memory: "256Mi"
   image:
-    tag: studio-digit3-migration-f6c6446
+    tag: studio-digit3-migration-a74b3d3
   initContainers:
     dbMigration:
       image:
-        tag: studio-digit3-migration-f6c6446
+        tag: studio-digit3-migration-a74b3d3
 studio-calculator-service:
-  chart-version: "3.0.1"
+  chart-version: "3.0.3"
   replicas: 1
   memory_limits: 256Mi
   # The chart prefixes /<ingress context>: /studio-calculator-service/v1/health.
@@ -432,7 +428,7 @@ studio-calculator-service:
     livenessProbePath: "/v1/health"
     readinessProbePath: "/v1/health"
   image:
-    tag: studio-digit3-migration-f6c6446
+    tag: studio-digit3-migration-a74b3d3
   resources: |
     limits:
       cpu: "200m"
@@ -441,7 +437,7 @@ studio-calculator-service:
       cpu: "50m"
       memory: "256Mi"
 studio-service-request:
-  chart-version: "3.0.2"
+  chart-version: "3.0.4"
   mdmsV1SearchEndpoint: "/mdms-v2/v1/_search"
   # Writes its own rows in each tenant's schema. Chart 3.0.1 has no tenant-migration setting, so
   # it goes in extraEnv.app, which replaces the chart's own extraEnv.app: its
@@ -477,11 +473,11 @@ studio-service-request:
     livenessProbePath: "/health/liveness"
     readinessProbePath: "/health/readiness"
   image:
-    tag: studio-digit3-migration-f6c6446
+    tag: studio-digit3-migration-a74b3d3
   initContainers:
     dbMigration:
       image:
-        tag: studio-digit3-migration-f6c6446
+        tag: studio-digit3-migration-a74b3d3
   heap: "-Xmx320m -Xms256m"
   memory_limits: "512Mi"
   cpu_limits: "200m"

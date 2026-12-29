@@ -37,7 +37,7 @@ Code/config changes made for the 1.34 → 1.35 upgrade:
 
 - `kubernetes_version` default set to `1.35` in `variables.tf`.
 - The version is applied on the `azurerm_kubernetes_cluster` resource via `kubernetes_version = var.kubernetes_version`, which upgrades the AKS control plane.
-- All node pools follow the control-plane version through `orchestrator_version = var.kubernetes_version` — the `systempool` (default node pool), the `mainpool` user pool, and the `jenkins` pool — so every node rolls to 1.35 after the control plane. The `systempool` pin was added in this upgrade so the system pool no longer lags behind. Expect the Ubuntu node image to migrate to Ubuntu 24.04 during the roll.
+- All node pools follow the control-plane version through `orchestrator_version = var.kubernetes_version` — the `systempool` (default node pool), the `mainpool` user pool and the `runners` pool — so every node rolls to 1.35 after the control plane. The `systempool` pin was added in this upgrade so the system pool no longer lags behind. Expect the Ubuntu node image to migrate to Ubuntu 24.04 during the roll.
 
 ## Upgrading from 1.34 to 1.35
 
@@ -117,3 +117,19 @@ Key outputs include:
 - `azurerm_postgresql_flexible_server`
 - `postgresql_flexible_server_database_name`
 - `db_user`
+
+## Node pools and the night schedule
+
+| Pool | Mode | Size | Night (21:00–08:30, weekends) | Runs |
+|---|---|---|---|---|
+| `systempool` | System, tainted `CriticalAddonsOnly` | `Standard_D2as_v5`, autoscale 1–2 | stays up | kube-system, Kargo, ingress-nginx, ARC controller + listeners, security-dashboard + its oauth2-proxy |
+| `runners` | User, tainted `dedicated=ci-runners` | `Standard_D4as_v5`, autoscale 0–4 | stays up (0 nodes when idle) | ARC runner pods only |
+| `mainpool` | User | `Standard_D4as_v5`, autoscale 10–16 | stopped | everything else: DIGIT workloads, backbone, Argo CD, Deepfence ThreatMapper |
+
+`mainpoolv5` and `securitypool` were folded into `mainpool` on 2026-12-20.
+
+Subnets: the cluster uses classic Azure CNI (each node reserves `max_pods + 1` IPs, sized by a pool's max count + surge). `systempool` and `runners` stay in the `/21` `aks` subnet; `mainpool` runs in its own `/20` `aks-main` subnet with `max_pods = 50`, because the `/21` was over-committed and refused new pools (`InsufficientSubnetSize`). Both subnets use the NAT gateway.
+
+The Automation runbook (`modules/scheduling/azure/runbook.ps1`) stops and starts the pools in `scheduled_node_pools`. **A pool stop cordons and drains the nodes (respecting PodDisruptionBudgets) before it deallocates them**, and AKS refuses the stop outright while any PDB has `maxUnavailable: 0` (`UnsatisfiablePDB`). unified-dev therefore runs without workload PDBs (Elasticsearch, ClickHouse operator, CNPG Postgres, Vault); do not add one back. For an autoscaled pool the runbook saves min–max in the pool tag `schedule-autoscale`, turns the autoscaler off, stops the pool, and restores the autoscaler after the morning start (or straight away if the stop fails). `scheduled_node_pools = []` brings back whole-cluster stop/start.
+
+Kargo promotions into unified-dev itself (stages with `argocd-update` or the `deploy-state-check` verification) need Argo CD and the workloads, so they only complete in the day window.

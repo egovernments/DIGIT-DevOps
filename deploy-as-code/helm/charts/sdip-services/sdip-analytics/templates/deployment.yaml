@@ -1,0 +1,133 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+{{- if ne (toString $cfg.image.tag) "unconfigured" }}
+{{- $llm := include "sdip-analytics.chatProvider" $cfg | fromJson }}
+{{- /* The Trino account is sdip-trino's analyticsUser: one value for both charts. */}}
+{{- $trinoUser := (index .Values "sdip-trino" | default dict).analyticsUser | default "sdip-analytics" }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ $cfg.replicas }}
+  # One ReadWriteOnce volume: the old pod must stop before the new one mounts it.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        checksum/config: {{ include "sdip-analytics.lenspackYaml" $cfg | sha256sum }}
+        # Lenspack reads the LLM key file once at start-up; change this (or
+        # restart) after rotating LLM_API_KEY.
+        checksum/chat: {{ toJson $llm | sha256sum }}
+        # Bump analyticsStackSecretRevision in the env file after changing a
+        # password in sdip-analytics-stack: the Secret is another chart's, so
+        # nothing else restarts the pods that read it at start-up.
+        sdip/secret-revision: {{ $cfg.analyticsStackSecretRevision | default 0 | quote }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with $cfg.imagePullSecrets }}
+      imagePullSecrets:
+{{ toYaml . | indent 8 }}
+      {{- end }}
+      securityContext:
+        # The image runs as node (1000).
+        fsGroup: 1000
+      containers:
+        - name: {{ .Chart.Name }}
+          image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
+          imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          args: ["serve", "--config", "/config/lenspack.yaml", "--port", "{{ $cfg.httpPort }}"]
+          env:
+            # Every query goes through Trino; the password is read from the
+            # mounted file, never put in the URL. run_as: each query runs as
+            # lp_<the caller's schemes> (lp alone with none), which Trino's
+            # rules (sdip-trino files/etc/rules.json) limit to the registry
+            # plus those schemes' department tables.
+            - name: TRINO_URL
+              value: {{ printf "trino://%s@%s:%v/%s/%s?secure=true&password_file=/trino/password&run_as=lp:schemes" (urlquery $trinoUser) $cfg.trino.host $cfg.trino.port (urlquery $cfg.trino.catalog) (urlquery $cfg.trino.schema) | quote }}
+            - name: NODE_EXTRA_CA_CERTS
+              value: /trino-ca/ca.crt
+            {{- if eq ($cfg.signIn.mode | default "password") "sdip" }}
+            # Lenspack trusts the user and roles headers only with this secret,
+            # which the ingress adds from sdip-backend's answer (templates/ingress.yaml).
+            - name: LENSPACK_PROXY_SECRET
+              valueFrom: { secretKeyRef: { name: {{ $cfg.secret }}, key: LENSPACK_PROXY_SECRET } }
+            {{- else }}
+            - name: LENSPACK_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.secret }}, key: LENSPACK_ADMIN_PASSWORD } }
+            {{- end }}
+            {{- if $llm }}
+            # The chat (LLM query builder). The key is not in here: apiKeyFile
+            # points at /llm/api-key, mounted from the Secret's LLM_API_KEY.
+            - name: LENSPACK_LLM_PROVIDERS
+              value: {{ list $llm | toJson | quote }}
+            {{- end }}
+            # SDIP data access policy (plan 8A.3): the audit log keeps each chat turn in full for audits:
+            # who asked, when, the question, the answer, the query and the SQL that ran.
+            - name: LENSPACK_AUDIT_CHAT_CONTENT
+              value: "on"
+            - name: LENSPACK_AUDIT_RETENTION_DAYS
+              value: "180"
+          ports:
+            - name: http
+              containerPort: {{ $cfg.httpPort }}
+              protocol: TCP
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            timeoutSeconds: 5
+          volumeMounts:
+            - { name: config, mountPath: /config, readOnly: true }
+            - { name: data, mountPath: /data }
+            - { name: trino-password, mountPath: /trino, readOnly: true }
+            - { name: trino-ca, mountPath: /trino-ca, readOnly: true }
+            {{- if $llm.apiKeyFile }}
+            - { name: llm-key, mountPath: /llm, readOnly: true }
+            {{- end }}
+          {{- with $cfg.resources }}
+          resources:
+{{ toYaml . | indent 12 }}
+          {{- end }}
+      volumes:
+        - name: config
+          configMap: { name: {{ .Release.Name }}-config }
+        - name: data
+          persistentVolumeClaim: { claimName: {{ .Release.Name }}-data }
+        - name: trino-password
+          secret:
+            secretName: {{ $cfg.secret }}
+            defaultMode: 0400
+            items:
+              - { key: TRINO_ANALYTICS_PASSWORD, path: password }
+        # Only the CA certificate, not the server's key.
+        - name: trino-ca
+          secret:
+            secretName: {{ $cfg.trino.caSecret }}
+            items:
+              - { key: ca.crt, path: ca.crt }
+        {{- if $llm.apiKeyFile }}
+        # Not optional: without LLM_API_KEY in the Secret the pod does not
+        # start (FailedMount) rather than running a chat that cannot sign in.
+        - name: llm-key
+          secret:
+            secretName: {{ $cfg.secret }}
+            defaultMode: 0400
+            items:
+              - { key: LLM_API_KEY, path: api-key }
+        {{- end }}
+{{- end }}

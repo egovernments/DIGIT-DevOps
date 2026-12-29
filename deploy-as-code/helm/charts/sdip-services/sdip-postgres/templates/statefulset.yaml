@@ -1,0 +1,87 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+{{- if not (regexMatch "^[a-z_][a-z0-9_]*$" (toString $cfg.database)) }}
+{{- fail (printf "sdip-postgres: database %q is not a plain identifier" (toString $cfg.database)) }}
+{{- end }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  serviceName: {{ .Release.Name }}
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        # Bump analyticsStackSecretRevision in the env file after changing a
+        # password in sdip-analytics-stack: the Secret is another chart's, so
+        # nothing else restarts the pods that read it at start-up.
+        sdip/secret-revision: {{ $cfg.analyticsStackSecretRevision | default 0 | quote }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with $cfg.imagePullSecrets }}
+      imagePullSecrets:
+{{ toYaml . | indent 8 }}
+      {{- end }}
+      securityContext:
+        # The alpine image's postgres user.
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        runAsNonRoot: true
+      containers:
+        - name: postgres
+          image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
+          imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          env:
+            - name: TZ
+              value: UTC
+            - name: POSTGRES_DB
+              value: {{ $cfg.database | quote }}
+            # A subfolder: the volume's root holds lost+found, which initdb refuses.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: POSTGRES_PASSWORD } }
+          ports:
+            - name: postgres
+              containerPort: 5432
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "postgres", "-d", {{ $cfg.database | quote }}, "-h", "127.0.0.1"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: postgres }
+            periodSeconds: 20
+            failureThreshold: 6
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: run, mountPath: /var/run/postgresql }
+          {{- with $cfg.resources }}
+          resources:
+{{ toYaml . | indent 12 }}
+          {{- end }}
+      volumes:
+        - name: run
+          emptyDir: {}
+  # apiVersion, kind and volumeMode are what the API server fills in anyway (see sdip-sqlserver).
+  volumeClaimTemplates:
+    - apiVersion: v1
+      kind: PersistentVolumeClaim
+      metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        storageClassName: {{ $cfg.persistence.storageClass }}
+        volumeMode: Filesystem
+        resources: { requests: { storage: {{ $cfg.persistence.size }} } }

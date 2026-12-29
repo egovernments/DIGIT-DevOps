@@ -11,6 +11,18 @@ spec:
         elements:
           - name: sdip-backend
           - name: sdip-ui
+          ## Analytics stack (see environments/unified-sdip-dev.yaml). Only
+          ## sdip-analytics is a Kargo service; the others pin upstream image
+          ## tags in the env file. ClickHouse is the shared backbone one;
+          ## sdip-clickhouse-setup creates SDIP's users and databases on it.
+          - name: sdip-analytics
+          - name: sdip-clickhouse-setup
+          - name: sdip-sqlserver
+          - name: sdip-oracle
+          - name: sdip-postgres
+          - name: sdip-trino
+          ## Mock department APIs on those databases; a Kargo service like sdip-analytics.
+          - name: dummy-service
 
   template:
     metadata:
@@ -21,6 +33,10 @@ spec:
       ## annotation is inert until that Stage exists.
       annotations:
         kargo.akuity.io/authorized-stage: 'unified-sdip:{{ .name }}-dev'
+        ## Diff-only (as in the backbone appset): compare against a server-side dry run, so
+        ## fields the API server defaults (e.g. a StatefulSet's volumeClaimTemplates status)
+        ## are not reported as drift. It never changes what is applied.
+        argocd.argoproj.io/compare-options: ServerSideDiff=true
     spec:
       project: sdip-project
       source:

@@ -1,0 +1,141 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+{{- if eq (toString $cfg.seedSynthetic) "true" }}
+# Synthetic Treasury pension tables (PENSION_DATA and PSP_PENSIONERS in the app user's
+# schema: 1,000 invented pension orders, written by files/ubi_seed.py, which also seeds
+# the registry and the other department databases), so AI Analytics' registry pack has
+# data on this env. Runs after every sync once Oracle is healthy; the tables are dropped
+# and refilled only when the generator changed (its version is in the table comment).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-seed
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    checksum/seed: {{ .Files.Get "files/ubi_seed.py" | sha256sum }}
+data:
+  ubi_seed.py: |
+{{ .Files.Get "files/ubi_seed.py" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-seed
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}-seed
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 1800
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}-seed
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with $cfg.imagePullSecrets }}
+      imagePullSecrets:
+{{ toYaml . | indent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 54321
+      initContainers:
+        # Writes the synthetic table's SQL (ubi_seed.py, standard library only); the same generator
+        # seeds the registry and the other department databases, so every database gets the same people.
+        - name: generate
+          image: "{{ $cfg.generatorImage.repository }}:{{ $cfg.generatorImage.tag }}"
+          imagePullPolicy: {{ $cfg.generatorImage.pullPolicy }}
+          command: ["python3", "-I", "/seed/ubi_seed.py", "treasury", "/work"]
+          env:
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+          volumeMounts:
+            - { name: seed, mountPath: /seed, readOnly: true }
+            - { name: work, mountPath: /work }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+      containers:
+        - name: seed
+          # Only sqlplus is used; same image as the server, so nothing new is pulled.
+          image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
+          imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              export NLS_LANG=AMERICAN_AMERICA.AL32UTF8
+              # CONNECT is sent on stdin, so the password is not on a command line.
+              db="//{{ .Release.Name }}:{{ $cfg.service.port }}/FREEPDB1"
+              sql() { { printf 'CONNECT %s/"%s"@%s\n' "$APP_USER" "$APP_USER_PASSWORD" "$db"; cat; } | sqlplus -s -L /nolog; }
+              for i in $(seq 1 90); do
+                out=$(printf 'WHENEVER SQLERROR EXIT FAILURE\nSET HEADING OFF FEEDBACK OFF\nSELECT 1 FROM dual;\nEXIT\n' | sql 2>&1) && break
+                [ "$i" = 90 ] && { echo "Oracle at $db did not answer as $APP_USER: $(echo "$out" | grep -E 'ORA-|SP2-' | head -1)" >&2; exit 1; }
+                echo "Waiting for Oracle ($i/90)"; sleep 10
+              done
+              version=$(cat /work/treasury.version)
+              have=$(printf "SET HEADING OFF FEEDBACK OFF PAGESIZE 0\nSELECT COUNT(*) FROM user_tab_comments WHERE table_name IN ('PENSION_DATA', 'PSP_PENSIONERS') AND INSTR(comments, '%s') > 0;\nEXIT\n" "$version" | sql | tr -d '[:space:]')
+              if [ "$have" = 2 ]; then
+                echo "PENSION_DATA and PSP_PENSIONERS already hold seed $version"
+              else
+                out=$(sql < /work/treasury.sql 2>&1) || { echo "$out" >&2; exit 1; }
+                if echo "$out" | grep -E 'ORA-[0-9]|SP2-[0-9]' >&2; then exit 1; fi
+                echo "Seeded PENSION_DATA and PSP_PENSIONERS ($version)"
+              fi
+              for t in PENSION_DATA PSP_PENSIONERS; do
+                n=$(printf 'SET HEADING OFF FEEDBACK OFF PAGESIZE 0\nSELECT COUNT(*) FROM %s;\nEXIT\n' "$t" | sql | tr -d '[:space:]')
+                echo "$t: $n rows (synthetic)"
+              done
+              # sdip_read, for dummy-service: may read PENSION_DATA and nothing else. Runs every
+              # time, because refilling the table drops its grants.
+              if [ -n "${ORACLE_READ_USER_PASSWORD:-}" ]; then
+                [[ "$ORACLE_READ_USER_PASSWORD" =~ ^[A-Za-z0-9_-]{16,30}$ ]] || { echo "oracleReadUserPassword must be 16-30 letters, digits, _ or -" >&2; exit 1; }
+                out=$({ printf 'CONNECT system/"%s"@%s\nWHENEVER SQLERROR EXIT FAILURE\n' "$ORACLE_PASSWORD" "$db"; cat <<SQL
+              DECLARE n NUMBER;
+              BEGIN
+                SELECT COUNT(*) INTO n FROM dba_users WHERE username = 'SDIP_READ';
+                IF n = 0 THEN EXECUTE IMMEDIATE 'CREATE USER sdip_read IDENTIFIED BY "$ORACLE_READ_USER_PASSWORD"'; END IF;
+              END;
+              /
+              ALTER USER sdip_read IDENTIFIED BY "$ORACLE_READ_USER_PASSWORD";
+              GRANT CREATE SESSION TO sdip_read;
+              GRANT SELECT ON $APP_USER.pension_data TO sdip_read;
+              EXIT
+              SQL
+                } | sqlplus -s -L /nolog 2>&1) || { echo "Creating sdip_read failed: $(echo "$out" | grep -oE '(ORA|SP2)-[0-9]+' | head -1)" >&2; exit 1; }
+                echo "sdip_read ready on PENSION_DATA"
+              fi
+          env:
+            - name: APP_USER
+              value: {{ $cfg.appUser | quote }}
+            - name: APP_USER_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: ORACLE_APP_USER_PASSWORD } }
+            - name: ORACLE_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: ORACLE_PASSWORD } }
+            - name: ORACLE_READ_USER_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: ORACLE_READ_USER_PASSWORD, optional: true } }
+          volumeMounts:
+            - { name: seed, mountPath: /seed, readOnly: true }
+            - { name: work, mountPath: /work, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 512Mi }
+      volumes:
+        - name: seed
+          configMap: { name: {{ .Release.Name }}-seed }
+        - name: work
+          emptyDir: { sizeLimit: 64Mi }
+{{- end }}

@@ -1,0 +1,29 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+{{- if not (regexMatch "^[a-z][a-z0-9-]*$" (toString $cfg.analyticsUser)) }}{{ fail "sdip-trino.analyticsUser must be lower-case letters, digits and '-'" }}{{ end }}
+{{- if eq (toString $cfg.analyticsUser) (toString $cfg.trinoUser) }}{{ fail "sdip-trino.analyticsUser must differ from trinoUser" }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-catalog
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+{{- range $path, $_ := .Files.Glob "files/catalog/*.properties" }}
+  {{ base $path }}: |-
+{{ $.Files.Get $path | indent 4 }}
+{{- end }}
+---
+# Sign-in, read-only access rules and the password-file generator.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-etc
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+{{- range $path, $_ := .Files.Glob "files/etc/*" }}
+  {{ base $path }}: |-
+{{ $.Files.Get $path | replace "@ANALYTICS_USER@" $cfg.analyticsUser | replace "@ORACLE_SCHEMA@" (lower $cfg.oracleAppUser) | indent 4 }}
+{{- end }}

@@ -1,0 +1,41 @@
+image:
+  repository: mcr.microsoft.com/mssql/server
+  tag: "2022-CU28-GDR1-ubuntu-22.04"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# Developer edition: licensed for development and test only, not production.
+edition: Developer
+
+# Secret with MSSQL_SA_PASSWORD (rendered by cluster-configs).
+passwordSecret: sdip-analytics-stack
+
+service:
+  type: ClusterIP
+  port: 1433
+
+persistence:
+  storageClass: managed-csi
+  size: 20Gi
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 2Gi
+  limits:
+    cpu: "1"
+    # 2 GB is SQL Server's minimum.
+    memory: 2Gi
+
+# Loads SDIP's synthetic iHRMS employees (3,000; files/ubi_seed.py, which also
+# seeds the registry and the other department databases: every value invented)
+# with a PostSync Job. The table is dropped and refilled only when the
+# generator changed. Leave off wherever real data will be loaded.
+seedSynthetic: false
+
+# The image that runs files/ubi_seed.py (standard library only).
+generatorImage:
+  repository: python
+  tag: "3.12.16-slim"
+  pullPolicy: IfNotPresent

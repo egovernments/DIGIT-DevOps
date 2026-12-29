@@ -28,7 +28,12 @@ cluster-configs:
     ## into it, and this Application renders the sherlog-model-key,
     ## sherlog-notify and sherlog-fixer-token Secrets into it
     ## (secrets/sherlog-*-secret.yaml).
-    values: [ backbone, egov, monitoring, playground, temporal, kargo, unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, utilities-3-0, lpms-3-0, sdip, unified-sdip, posthog, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security, unified-sandbox-studio, sherlog ]
+    ## analytics-3-0: created here (standalone analytics-pgadmin/analytics-kafka-ui
+    ## Applications target it with CreateNamespace=false under the scoped
+    ## analytics-3-0-project, which does not permit Namespace creation); also holds
+    ## the pgadmin login Secret rendered below. Not a Kargo project, so it takes no
+    ## kargo.akuity.io/project label.
+    values: [ backbone, egov, monitoring, playground, temporal, kargo, unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, utilities-3-0, lpms-3-0, analytics-3-0, sdip, unified-sdip, posthog, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security, unified-sandbox-studio, sherlog ]
     ## Kargo will not adopt a namespace that already exists without this label:
     ## the Project goes Stalled/ExistingNamespaceMissingLabel. These namespaces
     ## are created here, so they are labeled here too -- the kargo-pipelines
@@ -268,6 +273,11 @@ cluster-configs:
       ## exists, so this does not risk the abort described above.
       namespace: [egov, backbone, temporal, monitoring]
       name: elasticsearch-master-credentials
+    # `elastic` superuser of the separate DIGIT 3.0 Elasticsearch (elasticsearch-master/-data in
+    # digit-3.0/core-3.0.yaml). Own password, not the `backbone` one.
+    elasticsearch-3-0-creds:
+      namespace: [backbone-3-0]
+      name: elasticsearch-master-credentials
     egov-notification-sms:
       name: egov-notification-sms
       namespace: [egov]
@@ -343,7 +353,7 @@ cluster-configs:
       name: sherlog-fixer-token
     kargo:
       ## Kargo project list override (chart keeps adminSecret/dexSecret).
-      projects: [ unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, unified-sdip, unified-security, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security, unified-sandbox-studio ]
+      projects: [ unified-core, unified-health, unified-studio, core-3-0, backbone-3-0, hcm-3-0, studio-3-0, unified-sdip, unified-security, unified-sandbox-backbone, unified-sandbox-core, unified-sandbox-lpms, unified-sandbox-security, unified-sandbox-studio, tools ]
 employee:
   image:
     tag: "multiarch"
@@ -756,9 +766,9 @@ egov-user:
   initContainers:
     dbMigration:
       image:
-        tag: "2.9-security-fixes-c1dceee"
+        tag: master-hcm-core-changes-d45088e
   image:
-    tag: "2.9-security-fixes-c1dceee"
+    tag: master-hcm-core-changes-d45088e
   central-instance-name: egov
   central-instance-build: true
   central-instance-enabled: false
@@ -1077,13 +1087,23 @@ ingress-nginx:
   controller:
     service:
       externalTrafficPolicy: "Local"
+    # 24/7: kargo.digit.org (UI, Dex login, external webhooks) is served through
+    # this controller, so it runs on the always-on System pool (tainted
+    # CriticalAddonsOnly) and stays up while the workload pools are stopped.
+    nodeSelector:
+      kubernetes.io/os: linux
+      kubernetes.azure.com/mode: system
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists
+        effect: NoSchedule
 cert-manager:
   email: "devops@egovernments.org" ### Add email-id which used by cert-manager for certificates validation.
 prometheus-blackbox-exporter:
   namespace: monitoring
 gateway:
   image:
-    tag: "2.9-security-fixes-c1dceee"
+    tag: "master-hcm-core-changes-d45088e"
   replicas: 1
   custom-filter-property: "false"
   tracing-enabled: "true"
@@ -1733,7 +1753,7 @@ egov-accesscontrol:
   ## CERT-In F8 test build (Digit-Core fix/accesscontrol-remove-hardcoded-token aea623e).
   ## Revert to "v2.9.4-6a8fbc0" after testing.
   image:
-    tag: "2.9-security-fixes-abd38f2"
+    tag: master-hcm-core-changes-d45088e
 egov-bff:
   image:
     tag: "user-analytics-bef79d01fd-126"
@@ -1861,7 +1881,7 @@ url-shortener:
         tag: "develop-eae753d"
 user-otp:
   image:
-    tag: "2.9-security-fixes-c1dceee"
+    tag: "v2.9.4-6a8fbc0"
 workflow:
   image:
     tag: "workflow-optimization-3a503c3"

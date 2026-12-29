@@ -15,8 +15,30 @@ controllerServiceAccount:
 containerMode:
   type: dind
 
+## 24/7 placement. The listener (one small pod per scale set, holds the GitHub
+## long-poll) runs on the always-on System pool; runner pods run on the
+## scale-from-zero `runners` pool (tainted dedicated=ci-runners). Both stay up
+## while the workload node pools are stopped at night.
+listenerTemplate:
+  spec:
+    containers:
+      - name: listener
+    nodeSelector:
+      kubernetes.azure.com/mode: system
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists
+        effect: NoSchedule
+
 template:
   spec:
+    nodeSelector:
+      dedicated: ci-runners
+    tolerations:
+      - key: dedicated
+        operator: Equal
+        value: ci-runners
+        effect: NoSchedule
     containers:
       - name: runner
         image: ghcr.io/actions/actions-runner:latest

@@ -1,0 +1,121 @@
+# Apache DevLake (unified-dev) -- root values for the upstream chart
+# apache.github.io/devlake-helm-chart, read by the `devlake` Argo CD Application.
+# No secrets here: all three Secrets come from tools-secrets.yaml.
+imageTag: v1.0.3
+
+option:
+  # Pre-created by cluster-configs-tools (keys MYSQL_PASSWORD, MYSQL_ROOT_PASSWORD)
+  autoCreateSecret: false
+  connectionSecretName: devlake-mysql-auth
+
+mysql:
+  username: devlake
+  database: lake
+  image:
+    # pinned; the chart default is the floating `8`
+    tag: 8.4.13
+  # Subdirectory, so the disk's lost+found does not make MySQL see a non-empty datadir
+  extraArgs:
+    - --datadir=/var/lib/mysql/data
+  storage:
+    type: pvc
+    class: managed-csi
+    size: 50Gi
+  resources:
+    requests: {cpu: 100m, memory: 1Gi}
+    limits: {cpu: "1", memory: 2Gi}
+
+lake:
+  image:
+    pullPolicy: IfNotPresent
+  encryptionSecret:
+    # Encrypts the stored GitHub/Jira tokens. Never rotate or lose it: existing
+    # connections become undecryptable.
+    autoCreateSecret: false
+    secretName: devlake-encryption-secret
+  # On an empty database the API port opens only after all migrations finish (several
+  # minutes). The chart default (5) kills the pod after ~55s, mid-migration.
+  livenessProbe:
+    failureThreshold: 180   # x 5s = 15 min
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {cpu: "1", memory: 2Gi}
+
+ui:
+  image:
+    pullPolicy: IfNotPresent
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {cpu: 200m, memory: 256Mi}
+
+alpine:
+  image:
+    tag: "3.22"
+
+grafana:
+  # Without an existing Secret the chart generates a new random password on every
+  # render, which Argo CD would keep re-applying.
+  admin:
+    existingSecret: devlake-grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  grafana.ini:
+    server:
+      domain: devlake.unified-dev.digit.org
+      root_url: https://devlake.unified-dev.digit.org/grafana
+      serve_from_subpath: "true"
+  # tools-project allows nothing cluster-scoped
+  rbac:
+    create: false
+  # fsGroup already sets ownership on the volume
+  initChownData:
+    enabled: false
+  persistence:
+    enabled: true
+    storageClassName: managed-csi
+    size: 4Gi
+  resources:
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+
+service:
+  type: ClusterIP
+
+# DevLake's config UI and API have no login of their own, so the whole host sits
+# behind its own GitHub oauth2-proxy (devlake-oauth2-proxy.yaml).
+ingress:
+  enabled: true
+  className: nginx
+  enableHttps: true
+  hostname: devlake.unified-dev.digit.org
+  tlsSecretName: devlake.unified-dev.digit.org-tls-certs
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.tools.svc.cluster.local:4180/oauth2/auth
+    nginx.ingress.kubernetes.io/auth-signin: https://$host/oauth2/start?rd=$escaped_request_uri
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+
+# /oauth2 on this host, ungated, so the login redirect and callback can complete.
+extraResources:
+  - apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: devlake-oauth2
+    spec:
+      ingressClassName: nginx
+      tls:
+        - hosts:
+            - devlake.unified-dev.digit.org
+          secretName: devlake.unified-dev.digit.org-tls-certs
+      rules:
+        - host: devlake.unified-dev.digit.org
+          http:
+            paths:
+              - path: /oauth2
+                pathType: Prefix
+                backend:
+                  service:
+                    name: oauth2-proxy
+                    port:
+                      number: 4180

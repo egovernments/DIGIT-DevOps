@@ -1,0 +1,131 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+{{- if eq (toString $cfg.seedSynthetic) "true" }}
+# Synthetic iHRMS employee table (database ihrms, dbo.employee_detail: 3,000
+# invented employees, written by files/ubi_seed.py, which also seeds the registry
+# and the other department databases), so AI Analytics' registry pack has data on
+# this env. Runs after every sync once SQL Server is healthy; the table is dropped
+# and refilled only when the generator changed (its version is kept in the
+# table's extended property sdip_seed), so a re-run with the same generator
+# changes nothing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-seed
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    checksum/seed: {{ .Files.Get "files/ubi_seed.py" | sha256sum }}
+data:
+  ubi_seed.py: |
+{{ .Files.Get "files/ubi_seed.py" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-seed
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}-seed
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 1200
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Chart.Name }}-seed
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with $cfg.imagePullSecrets }}
+      imagePullSecrets:
+{{ toYaml . | indent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      initContainers:
+        # Writes the synthetic table's SQL (ubi_seed.py, standard library only); the same generator
+        # seeds the registry and the other department databases, so every database gets the same people.
+        - name: generate
+          image: "{{ $cfg.generatorImage.repository }}:{{ $cfg.generatorImage.tag }}"
+          imagePullPolicy: {{ $cfg.generatorImage.pullPolicy }}
+          command: ["python3", "-I", "/seed/ubi_seed.py", "ihrms", "/work"]
+          env:
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+          volumeMounts:
+            - { name: seed, mountPath: /seed, readOnly: true }
+            - { name: work, mountPath: /work }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { cpu: "1", memory: 512Mi }
+      containers:
+        - name: seed
+          # Only sqlcmd is used; same image as the server, so nothing new is pulled.
+          image: "{{ $cfg.image.repository }}:{{ $cfg.image.tag }}"
+          imagePullPolicy: {{ $cfg.image.pullPolicy }}
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -euo pipefail
+              # sqlcmd reads the password from SQLCMDPASSWORD, so it is not on a command line.
+              export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"
+              q="/opt/mssql-tools18/bin/sqlcmd -C -S {{ .Release.Name }},{{ $cfg.service.port }} -U sa -b"
+              for i in $(seq 1 60); do
+                $q -Q "SELECT 1" -o /dev/null && break
+                [ "$i" = 60 ] && { echo "SQL Server at {{ .Release.Name }} did not answer" >&2; exit 1; }
+                echo "Waiting for SQL Server ($i/60)"; sleep 10
+              done
+              version=$(cat /work/ihrms.version)
+              have=$($q -h -1 -W -Q "SET NOCOUNT ON; IF DB_ID('ihrms') IS NOT NULL AND OBJECT_ID(N'ihrms.dbo.employee_detail', N'U') IS NOT NULL SELECT CAST(value AS nvarchar(100)) FROM ihrms.sys.extended_properties WHERE name = N'sdip_seed' AND major_id = OBJECT_ID(N'ihrms.dbo.employee_detail') AND minor_id = 0" | tr -d '[:space:]')
+              if [ "$have" = "$version" ]; then
+                echo "ihrms.dbo.employee_detail already holds seed $version"
+              else
+                $q -f 65001 -i /work/ihrms.sql
+                echo "Seeded ihrms.dbo.employee_detail ($version)"
+              fi
+              echo "ihrms.dbo.employee_detail: $($q -h -1 -W -Q "SET NOCOUNT ON; SELECT COUNT(*) FROM ihrms.dbo.employee_detail") rows (synthetic)"
+              # sdip_read, for dummy-service: may read this table and nothing else. Runs every
+              # time, because refilling the table drops its grants.
+              if [ -n "${MSSQL_READ_USER_PASSWORD:-}" ]; then
+                [[ "$MSSQL_READ_USER_PASSWORD" =~ ^[A-Za-z0-9_-]{16,30}$ ]] || { echo "mssqlReadUserPassword must be 16-30 letters, digits, _ or -" >&2; exit 1; }
+                # On stdin, so the password is not on a command line.
+                $q -i /dev/stdin <<SQL
+              IF SUSER_ID(N'sdip_read') IS NULL CREATE LOGIN sdip_read WITH PASSWORD = N'$MSSQL_READ_USER_PASSWORD';
+              ALTER LOGIN sdip_read WITH PASSWORD = N'$MSSQL_READ_USER_PASSWORD';
+              GO
+              USE ihrms;
+              IF USER_ID(N'sdip_read') IS NULL CREATE USER sdip_read FOR LOGIN sdip_read;
+              GRANT SELECT ON dbo.employee_detail TO sdip_read;
+              GO
+              SQL
+                echo "sdip_read ready on ihrms"
+              fi
+          env:
+            - name: MSSQL_SA_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: MSSQL_SA_PASSWORD } }
+            - name: MSSQL_READ_USER_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ $cfg.passwordSecret }}, key: MSSQL_READ_USER_PASSWORD, optional: true } }
+          volumeMounts:
+            - { name: seed, mountPath: /seed, readOnly: true }
+            - { name: work, mountPath: /work, readOnly: true }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { cpu: 500m, memory: 256Mi }
+      volumes:
+        - name: seed
+          configMap: { name: {{ .Release.Name }}-seed }
+        - name: work
+          emptyDir: { sizeLimit: 64Mi }
+{{- end }}

@@ -33,6 +33,24 @@ resource "azurerm_role_assignment" "aks_subnet_network_contributor" {
   scope                = azurerm_subnet.aks.id
 }
 
+# Subnet for mainpool only. The cluster uses classic Azure CNI, so every node
+# reserves max_pods + 1 IPs, and AKS sizes a pool's reservation by its MAX node
+# count + surge. The /21 aks subnet (2043 IPs) was already over-committed (2376
+# reserved), so no new pool could be created there (InsufficientSubnetSize,
+# 2026-12-20). A /20 holds mainpool at 16 nodes x 51 IPs twice over (rotation).
+resource "azurerm_subnet" "aks_main" {
+  name                 = "${var.resource_group}-aks-main-subnet"
+  resource_group_name  = var.resource_group
+  virtual_network_name = azurerm_virtual_network.vnet.name
+  address_prefixes     = var.aks_main_address_prefixes
+}
+
+resource "azurerm_role_assignment" "aks_main_subnet_network_contributor" {
+  principal_id         = module.kubernetes.aks_principal_id
+  role_definition_name = "Network Contributor"
+  scope                = azurerm_subnet.aks_main.id
+}
+
 resource "azurerm_subnet" "postgres" {
   name                 = "${var.resource_group}-postgres-subnet"
   resource_group_name  = var.resource_group
@@ -80,6 +98,11 @@ resource "azurerm_subnet_nat_gateway_association" "nat_private" {
   nat_gateway_id = azurerm_nat_gateway.nat.id
 }
 
+resource "azurerm_subnet_nat_gateway_association" "nat_aks_main" {
+  subnet_id      = azurerm_subnet.aks_main.id
+  nat_gateway_id = azurerm_nat_gateway.nat.id
+}
+
 resource "azurerm_private_dns_zone_virtual_network_link" "db_net_link" {
   name                = "${var.environment}VnetZone.com"
   private_dns_zone_id = azurerm_private_dns_zone.db.id
@@ -102,28 +125,33 @@ module "kubernetes" {
   os_disk_size_gb    = var.os_disk_size_gb
   kubernetes_version = var.kubernetes_version
 
-  # Small always-on System pool (default_node_pool)
-  system_vm_size    = var.system_vm_size
-  system_node_count = var.system_node_count
+  # Always-on System pool (default_node_pool), tainted CriticalAddonsOnly. Also
+  # hosts the 24/7 CI/CD control plane: Kargo, ingress-nginx, ARC controller/listeners.
+  system_vm_size   = var.system_vm_size
+  system_min_count = var.system_min_count
+  system_max_count = var.system_max_count
 
-  # Main User pool that runs workloads and is scaled by the schedule
-  main_vm_size    = var.main_vm_size
-  main_node_count = var.node_count
+  # The only workload pool (DIGIT, backbone, Argo CD, ThreatMapper), autoscaled;
+  # stopped at night by the schedule
+  main_vm_size        = var.main_vm_size
+  main_min_count      = var.main_min_count
+  main_max_count      = var.main_max_count
+  main_max_pods       = var.main_max_pods
+  main_vnet_subnet_id = azurerm_subnet.aks_main.id
 
-  # Dedicated Jenkins pool, tainted dedicated=egov-jenkins:NoSchedule
-  jenkins_vm_size    = var.jenkins_vm_size
-  jenkins_node_count = var.jenkins_node_count
-
-  # Dedicated security pool for the vulnerability dashboards, tainted dedicated=security:NoSchedule
-  security_vm_size    = var.security_vm_size
-  security_node_count = var.security_node_count
+  # ARC runner pods only, autoscaled 0..max, tainted dedicated=ci-runners:NoSchedule
+  runners_vm_size         = var.runners_vm_size
+  runners_max_count       = var.runners_max_count
+  runners_os_disk_size_gb = var.runners_os_disk_size_gb
 }
 
-# Optional: Azure Automation + runbook + schedules to stop the AKS cluster at
-# night and start it again in the morning. Cluster stop/start is used rather
-# than draining the main node pool to 0: draining evicts pods, and eviction can
-# never satisfy the Elasticsearch PDBs (3 masters, maxUnavailable 1), which is
-# what broke the nightly job on 2026-08-21.
+# Optional: Azure Automation + runbook + schedules that stop the workload node
+# pool at night and start it in the morning, leaving the cluster, the System
+# pool (Kargo, ingress-nginx, ARC controller, security-dashboard) and the runners
+# pool up 24/7. A pool stop cordons and DRAINS the nodes (respecting PDBs) before
+# deallocating them, so unified-dev runs without workload PDBs (Elasticsearch,
+# ClickHouse, CNPG Postgres): a PDB there blocks the stop (2026-12-19).
+# Set scheduled_node_pools = [] to go back to whole-cluster stop/start.
 # Created only when var.scheduling = true.
 module "scheduling" {
   count  = var.scheduling ? 1 : 0
@@ -136,10 +164,12 @@ module "scheduling" {
 
   aks_cluster_id   = module.kubernetes.aks_cluster_id
   aks_cluster_name = module.kubernetes.aks_cluster_name
-  node_pool_name   = module.kubernetes.main_node_pool_name
-  aks_subnet_id    = azurerm_subnet.aks.id
+  node_pool_names  = var.scheduled_node_pools
+  # The runbook only writes mainpool, and agent-pool writes re-check subnets/join
+  # on that pool's subnet.
+  aks_subnet_id = azurerm_subnet.aks_main.id
 
-  desired_count       = var.node_count
+  desired_count       = var.main_min_count
   scale_up_time       = var.scale_up_time
   scale_down_time     = var.scale_down_time
   schedule_timezone   = var.schedule_timezone

@@ -212,6 +212,29 @@ cluster-configs:
       kafka:
         security.protocol: PLAINTEXT
 
+    ## Passwords for the SDIP analytics stack (sdip-clickhouse-setup,
+    ## sdip-sqlserver, sdip-oracle, sdip-trino, sdip-analytics). The nine
+    ## passwords -- clickhouseAdminPassword (the shared ClickHouse's admin user,
+    ## see sdip-clickhouse-setup below), clickhouseReadUserPassword,
+    ## clickhouseNlSqlUserPassword, mssqlSaPassword (8+ chars, upper, lower,
+    ## digit, symbol), oraclePassword, oracleAppUserPassword,
+    ## lenspackAdminPassword (12+ chars), trinoPassword (Trino sign-in for
+    ## user sdip) and trinoKeystorePassword (sdip-trino's HTTPS keystore) -- go
+    ## in unified-sdip-dev-secrets.yaml and never here. The Secret is not
+    ## rendered until all nine are set. Optional: llmApiKey,
+    ## the API key for sdip-analytics' chat provider (see sdip-analytics.chat
+    ## below), and trinoAnalyticsPassword (16+ chars), the Trino sign-in for
+    ## sdip-analytics' own account (sdip-trino.analyticsUser), same file.
+    ## sdip-analytics does not start until trinoAnalyticsPassword is set.
+    ## Also needed, same file (optional for the Secret, but what uses them does
+    ## not start without them): postgresPassword and postgresReadUserPassword
+    ## (sdip-postgres; sdip-trino's postgres catalog), lenspackProxySecret
+    ## (16+ chars; sdip-analytics and sdip-backend, for SDIP sign-in to AI
+    ## Analytics) and analyticsSessionKey (32+ chars; sdip-backend).
+    sdip-analytics-stack:
+      namespace: [ sdip ]
+      name: sdip-analytics-stack
+
 sdip-backend:
   # Do not store credentials in this file.
   # Built by egovernments/SDIP .github/workflows/build.yaml; the tag is
@@ -229,7 +252,7 @@ sdip-backend:
   # restored the workflow test gate, and this build ran 691 tests, 0 failures.
   image:
     repository: egovio/sdip-backend
-    tag: dev-4882de4
+    tag: dev-d55c824
 
   replicas: 1
   envFromSecret: ""
@@ -313,6 +336,12 @@ sdip-backend:
       value: "egov.core.notification.email"
     - name: SDIP_EMAIL_DISPATCH_ENABLED
       value: "true"
+    # Authenticator (MFA) step on hosted DEV: "false" requires it, "true" skips it.
+    # sdip-backend dev-87044ae and later skip it on unified-dev when this is unset.
+    # TEMPORARY (project owner, 23 Dec 2026): "true" for the SDIP demos on DEV.
+    # Set back to "false" after the demo period.
+    - name: SDIP_SECURITY_DEV_MFA_DISABLED
+      value: "true"
 
     ## ---- ClamAV: alias -> clamav.security --------------------------------
     ## scannerHost() requires DNS only: no scheme, no port, no path.
@@ -367,6 +396,49 @@ sdip-backend:
     ## connections per replica on the shared unified-dev-server instance.
     - name: SDIP_DB_POOL_MAX_PER_OWNER
       value: "3"
+
+    ## ---- AI Analytics sign-in (sdip-analytics.signIn.mode sdip) ------------
+    ## The UI's AI Analytics tab opens Lenspack at this address with a
+    ## one-minute ticket; sdip-backend signs tickets and the one-hour Lenspack
+    ## cookie with SDIP_ANALYTICS_SESSION_KEY and hands nginx
+    ## SDIP_ANALYTICS_PROXY_SECRET (= Lenspack's LENSPACK_PROXY_SECRET) for each
+    ## request it lets through. Both come from analyticsSessionKey and
+    ## lenspackProxySecret in unified-sdip-dev-secrets.yaml. Backend images
+    ## without AI Analytics sign-in ignore all three.
+    - name: SDIP_ANALYTICS_PUBLIC_URL
+      value: "https://sdip-analytics.unified-dev.digit.org"
+    - name: SDIP_ANALYTICS_SESSION_KEY
+      valueFrom:
+        secretKeyRef:
+          name: sdip-analytics-stack
+          key: SDIP_ANALYTICS_SESSION_KEY
+          optional: true
+    - name: SDIP_ANALYTICS_PROXY_SECRET
+      valueFrom:
+        secretKeyRef:
+          name: sdip-analytics-stack
+          key: LENSPACK_PROXY_SECRET
+          optional: true
+    ## Which scheme's department data each department sees in AI Analytics:
+    ## DEPARTMENT=SCHEME pairs. Everyone signed in sees the unified registry;
+    ## a department also sees its own scheme here, and any other scheme only
+    ## through an active SDIP access permit naming it (terms scope scheme_code).
+    ## sdip-backend sends the result as X-Forwarded-Schemes; Lenspack and
+    ## Trino (run_as) both enforce it.
+    - name: SDIP_ANALYTICS_SCHEME_OWNERS
+      value: "SSWCD=MMMDSY,SSWCD=OAP,SSWCD=WP,SSWCD=DP,SSWCD=OP,PERSONNEL=IHRMS,FIN-001=PENSION"
+    ## The ingress and Lenspack below pass and apply X-Forwarded-Masked and
+    ## X-Forwarded-Aggregate (maskFrom, aggregateFrom). Until this is true the
+    ## backend sends Masked and Aggregate-only fields as hidden. Set it only
+    ## once the sdip-analytics image and this chart change are deployed.
+    - name: SDIP_ANALYTICS_TREATMENTS_DEPLOYED
+      value: "true"
+    ## Audit Logs -> Data activity lists AI Analytics questions and downloads,
+    ## read from Lenspack's audit log inside the cluster (no path). It signs in
+    ## with SDIP_ANALYTICS_PROXY_SECRET as SDIP_PLATFORM_ADMIN, one of the
+    ## chart's adminRoles. Unset: Data activity lists data exchanges only.
+    - name: SDIP_ANALYTICS_AUDIT_URL
+      value: "http://sdip-analytics:8787"
 
   volumeMounts:
     - name: sdip-runtime-files
@@ -433,7 +505,7 @@ sdip-ui:
   # Same build pipeline and tag scheme as sdip-backend above.
   image:
     repository: egovio/sdip-ui
-    tag: dev-4882de4
+    tag: dev-d55c824
 
   replicas: 1
 
@@ -449,4 +521,180 @@ sdip-ui:
     tlsSecretName: sdip.unified-dev.digit.org-tls-certs
     annotations:
       # HTTP-01; the host must already resolve or issuance fails and retries.
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+
+## ---- SDIP analytics stack ---------------------------------------------------
+## Rotating a password in sdip-analytics-stack: the pods read the Secret only
+## at start-up, so after changing a value in unified-sdip-dev-secrets.yaml,
+## bump analyticsStackSecretRevision below; the pods of sdip-sqlserver,
+## sdip-oracle, sdip-trino and sdip-analytics then restart (the databases too,
+## briefly), and sdip-clickhouse-setup runs again.
+## - Bumping is enough for trinoPassword, trinoAnalyticsPassword, lenspackAdminPassword, llmApiKey,
+##   clickhouseReadUserPassword, clickhouseNlSqlUserPassword and
+##   postgresReadUserPassword (the setup and seed Jobs set those users'
+##   passwords on every run).
+## - lenspackProxySecret and analyticsSessionKey: bump, and also restart
+##   sdip-backend (kubectl rollout restart deploy/sdip-backend -n sdip), which
+##   reads them but carries no revision annotation. Signed-in AI Analytics
+##   sessions end; people reopen the tab.
+## - trinoKeystorePassword: bump, and also renew the certificate
+##   (cmctl renew sdip-trino-tls -n sdip) so cert-manager rewrites keystore.jks
+##   with the new password; until then Trino cannot open the keystore.
+## - clickhouseAdminPassword must match the shared ClickHouse's admin user;
+##   its owners change that password.
+## - The others are set inside the database on first start only (Oracle: the
+##   gvenzl entrypoint; SQL Server: Microsoft's container docs), so change them
+##   there first, then here, then bump: mssqlSaPassword (ALTER LOGIN sa WITH
+##   PASSWORD = ...), oraclePassword and oracleAppUserPassword (ALTER USER ...
+##   IDENTIFIED BY ...), postgresPassword (ALTER ROLE postgres PASSWORD ...).
+analyticsStackSecretRevision: 1
+## The data stack from sdip-local-stack, except ClickHouse: SDIP uses the
+## shared one (backbone-services/clickhouse, namespace clickhouse), and
+## sdip-clickhouse-setup creates SDIP's databases, read-only users, settings
+## profiles and functions on it. SQL Server, Oracle and Postgres are Trino
+## sources, Trino reads all four, and sdip-analytics (Lenspack) reads only
+## through Trino. On this env each database is seeded with SDIP's synthetic
+## registry data (seedSynthetic / seedSyntheticRegistry:
+## every value invented). Databases are ClusterIP; Trino has an Ingress
+## (trino.unified-dev.digit.org) and Lenspack one behind SDIP sign-in
+## (sdip-analytics.unified-dev.digit.org, the UI's AI Analytics tab).
+## Trino requires a password and is read-only; the cluster does not enforce NetworkPolicy.
+## Passwords: cluster-configs.secrets.sdip-analytics-stack above.
+## Memory limits total about 12.5 GiB (SQL Server 2 + Oracle 3 + Trino 6 + Lenspack 1 + Postgres 0.5).
+
+sdip-clickhouse-setup:
+  # The shared server's client image (backbone-services/clickhouse values).
+  image:
+    repository: clickhouse/clickhouse-server
+    tag: "25.7-alpine"
+  clickhouse:
+    host: clickhouse-clickstack-clickhouse-clickhouse-headless.clickhouse.svc.cluster.local
+    port: 9000
+    # Least-privilege account for this Job (backbone-services/clickhouse values, #6411/#6414),
+    # not the server's admin. Its password is clickhouseAdminPassword in
+    # unified-sdip-dev-secrets.yaml.
+    adminUser: sdip_setup
+  # The unified beneficiary registry (ubi.citizen, ubi.link). raw and silver
+  # held the earlier synthetic data: the Job drops SDIP's synthetic tables
+  # there, then the databases once empty.
+  databases: [ubi]
+  defaultDatabase: ubi
+  retiredDatabases: [raw, silver]
+  # DEV has no registry loader yet: a synthetic registry (50,000 invented
+  # people, one exact link per department record) that AI Analytics'
+  # registry pack reads. Refilled only when SDIP's generator changes.
+  seedSyntheticRegistry: true
+
+sdip-sqlserver:
+  image:
+    repository: mcr.microsoft.com/mssql/server
+    # What 2022-latest pointed to on 2026-12-17 (same digest). Pinned so a
+    # restart cannot pick up a new cumulative update.
+    tag: "2022-CU28-GDR1-ubuntu-22.04"
+  # Synthetic iHRMS employees (database ihrms, dbo.employee_detail: 3,000, every
+  # value invented) for AI Analytics' registry pack. Refilled only when SDIP's
+  # generator changes.
+  seedSynthetic: true
+
+sdip-oracle:
+  image:
+    repository: gvenzl/oracle-free
+    # What 23-slim pointed to on 2026-12-17 (same digest). Not a faststart
+    # image: those keep the database inside the image, under the folder the
+    # volume is mounted on, so on Kubernetes the first start finds an empty
+    # volume and the database never opens (ORA-00205). The slim image unpacks
+    # the database into the volume on first start.
+    tag: "23.26.4-slim"
+  # Synthetic Treasury pensions (PENSION_DATA, PSP_PENSIONERS in schema sdip:
+  # 1,000 orders, every value invented) for AI Analytics' registry pack.
+  # Refilled only when SDIP's generator changes.
+  seedSynthetic: true
+
+# Social Security's MMMDSY data (database sswcd, raw.mmmdsy_full_enriched) and
+# old age, widow, disability and orphan pension data (database oap,
+# raw.old_age_pension, widow_pension, disability_pension, orphan_pension), Trino sources
+# (catalogs postgres and oap) like the two above. Passwords: postgresPassword and
+# postgresReadUserPassword in unified-sdip-dev-secrets.yaml.
+sdip-postgres:
+  image:
+    repository: postgres
+    tag: "16.16-alpine"
+  # Synthetic MMMDSY beneficiaries (15,000 women) and old age, widow,
+  # disability and orphan pensioners (3,000 each; every value invented) for AI Analytics' registry pack. Refilled only when
+  # SDIP's generator changes.
+  seedSynthetic: true
+
+sdip-trino:
+  image:
+    repository: trinodb/trino
+    tag: "484"
+  # sdip-analytics' own Trino account; both sdip-trino and sdip-analytics
+  # read this one value. Its password is trinoAnalyticsPassword.
+  analyticsUser: sdip-analytics
+  # OOMKilled at the chart's 2Gi on 2026-12-29. The image's JVM heap is 80% of
+  # the limit, so this gives about 4.8Gi of heap. The request equals the limit
+  # so that the scheduler reserves what the JVM can grow to.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 6Gi
+    limits:
+      cpu: "2"
+      memory: 6Gi
+  # For the SDIP team's SQL clients (DBeaver/DataGrip/Trino CLI): sign in as
+  # user sdip with trinoPassword. Read-only on every catalog (rules.json).
+  # HTTP-01 certificate; the host resolves via the *.unified-dev wildcard.
+  ingress:
+    enabled: true
+    className: nginx
+    host: trino.unified-dev.digit.org
+    annotations:
+      cert-manager.io/cluster-issuer: letsencrypt-prod
+
+# Mock department APIs (SDIP Phase-2/services/dummy-service) on the synthetic
+# databases above: IHRMS, pension, MMMDSY and old age pension. ClusterIP only.
+# Nothing is rendered while the tag is "unconfigured"; the first Kargo promotion
+# of a dev-<sha> image creates it. Before that, add to unified-sdip-dev-secrets.yaml
+# (cluster-configs.secrets.sdip-analytics-stack) and bump analyticsStackSecretRevision:
+# mssqlReadUserPassword, oracleReadUserPassword, dummyServicePersonnelSecret,
+# dummyServiceFinanceSecret and dummyServiceSocialSecuritySecret (formats:
+# charts/cluster-configs/templates/secrets/sdip-analytics-stack-secret.yaml).
+dummy-service:
+  image:
+    repository: egovio/dummy-service
+    tag: dev-d55c824
+
+sdip-analytics:
+  # Built from Phase-2/lenspack by the SDIP build pipeline (image-name
+  # sdip-analytics) and promoted by Kargo like sdip-backend and sdip-ui.
+  # Nothing is rendered while the tag is "unconfigured"; the first Kargo
+  # promotion of a dev-<sha> image creates it at 1 replica.
+  image:
+    repository: egovio/sdip-analytics
+    tag: dev-d55c824
+  # The chat (LLM query builder): on, with OpenAI. It sends questions and
+  # query results to the provider; approved 21 December 2026 (SDIP repo,
+  # Phase-2/lenspack/SDIP-VENDOR.md). Needs llmApiKey in
+  # unified-sdip-dev-secrets.yaml. Pricing is gpt-4.1-mini's (US$ per million
+  # tokens), so budget.usdPerDay can cap spend; update it with the model.
+  chat:
+    enabled: true
+    provider: openai
+    model: gpt-4.1-mini
+    pricing:
+      input: 0.40
+      cachedInput: 0.10
+      output: 1.60
+  # People signed in to SDIP use AI Analytics at sdip-analytics.unified-dev.digit.org,
+  # through the UI's AI Analytics tab (see signIn in the chart's values.yaml).
+  # Needs lenspackProxySecret and analyticsSessionKey in unified-sdip-dev-secrets.yaml
+  # and an sdip-backend image with AI Analytics sign-in. SDIP platform admins
+  # get Lenspack's admin panel.
+  signIn:
+    mode: sdip
+    publicHost: sdip-analytics.unified-dev.digit.org
+    sdipHost: sdip.unified-dev.digit.org
+    adminRoles: [SDIP_PLATFORM_ADMIN]
+    ingressAnnotations:
+      # HTTP-01; the host resolves via the *.unified-dev wildcard.
       cert-manager.io/cluster-issuer: letsencrypt-prod

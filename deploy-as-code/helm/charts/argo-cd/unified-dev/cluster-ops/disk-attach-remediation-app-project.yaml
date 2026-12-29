@@ -1,0 +1,30 @@
+## AppProject for the disk-attach-remediation CronJob (cluster-ops).
+##
+## The CronJob self-heals pods stuck on Azure-disk LUN-cap attach failures. It
+## creates a ServiceAccount + ConfigMap + CronJob in kube-system and a cluster-scoped
+## ClusterRole/ClusterRoleBinding (it must delete pods in any namespace and patch nodes
+## at runtime; that reach is granted by RBAC, not by this project's destinations).
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: disk-attach-remediation-project
+  namespace: argocd
+spec:
+  description: Self-healing remediation for Azure-disk LUN-cap attach failures on unified-dev
+  sourceRepos:
+    - https://github.com/egovernments/DIGIT-DevOps.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: kube-system
+  clusterResourceWhitelist:
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ServiceAccount
+    - group: ""
+      kind: ConfigMap
+    - group: batch
+      kind: CronJob

@@ -1,0 +1,87 @@
+## Apache DevLake (engineering metrics) -> https://devlake.unified-dev.digit.org
+## Upstream chart, pinned. Values: environments/tools/devlake.yaml.
+## Secrets devlake-mysql-auth, devlake-encryption-secret and devlake-grafana-admin
+## are rendered by cluster-configs-tools from environments/tools/tools-secrets.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: devlake
+  namespace: argocd
+spec:
+  project: tools-project
+  sources:
+    - repoURL: https://apache.github.io/devlake-helm-chart
+      chart: devlake
+      targetRevision: 1.0.3
+      helm:
+        releaseName: devlake
+        ## The Grafana subchart's bats test pod is not wanted on the cluster.
+        skipTests: true
+        valueFiles:
+          - $values/deploy-as-code/helm/environments/tools/devlake.yaml
+    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+      targetRevision: unified-dev
+      ref: values
+
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tools
+
+  ## The API server fills these in on volumeClaimTemplates; without this the
+  ## StatefulSet would sit permanently OutOfSync.
+  ignoreDifferences:
+    - group: apps
+      kind: StatefulSet
+      name: devlake-mysql
+      jqPathExpressions:
+        - .spec.volumeClaimTemplates[]?.apiVersion
+        - .spec.volumeClaimTemplates[]?.kind
+
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m0s
+---
+## GitHub login gate for DevLake: the shared oauth2-proxy chart, own OAuth app.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: devlake-oauth2-proxy
+  namespace: argocd
+spec:
+  project: tools-project
+  source:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+    targetRevision: unified-dev
+    path: deploy-as-code/helm/charts/backbone-services/oauth2-proxy
+    helm:
+      releaseName: oauth2-proxy
+      valueFiles:
+        - ../../../environments/tools/devlake-oauth2-proxy.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tools
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m0s

@@ -1,0 +1,78 @@
+{{- $cfg := mergeOverwrite (deepCopy .Values) (get .Values .Chart.Name | default dict) -}}
+{{- $t := $cfg.tls -}}
+{{- /*
+Trino's HTTPS certificate from cert-manager, with a CA of its own in this
+namespace: Let's Encrypt cannot issue for cluster-internal names, and the sdip
+Argo CD project allows no cluster-scoped objects (no ClusterIssuer). Clients
+verify Trino with ca.crt from the Secret {{ .Release.Name }}-tls (or
+{{ .Release.Name }}-ca). cert-manager renews the server certificate before it
+expires, and Trino reloads the keystore file when it changes (airlift
+ReloadableSslContextFactoryProvider), so no restart is needed.
+*/ -}}
+# Signs only the CA below.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ .Release.Name }}-selfsigned
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Release.Name }}-ca
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  isCA: true
+  commonName: {{ .Release.Name }} CA ({{ .Release.Namespace }})
+  secretName: {{ .Release.Name }}-ca
+  duration: {{ $t.caDuration }}
+  renewBefore: {{ $t.caRenewBefore }}
+  privateKey: { algorithm: RSA, size: 2048, rotationPolicy: Always }
+  issuerRef: { kind: Issuer, name: {{ .Release.Name }}-selfsigned }
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ .Release.Name }}-ca
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  ca:
+    secretName: {{ .Release.Name }}-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Release.Name }}-tls
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  commonName: {{ .Release.Name }}.{{ .Release.Namespace }}.svc.cluster.local
+  dnsNames:
+    - {{ .Release.Name }}
+    - {{ .Release.Name }}.{{ .Release.Namespace }}
+    - {{ .Release.Name }}.{{ .Release.Namespace }}.svc
+    - {{ .Release.Name }}.{{ .Release.Namespace }}.svc.cluster.local
+    - localhost
+  secretName: {{ .Release.Name }}-tls
+  duration: {{ $t.duration }}
+  renewBefore: {{ $t.renewBefore }}
+  usages: [server auth, digital signature, key encipherment]
+  privateKey: { algorithm: RSA, size: 2048, rotationPolicy: Always }
+  issuerRef: { kind: Issuer, name: {{ .Release.Name }}-ca }
+  # keystore.jks beside tls.crt/tls.key/ca.crt, for Trino (Java). cert-manager
+  # 1.13 (the version in charts/backbone-services) has no PKCS12 profiles, so
+  # JKS avoids its legacy PKCS12 encryption.
+  keystores:
+    jks:
+      create: true
+      # Password from the shared Secret (cluster-configs, trinoKeystorePassword).
+      passwordSecretRef: { name: {{ $cfg.passwordSecret }}, key: TRINO_KEYSTORE_PASSWORD }

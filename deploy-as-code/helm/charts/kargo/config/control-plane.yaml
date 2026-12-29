@@ -26,6 +26,8 @@ api:
     tokenTTL: 24h
   secret:
     name: kargo-api
+  resources:
+    requests: {cpu: 20m, memory: 96Mi}
 
   # ---------------------------------------------------------------------
   # GitHub SSO.
@@ -77,6 +79,8 @@ api:
 
     dex:
       enabled: true
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
       envFrom:
         - secretRef:
             name: kargo-dex-github
@@ -107,8 +111,38 @@ controller:
   gitClient:
     name: kargo
     email: kargo@digit.org
+  resources:
+    requests: {cpu: 100m, memory: 384Mi}
 
 # Extra webhook replica so bulk Warehouse/Stage applies survive transient load
 # without the mutating webhook timing out (context deadline exceeded).
 webhooksServer:
   replicas: 2
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
+
+# 24/7 placement: Kargo must keep running while the workload node pools are
+# stopped at night, so every Kargo pod (api, controller, management-controller,
+# webhooks, external-webhooks, dex, garbage-collector) goes to the always-on
+# System pool, which is tainted CriticalAddonsOnly (see infra-as-code/terraform/
+# modules/kubernetes/azure). The mode label survives pool renames/rotations.
+global:
+  nodeSelector:
+    kubernetes.azure.com/mode: system
+  tolerations:
+    - key: CriticalAddonsOnly
+      operator: Exists
+      effect: NoSchedule
+
+# Small requests so the scheduler accounts for Kargo on the 2 vCPU System node
+# (the chart sets none). Sized from live usage (kubectl top, 2026-12-18): the
+# controller ~50m / 260Mi, everything else <10m / <70Mi.
+managementController:
+  resources:
+    requests: {cpu: 10m, memory: 64Mi}
+externalWebhooksServer:
+  resources:
+    requests: {cpu: 10m, memory: 48Mi}
+garbageCollector:
+  resources:
+    requests: {cpu: 10m, memory: 64Mi}

@@ -400,6 +400,7 @@ class Guard:
         reserved = set(self.p.get("reserved_top_keys", []))
         owned = self.kargo_owned.get(path, set())
         siblings = self._sibling_paths(a, reserved)
+        self._doc = b
         for key in sorted(set(a) | set(b)):
             old, new = a.get(key), b.get(key)
             if old == new:
@@ -581,6 +582,9 @@ class Guard:
             if self.sensitive(raw) and ".valueFrom.configMapKeyRef." not in raw:
                 self.r.add("devops", "sensitive", path, f"{where} is security / exposure / data related.")
                 continue
+            if self.is_product(path) and "extraEnv" in p:
+                self._product_env(path, svc, op, p, new, where)
+                continue
             if op == "del":
                 self.r.add("devops", "delete-key", path, f"Removes {where} (falls back to the chart default).")
             elif op == "shrink":
@@ -602,6 +606,10 @@ class Guard:
             old, new = strip(old), strip(new)
             for op, p, ov, nv in ydiff(old, new):
                 rel = ".".join(p)
+                m = re.fullmatch(r"configmaps\.(egov-config|egov-service-host)\.data\.([A-Za-z0-9_.-]+)", rel)
+                if m and self.is_product(path):
+                    self._product_cm(path, m.group(1), m.group(2), op, nv, b)
+                    continue
                 m = re.fullmatch(r"configmaps\.(?:egov-config|egov-service-host)\.data\.([A-Za-z0-9-]+)", rel)
                 if op == "add" and m and self._host_entry_ok(m.group(1), nv):
                     self.r.add("auto", "service-host", path, f"Adds service host `{m.group(1)}` = {nv}")
@@ -706,6 +714,75 @@ class Guard:
         self.r.add("auto", "cluster-secret", path,
                    f"Creates Secret `{name}` in {', '.join(f'`{n}`' for n in added)} from values already in `{src}`." if added
                    else f"Reshapes {where} (same namespaces, values in `{src}`).")
+
+    # ---- product env files (one product's own namespaces): its env vars and its own
+    # egov-config / egov-service-host entries are self-service; values that break references are not.
+    def is_product(self, path):
+        return any(fnmatch.fnmatch(path, g) for g in self.p.get("product_env_files", []))
+
+    @staticmethod
+    def _cm_data(doc, cm):
+        cc = (doc or {}).get("cluster-configs") or {}
+        d = ((cc.get("configmaps") or {}).get(cm) or {}) if isinstance(cc, dict) else {}
+        return (d.get("data") or {}) if isinstance(d, dict) else {}
+
+    @staticmethod
+    def _cm_readers(doc, cm, key):
+        """Services in this file whose env reads ConfigMap `cm` key `key`."""
+        out = set()
+        for svc, blk in (doc or {}).items():
+            if not isinstance(blk, dict):
+                continue
+            leaves = dict(walk(blk))
+            for lp, v in leaves.items():
+                if lp[-2:] == ("configMapKeyRef", "key") and v == key and leaves.get(lp[:-1] + ("name",)) == cm:
+                    out.add(svc)
+        return out
+
+    def _product_env(self, path, svc, op, p, new, where):
+        if "configMapKeyRef" in p and op in ("add", "chg"):
+            i = p.index("configMapKeyRef")
+            leaves = dict(walk(new))
+            cm, key = leaves.get(p[:i + 1] + ("name",)), leaves.get(p[:i + 1] + ("key",))
+            if cm in ("egov-config", "egov-service-host") and key is not None \
+                    and key not in self._cm_data(self._doc, cm):
+                self.r.add("devops", "config-ref", path,
+                           f"{where} reads `{cm}` key `{key}`, which this file's `cluster-configs.configmaps.{cm}.data` "
+                           f"does not define. Add the key in the same PR, or fix the name.")
+                return
+        cfg = self.cfg_level()
+        self.r.add(cfg, "config", path, f"{op} {where} (product env var)"
+                   + ("" if cfg == "auto" else " (config changes are DevOps-reviewed on this branch)"))
+
+    HOST_URL_RE = re.compile(r"https?://[a-z0-9-]+\.[a-z0-9-]+(?:\.svc(?:\.cluster\.local)?)?(?::\d+)?(?:/[^\s]*)?")
+
+    def _product_cm(self, path, cm, key, op, value, doc):
+        where = f"`cluster-configs.configmaps.{cm}.data.{key}`"
+        if op == "del":
+            readers = self._cm_readers(doc, cm, key)
+            if readers:
+                self.r.add("devops", "config-ref", path, f"Removes {where}, but {', '.join(f'`{x}`' for x in sorted(readers))} still read it.")
+            else:
+                self.r.add(self.cfg_level(), "service-host", path, f"Removes {where}; nothing in this file reads it.")
+            return
+        if self.sensitive(key):
+            self.r.add("devops", "sensitive", path, f"{op} {where}: the key is security / exposure / data related.")
+            return
+        if cm == "egov-service-host":
+            m = self.HOST_URL_RE.fullmatch(str(value))
+            if not m:
+                self.r.add("devops", "service-host", path, f"{op} {where} = `{value}` is not an in-cluster service URL (`http://<service>.<namespace>:<port>/`).")
+                return
+            ns = str(value).split("://", 1)[1].split(".")[1].split(":")[0].split("/")[0]
+            if ns not in self._branch_namespaces():
+                self.r.add("devops", "service-host", path, f"{op} {where} = `{value}`: `{ns}` is not a namespace this environment deploys to. Use `http://<service>.<namespace>:<port>/` inside the cluster.")
+                return
+            if name_matches(ns, self.p.get("protected_namespaces")):
+                self.r.add("devops", "service-host", path, f"{op} {where} = `{value}` points into platform namespace `{ns}`: DevOps reviews it.")
+                return
+        cfg = self.cfg_level()
+        self.r.add(cfg, "service-host" if cm == "egov-service-host" else "config", path,
+                   f"{op} {where} = `{value}` (product config)" + ("" if cfg == "auto" else " (config changes are DevOps-reviewed on this branch)"))
 
     def _host_entry_ok(self, key, value):
         m = re.fullmatch(r"https?://([a-z0-9-]+)\.([a-z0-9-]+)(?:\.svc(?:\.cluster\.local)?)?:\d+/?", str(value))

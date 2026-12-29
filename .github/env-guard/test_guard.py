@@ -1,4 +1,5 @@
 """Unit tests for env-guard. Run: python3 -m pytest .github/env-guard -q"""
+import copy
 import os
 import subprocess
 import textwrap
@@ -19,6 +20,7 @@ BASE_DEV = "account:\n  image:\n    tag: master-aaaaaaa\nbilling:\n  image:\n   
 
 BASE_ENV = """
 global:
+  namespace: core-3-0
   domain: unified-dev.digit.org
 cluster-configs:
   configmaps:
@@ -534,3 +536,39 @@ def test_secret_values_merged_on_the_branch_since_the_pr_branched_count(repo, tm
     res = Guard(Repo(str(tmp_path)), POLICY, "unified-dev", tip, head).run()
     assert "cluster-secret" in rules(res, "auto"), res.findings
     assert not any(f.rule == "secret-ref" for f in res.findings), res.findings
+
+
+# ---- product env files: extraEnv and the product's own egov-config / egov-service-host --------
+
+def test_product_extraenv_removal_and_host_change_is_auto(repo):
+    # #6444: drop an env var and repoint a host to another product's in-cluster service
+    head = BASE_ENV.replace("account: http://account.core-3-0:8080/", "account: http://accounts.core-3-0:8080/") \
+                   .replace("      - name: FEATURE_X\n        value: \"false\"\n", "")
+    res = repo({ENV: head})
+    assert res.verdict == "auto", res.findings
+    assert {"config", "service-host"} <= rules(res, "auto"), res.findings
+
+
+def test_product_host_removal_still_read_needs_devops(repo):
+    head = BASE_ENV.replace("key: mdms}", "key: account}").replace("        account: http://account.core-3-0:8080/\n", "        other: http://other.core-3-0:8080/\n")
+    res = repo({ENV: head})
+    assert any(f.rule == "config-ref" and "still read" in f.msg for f in res.findings), res.findings
+
+
+def test_product_extraenv_reading_a_missing_key_needs_devops(repo):
+    head = BASE_ENV.replace("key: mdms}", "key: nosuchhost}")
+    res = repo({ENV: head})
+    assert any(f.rule == "config-ref" and "does not define" in f.msg for f in res.findings), res.findings
+
+
+def test_product_host_outside_the_cluster_needs_devops(repo):
+    head = BASE_ENV.replace("account: http://account.core-3-0:8080/", "account: https://example.org/")
+    res = repo({ENV: head})
+    assert any(f.rule == "service-host" and f.level == "devops" for f in res.findings), res.findings
+
+
+def test_extraenv_removal_outside_product_files_still_needs_devops(repo):
+    pol = copy.deepcopy(POLICY); pol["defaults"]["product_env_files"] = []
+    head = BASE_ENV.replace("      - name: FEATURE_X\n        value: \"false\"\n", "")
+    res = repo({ENV: head}, policy=pol)
+    assert "delete-key" in rules(res, "devops"), res.findings

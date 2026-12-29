@@ -300,3 +300,52 @@ spec:
         duration: 5s
         factor: 2
         maxDuration: 3m0s
+---
+## tools (Saarthi). Unlike the other product envs, the `tools` namespace is NOT
+## in cluster-configs-unified-dev's namespaces list -- this Application owns it,
+## so everything tools-related lives under environments/tools/. It creates and
+## Kargo-labels the `tools` namespace (tools.yaml) and renders the saarthi-slack
+## Secret into it (tools-secrets.yaml). The Kargo image/git/verify-kubeconfig
+## Secrets for `tools` still come from cluster-configs-unified-dev, which is the
+## only Application that holds those credential values (unified-dev-secrets.yaml).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-configs-tools
+  namespace: argocd
+spec:
+  project: cluster-configs-project
+  sources:
+    - repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+      targetRevision: unified-dev
+      path: "deploy-as-code/helm/charts/cluster-configs"
+      helm:
+        valueFiles:
+          - values.yaml
+          - ../../environments/tools/tools.yaml
+          ## secrets:// is decrypted by argocd-repo-server via SOPS + Azure KV.
+          ## Key mapping: deploy-as-code/helm/.sops.yaml
+          - secrets://../../environments/tools/tools-secrets.yaml
+        ## Only cluster-configs-unified-dev owns the cluster-wide singletons.
+        ## tools.yaml already sets both; these are belt-and-braces.
+        parameters:
+          - name: cluster-configs.cluster-roles.enabled
+            value: "false"
+          - name: cluster-configs.root-ingress
+            value: "null"
+  destination:
+    server: https://kubernetes.default.svc
+
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m0s

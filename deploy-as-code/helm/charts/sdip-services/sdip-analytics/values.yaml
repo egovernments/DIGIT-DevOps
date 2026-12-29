@@ -1,0 +1,211 @@
+# Built by the SDIP build pipeline (build/build-config.yml, image-name
+# sdip-analytics) from Phase-2/lenspack; the image carries the SDIP pack and
+# boards in /app/sdip.
+#
+# While image.tag is "unconfigured" the chart renders nothing (no pod, no
+# volume), so Argo CD shows the app Healthy and the first Kargo promotion of a
+# real tag is what creates the Deployment, at `replicas`.
+image:
+  repository: registry.invalid/sdip-analytics
+  tag: "unconfigured"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+replicas: 1
+httpPort: 8787
+
+# Secret with TRINO_ANALYTICS_PASSWORD (the Trino account's sign-in), LENSPACK_PROXY_SECRET (signIn.mode sdip),
+# LENSPACK_ADMIN_PASSWORD and, for the chat, LLM_API_KEY (rendered by
+# cluster-configs).
+secret: sdip-analytics-stack
+
+# Lenspack reads data only through Trino (sdip-trino), so Trino's access rules
+# apply to every board and chat query; it connects to no database directly.
+# The URL is built from these values as env TRINO_URL; the password is not in
+# it: Lenspack reads it from /trino/password, mounted from the Secret's
+# TRINO_ANALYTICS_PASSWORD. Trino's certificate is verified with ca.crt from
+# caSecret (cert-manager, sdip-trino's templates/certificates.yaml).
+#   host     sdip-trino's Service (same namespace)
+#   catalog  the catalog that unqualified tables are read from (the registry
+#            pack names every table in full: catalog.schema.table)
+# The account is sdip-trino's analyticsUser (set it there only, in the env
+# file). Each query runs as lp_<the caller's schemes> (run_as, in
+# templates/deployment.yaml), which Trino lets read the registry and only
+# those schemes' department tables (sdip-trino files/etc/rules.json).
+# Deploy an sdip-analytics image with run_as before these rules: an older one
+# queries as the account itself, which may no longer read anything.
+trino:
+  host: sdip-trino
+  port: 8443
+  catalog: clickhouse
+  schema: ubi
+  caSecret: sdip-trino-tls
+
+service:
+  type: ClusterIP
+  port: 8787
+
+# Board store, sign-in hash and state (/data).
+persistence:
+  storageClass: managed-csi
+  size: 5Gi
+
+# The chat (LLM query builder). Off by default: it sends query results
+# (aggregates of citizen data) to the chosen provider, which needs the data
+# owner's approval (SDIP Phase-2/lenspack/SDIP-VENDOR.md). Only enabled: true
+# turns it on; any value other than true or false (e.g. a quoted "no") stops
+# the render. With enabled: false no provider is passed to Lenspack, whatever
+# the Secret holds.
+#
+#   provider  openai | anthropic | google | open-model
+#   model     empty: the provider's default (openai gpt-4.1-mini, google
+#             gemini-3.5-flash-lite, anthropic claude-haiku-5-5);
+#             required for open-model
+#   baseUrl   empty: the provider's own endpoint; required for open-model
+#             (an OpenAI-compatible URL ending in /v1: vLLM, Ollama, TGI, ...)
+#   useApiKey set to false only for an open-model endpoint without a key;
+#             otherwise the key is LLM_API_KEY in the Secret (llmApiKey in
+#             cluster-configs), mounted as a file
+#   pricing   US$ per million tokens, e.g. { input: 0.4, output: 1.6,
+#             cachedInput: 0.1 }, so budget.usdPerDay below can cap spend.
+#             Required, except for the Anthropic models Lenspack prices
+#             itself (claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5,
+#             and others listed in templates/_chat.tpl). For a free
+#             self-hosted open model, set { input: 0, output: 0 }.
+#
+# Set these under sdip-analytics.chat in the env file. Leave useApiKey and
+# pricing out of this file: the chart merges env values over these with
+# mergeOverwrite, which cannot override a value with false or empty.
+chat:
+  enabled: false
+  provider: openai
+  model: ""
+  baseUrl: ""
+
+# Who may use Lenspack (templates/_config.tpl adds the auth: to config below).
+#   password  the built-in admin only, with LENSPACK_ADMIN_PASSWORD; no public address.
+#   sdip      people signed in to SDIP, at https://<publicHost>: the SDIP UI's AI
+#             Analytics tab gets a one-minute ticket from sdip-backend and opens
+#             <publicHost>/api/v1/analytics/enter, which sdip-backend answers with a
+#             one-hour cookie for that host. For every other request nginx asks
+#             sdip-backend's /internal/analytics/auth, which checks the cookie and
+#             returns the SDIP user, their SDIP role codes and LENSPACK_PROXY_SECRET;
+#             nginx passes those on and Lenspack trusts nothing else. People with
+#             adminRoles get Lenspack's admin panel and may change the packs' boards;
+#             everyone signed in may read, chat and make boards of their own.
+#             sdip-backend needs SDIP_ANALYTICS_PUBLIC_URL (https://<publicHost>),
+#             SDIP_ANALYTICS_SESSION_KEY and SDIP_ANALYTICS_PROXY_SECRET (the same
+#             value as LENSPACK_PROXY_SECRET); see the sdip-backend block of the env file.
+signIn:
+  mode: password
+  publicHost: ""
+  # The SDIP UI's host: where people are sent when their Lenspack cookie has run out.
+  sdipHost: ""
+  adminRoles: [SDIP_PLATFORM_ADMIN]
+  # sdip-backend's Service (same namespace) and port.
+  backendService: sdip-backend
+  backendPort: 8080
+  ingressClassName: nginx
+  ingressAnnotations: {}
+
+# Lenspack server config, without auth: (signIn above). The chat's provider is
+# passed separately (LENSPACK_LLM_PROVIDERS, from chat above).
+config: |
+  sources:
+    registry: { url: env:TRINO_URL, timeoutMs: 60000, maxRows: 5000, cacheTtlMs: 600000 }
+  packs:
+    # The registry pack only: the beneficiary pack (silver.beneficiary_spine) was
+    # removed from SDIP (23 Dec 2026), superseding the earlier decision to keep it open.
+    # The unified beneficiary registry (ClickHouse ubi.citizen and ubi.link)
+    # with employees (SQL Server), pensions (Oracle), and MMMDSY and the old age,
+    # widow, disability and orphan pensions (Postgres), each read from its own database. Everyone sees the
+    # registry's people; a scheme's enrolment counts (links) and its
+    # department's own records only with that scheme in X-Forwarded-Schemes
+    # (signIn.mode sdip); Platform Admins see every scheme's counts. With
+    # signIn.mode password the admin has no schemes, so sees the registry's
+    # people only.
+    - pack: /app/sdip/registry.pack.yaml
+      source: registry
+      boards: /app/sdip/boards-registry
+      access:
+        # The same as SDIP Phase-2/lenspack/sdip/access.registry.yaml, which SDIP's tests check against the pack.
+        # hideFrom: fields the department's field policy keeps from this person (SDIP, by role in the owning
+        # department; Public and Internal only for other departments with a permit).
+        # DEPLOY ORDER: promote an sdip-analytics image that knows a scope's entity (SDIP PR #760)
+        # BEFORE this chart change. An older image ignores entity and then refuses the count of people too.
+        # maskFrom: fields this person sees masked (first and last characters only). aggregateFrom: fields kept to
+        # counts and groupings, never listed or downloaded record by record. Both from the same field policy, and on
+        # every rule: the first rule that matches decides, so one without them would show those fields in full.
+        # The entity names must match the image's registry pack (registry.pack.yaml v2).
+        # DEPLOY ORDER: an sdip-analytics image that knows maskFrom and aggregateFrom (SDIP PR #765) and has the widow,
+        # disability and orphan pension entities must be running first: an older one refuses these rules.
+        # Platform Admins: registry totals for every scheme; departments' own records still only for a scheme they hold.
+        - match: { role: SDIP_PLATFORM_ADMIN }
+          reason: your department's SDIP access does not include it.
+          hideFrom: hidden
+          maskFrom: masked
+          aggregateFrom: aggregate
+          entities:
+            employees: { attribute: { schemes: IHRMS } }
+            pensioners: { attribute: { schemes: PENSION } }
+            mmmdsy: { attribute: { schemes: MMMDSY } }
+            oap: { attribute: { schemes: OAP } }
+            widow_pension: { attribute: { schemes: WP } }
+            disability_pension: { attribute: { schemes: DP } }
+            orphan_pension: { attribute: { schemes: OP } }
+            # Who is in a scheme is a registry total too; for everyone below, each follows its department (the pack's follows).
+            ihrms_enrolments: { role: SDIP_PLATFORM_ADMIN }
+            pension_enrolments: { role: SDIP_PLATFORM_ADMIN }
+            mmmdsy_enrolments: { role: SDIP_PLATFORM_ADMIN }
+            oap_enrolments: { role: SDIP_PLATFORM_ADMIN }
+            widow_pension_enrolments: { role: SDIP_PLATFORM_ADMIN }
+            disability_pension_enrolments: { role: SDIP_PLATFORM_ADMIN }
+            orphan_pension_enrolments: { role: SDIP_PLATFORM_ADMIN }
+        # People whose departments hold a scheme: registry totals (links) for those schemes only, and their records.
+        - match: { attribute: schemes }
+          reason: your department's SDIP access does not include it.
+          hideFrom: hidden
+          maskFrom: masked
+          aggregateFrom: aggregate
+          scope:
+            - { entity: links, dimension: scheme, op: in, value: "{attribute:schemes}" }
+          entities:
+            employees: { attribute: { schemes: IHRMS } }
+            pensioners: { attribute: { schemes: PENSION } }
+            mmmdsy: { attribute: { schemes: MMMDSY } }
+            oap: { attribute: { schemes: OAP } }
+            widow_pension: { attribute: { schemes: WP } }
+            disability_pension: { attribute: { schemes: DP } }
+            orphan_pension: { attribute: { schemes: OP } }
+        # Everyone else signed in: the registry's people only.
+        - match: { role: "*" }
+          reason: your department's SDIP access does not include it.
+          hideFrom: hidden
+          maskFrom: masked
+          aggregateFrom: aggregate
+          entities:
+            employees: { attribute: { schemes: IHRMS } }
+            pensioners: { attribute: { schemes: PENSION } }
+            mmmdsy: { attribute: { schemes: MMMDSY } }
+            oap: { attribute: { schemes: OAP } }
+            widow_pension: { attribute: { schemes: WP } }
+            disability_pension: { attribute: { schemes: DP } }
+            orphan_pension: { attribute: { schemes: OP } }
+            links: { attribute: schemes }
+  store: { kind: duckdb, path: /data/boards.duckdb }
+  host: 0.0.0.0
+  state: /data/state
+  budget: { usdPerDay: 5 }
+  # CSV downloads, including the rows behind a KPI (its download button). No
+  # practical row limit: 10,000,000 is the most Lenspack allows in one file. The
+  # file streams, so the pod's memory limit does not apply to its size; an export
+  # still stops after 600 seconds (export.maxSeconds default), and says so.
+  export: { formats: [csv], maxRows: 10000000 }
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi

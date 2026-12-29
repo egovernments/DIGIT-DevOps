@@ -13,8 +13,9 @@ It sorts every PR into one of three outcomes:
 The bot posts **one comment** per PR (updated on every push) that lists each change and why it
 landed where it did, plus the resource change of every service it touches.
 
-> **Status: report-only.** Until DevOps switches a branch to `enforce`, the bot only comments and
-> labels; DevOps still merges. The rollout plan is at the end.
+> **Status:** enforced on **unified-dev** and **unified-qa** from Mon 21 Dec 2026: the bot merges ✅
+> PRs itself. **uat-saas**, **digit-lts** and **unified-sandbox** follow on Wed 23 Dec; until then the
+> bot only comments and labels there and DevOps merges. The rollout plan is at the end.
 
 ---
 
@@ -27,6 +28,7 @@ landed where it did, plus the resource change of every service it touches.
 | **Onboard your own service** | env file block + Kargo `services[]` entry + `egov-service-host` entry (unified-dev/qa, digit-lts); ApplicationSet `- name:` list entry (uat-saas, digit-lts, legacy appsets); `deployment.apps` entry + block + Kargo pipelines service (unified-sandbox) | Copy an existing service in the same file: use only chart-structure keys (`ingress`, `initContainers`, `image`, `resources`, …) that another service there already uses. Size ≤ 1Gi memory, 1 CPU, 1 replica. Ingress only `enabled` / `zuul` / `gateway`. |
 | **Resources** of an existing service | `replicas`, `memory_*`, `cpu_*`, `heap`, `resources:` | Per PR, per service, **× replicas**: memory ≤ **+512Mi**, CPU ≤ **+200m** (requests and limits). ≤ +1Gi / +400m over 7 days. Per pod ≤ 2Gi / 1 CPU (dev, qa, sandbox) or 4Gi / 2 CPU (uat-saas, digit-lts). |
 | **Turn a shared Secret on for your namespace** | `cluster-configs.secrets.<name>` in your env file: only `name` and `namespace` | The namespace is one this environment deploys to (an env file's namespace or an Argo CD app's destination; not a platform namespace); the name is the chart default; the values are already in the env's `-secrets.yaml`, in this PR or already merged on the branch; the namespace form (one value or a list) matches the chart default. Turning off a Secret nothing in the file reads is also self-service. Secret **values**, renames, other namespaces, or a Secret with no values → 👀 `secret-ref` / `cluster-configs`. |
+| **Product env vars and hosts** (3.0 product files `digit-3.0/*.yaml`) | a service's `extraEnv`; the file's own `cluster-configs.configmaps.egov-config` / `egov-service-host` `data` entries: add, change or **remove** | unified-dev, unified-qa. A `configMapKeyRef` must name a key this file's ConfigMap defines; a removed key must not be read by a service in the file; a host must be `http://<service>.<namespace>:<port>/` in a namespace this environment uses, not a platform one. Secret-like env vars and keys → 👀. |
 | **Probes** | `healthChecks`, `*Probe`, timings | — |
 | **Image tag / chart version** | only for services Kargo does **not** promote | not `latest` / `master` / `main` / `develop` |
 | **App config** of an existing service (env vars, flags) | unified-dev, unified-qa, digit-lts | not auth, exposure, secrets, data or privilege keys (list below) |
@@ -263,41 +265,36 @@ python3 .github/env-guard/backtest.py --branch unified-dev --prs prs.json --csv 
    on unified-dev and unified-qa) used a code owner's personal token under `pull_request`, which runs
    the PR's *own* copy of the workflow: anyone with write access could edit it in a PR and use the
    token. It also never ran (`branches: [unified-env-lts]`). Delete the secret and revoke the token.
-2. **uat-saas CODEOWNERS** has no path pattern, so it names no owners; fixed in the uat-saas PR.
-3. **digit-lts** does not require code-owner review: turn on *Require review from Code Owners*.
-4. Consider **Dismiss stale approvals** on all five branches, so a push after any approval needs a
-   new one.
+2. ~~uat-saas CODEOWNERS names no owners~~: fixed in #6368 (`* @egovernments/egov-devops` on all five branches).
+3. **digit-lts** does not require code-owner review, and no branch dismisses stale approvals:
+   `enforce-settings.sh` (below) turns both on, so a push after any approval needs a new one.
 
 ### Turn on enforce
 
-1. **GitHub App** `digit-env-guard` (org-owned, no webhook): repository permissions *Contents:
-   read & write*, *Pull requests: read & write*, *Metadata: read*. Install it on DIGIT-DevOps and
-   helm-charts. Add repository secrets `ENV_GUARD_APP_ID` and `ENV_GUARD_APP_PRIVATE_KEY` to both.
-2. **DIGIT-DevOps branches**: the App must be allowed to merge, exactly like `kargo-unified-dev`:
+1. **GitHub App** `digit-devops-workflows` (the existing DevOps workflows App) gets *Pull requests:
+   read & write* on top of its permissions; an org owner accepts the new permission on the
+   installation. It must be installed on DIGIT-DevOps and helm-charts. The workflows mint its token
+   from the org secrets `BUILD_APP_CLIENT_ID` / `BUILD_APP_PRIVATE_KEY`.
+   Note: that key is an org secret, so anyone who can run a workflow in a repo that reads it can mint
+   a token that merges past review on the env branches. Keep the secret scoped to the fewest repos.
+2. **Repository settings**, by a repo admin, with `.github/env-guard/enforce-settings.sh` (a dry run
+   unless `--apply`; safe to re-run). For each branch in `BRANCHES` it lets the App merge without a
+   human review and push past the restrictions (like `kargo-unified-dev`), dismisses stale
+   approvals, requires code-owner review, and requires the `env-guard` status through the
+   `env-guard required` ruleset (Kargo and repo admins bypass it). On helm-charts it allows
+   auto-merge, lets the App merge to master and adds `chart-guard` to the master ruleset.
    ```sh
-   export APP=digit-env-guard
-   for b in unified-dev unified-qa uat-saas digit-lts unified-sandbox; do
-     p=repos/egovernments/DIGIT-DevOps/branches/$b/protection
-     # who may skip the required review (keep the existing users/apps, add the App)
-     gh api $p/required_pull_request_reviews --jq '{
-         dismiss_stale_reviews, require_code_owner_reviews, required_approving_review_count,
-         bypass_pull_request_allowances: {
-           users: [.bypass_pull_request_allowances.users[]?.login],
-           teams: [.bypass_pull_request_allowances.teams[]?.slug],
-           apps:  ([.bypass_pull_request_allowances.apps[]?.slug] + [env.APP] | unique) } }' \
-       | gh api -X PATCH $p/required_pull_request_reviews --input -
-     # who may push/merge (only where push restrictions exist)
-     gh api $p/restrictions >/dev/null 2>&1 && gh api -X POST $p/restrictions/apps -f "apps[]=$APP"
-   done
-   gh api -X POST repos/egovernments/DIGIT-DevOps/rulesets --input .github/env-guard/rulesets/env-guard.json
+   # Mon 21 Dec
+   BRANCHES="unified-dev unified-qa" .github/env-guard/enforce-settings.sh            # read the plan
+   BRANCHES="unified-dev unified-qa" .github/env-guard/enforce-settings.sh --apply
+   # Wed 23 Dec
+   BRANCHES="uat-saas digit-lts unified-sandbox" HELM=no .github/env-guard/enforce-settings.sh --apply
    ```
-3. **helm-charts**: allow auto-merge, add the App to the master push restrictions, and add
-   `chart-guard` to the `master` ruleset's required status checks:
-   ```sh
-   gh api -X PATCH repos/egovernments/helm-charts -F allow_auto_merge=true
-   gh api -X POST repos/egovernments/helm-charts/branches/master/protection/restrictions/apps -f "apps[]=digit-env-guard"
-   # then in Settings → Rules → master → Require status checks: add `chart-guard`
-   ```
+   Open PRs get the required status at their next push or label change; until then DevOps merges
+   them as before (admins bypass the ruleset).
+3. Re-check the PRE-ENFORCE items: the Actions policies that allow `pull_request_target` for the
+   guard workflows are still there (Settings → Actions), and a `*-secrets.yaml` PR comment shows key
+   names only.
 4. Set `mode: enforce` for the branch in `policy.yaml` (env-guard) or `.github/chart-guard/policy.yaml`
    (chart-guard). It takes effect for the next PR event once merged.
 

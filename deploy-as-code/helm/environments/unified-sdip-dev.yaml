@@ -560,7 +560,7 @@ analyticsStackSecretRevision: 1
 ## (sdip-analytics.unified-dev.digit.org, the UI's AI Analytics tab).
 ## Trino requires a password and is read-only; the cluster does not enforce NetworkPolicy.
 ## Passwords: cluster-configs.secrets.sdip-analytics-stack above.
-## Memory limits total about 8.5 GiB (SQL Server 2 + Oracle 3 + Trino 2 + Lenspack 1 + Postgres 0.5).
+## Memory limits total about 12.5 GiB (SQL Server 2 + Oracle 3 + Trino 6 + Lenspack 1 + Postgres 0.5).
 
 sdip-clickhouse-setup:
   # The shared server's client image (backbone-services/clickhouse values).
@@ -631,6 +631,16 @@ sdip-trino:
   # sdip-analytics' own Trino account; both sdip-trino and sdip-analytics
   # read this one value. Its password is trinoAnalyticsPassword.
   analyticsUser: sdip-analytics
+  # OOMKilled at the chart's 2Gi on 2026-12-29. The image's JVM heap is 80% of
+  # the limit, so this gives about 4.8Gi of heap. The request equals the limit
+  # so that the scheduler reserves what the JVM can grow to.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 6Gi
+    limits:
+      cpu: "2"
+      memory: 6Gi
   # For the SDIP team's SQL clients (DBeaver/DataGrip/Trino CLI): sign in as
   # user sdip with trinoPassword. Read-only on every catalog (rules.json).
   # HTTP-01 certificate; the host resolves via the *.unified-dev wildcard.

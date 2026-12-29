@@ -82,7 +82,7 @@ service:
   type: ClusterIP
 
 # DevLake's config UI and API have no login of their own, so the whole host sits
-# behind the shared GitHub oauth2-proxy (egovernments teams, see unified-dev.yaml).
+# behind its own GitHub oauth2-proxy (devlake-oauth2-proxy.yaml).
 ingress:
   enabled: true
   className: nginx
@@ -91,24 +91,13 @@ ingress:
   tlsSecretName: devlake.unified-dev.digit.org-tls-certs
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
-    nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.backbone.svc.cluster.local:4180/oauth2/auth
+    nginx.ingress.kubernetes.io/auth-url: http://oauth2-proxy.tools.svc.cluster.local:4180/oauth2/auth
     nginx.ingress.kubernetes.io/auth-signin: https://$host/oauth2/start?rd=$escaped_request_uri
     nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
 
 # /oauth2 on this host, ungated, so the login redirect and callback can complete.
 extraResources:
-  - apiVersion: v1
-    kind: Service
-    metadata:
-      name: devlake-oauth2-proxy
-    spec:
-      type: ExternalName
-      externalName: oauth2-proxy.backbone.svc.cluster.local
-      ports:
-        - name: http
-          port: 4180
-          targetPort: 4180
   - apiVersion: networking.k8s.io/v1
     kind: Ingress
     metadata:
@@ -127,6 +116,6 @@ extraResources:
                 pathType: Prefix
                 backend:
                   service:
-                    name: devlake-oauth2-proxy
+                    name: oauth2-proxy
                     port:
                       number: 4180

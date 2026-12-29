@@ -51,3 +51,37 @@ spec:
         duration: 5s
         factor: 2
         maxDuration: 3m0s
+---
+## GitHub login gate for DevLake: the shared oauth2-proxy chart, own OAuth app.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: devlake-oauth2-proxy
+  namespace: argocd
+spec:
+  project: tools-project
+  source:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+    targetRevision: unified-dev
+    path: deploy-as-code/helm/charts/backbone-services/oauth2-proxy
+    helm:
+      releaseName: oauth2-proxy
+      valueFiles:
+        - ../../../environments/tools/devlake-oauth2-proxy.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: tools
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m0s

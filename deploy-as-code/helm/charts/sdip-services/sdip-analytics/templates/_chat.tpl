@@ -46,7 +46,7 @@ dict, or an empty dict when the chat is off. Fails the render on a bad setting.
 {{- if $useKey -}}{{- $_ := set $out "apiKeyFile" "/llm/api-key" -}}{{- end -}}
 {{- /* Lenspack prices only these Anthropic models itself (adapters/anthropic.ts,
        Lenspack b947585); every other model needs chat.pricing, or its calls are
-       unpriced and budget.usdPerDay cannot cap them. */ -}}
+       unpriced and chat.usdPerDay cannot cap them. */ -}}
 {{- $builtinPrices := list "claude-fable-5-1" "claude-opus-5-5" "claude-opus-5" "claude-sonnet-5-5" "claude-sonnet-5" "claude-sonnet-4-6" "claude-haiku-5-5" "claude-haiku-4-5" -}}
 {{- $pricing := $chat.pricing | default dict -}}
 {{- if $pricing -}}

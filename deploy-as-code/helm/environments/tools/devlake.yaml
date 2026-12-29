@@ -52,31 +52,12 @@ alpine:
   image:
     tag: "3.22"
 
+# Dashboards live in the shared Grafana (charts/monitoring/values/unified-dev/grafana.yaml),
+# in its own "DevLake" organization (id 2).
 grafana:
-  # Without an existing Secret the chart generates a new random password on every
-  # render, which Argo CD would keep re-applying.
-  admin:
-    existingSecret: devlake-grafana-admin
-    userKey: admin-user
-    passwordKey: admin-password
-  grafana.ini:
-    server:
-      domain: devlake.unified-dev.digit.org
-      root_url: https://devlake.unified-dev.digit.org/grafana
-      serve_from_subpath: "true"
-  # tools-project allows nothing cluster-scoped
-  rbac:
-    create: false
-  # fsGroup already sets ownership on the volume
-  initChownData:
-    enabled: false
-  persistence:
-    enabled: true
-    storageClassName: managed-csi
-    size: 4Gi
-  resources:
-    requests: {cpu: 50m, memory: 256Mi}
-    limits: {cpu: 500m, memory: 512Mi}
+  enabled: false
+  external:
+    url: https://unified-dev.digit.org/monitoring
 
 service:
   type: ClusterIP
@@ -119,3 +100,29 @@ extraResources:
                     name: oauth2-proxy
                     port:
                       number: 4180
+  # DevLake's Dashboards links (/grafana...) -> DevLake homepage in the shared Grafana. A
+  # fixed target, because only orgId=2 reliably selects the DevLake organization. Ungated:
+  # it only redirects, and Grafana has its own GitHub sign-in.
+  - apiVersion: networking.k8s.io/v1
+    kind: Ingress
+    metadata:
+      name: devlake-dashboards
+      annotations:
+        nginx.ingress.kubernetes.io/temporal-redirect: https://unified-dev.digit.org/monitoring/d/lCO8w-pVk/homepage?orgId=2
+    spec:
+      ingressClassName: nginx
+      tls:
+        - hosts:
+            - devlake.unified-dev.digit.org
+          secretName: devlake.unified-dev.digit.org-tls-certs
+      rules:
+        - host: devlake.unified-dev.digit.org
+          http:
+            paths:
+              - path: /grafana/   # Prefix also matches /grafana; differs from the chart's old path
+                pathType: Prefix
+                backend:
+                  service:
+                    name: devlake-ui
+                    port:
+                      number: 4000

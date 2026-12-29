@@ -1,0 +1,239 @@
+# CMS (Complaint Management / PGR) on the digit-lts AKS cluster, namespace cms,
+# host test-lts.digit.org.
+#
+# Read by:
+#   digit-lts-cluster-configs-cms  - this file + the cluster-configs chart values,
+#                                    renders the namespace, egov-config, egov-service-host
+#                                    and the Secrets
+#   cms-<service>                  - this file as the values override for the charts
+#                                    pulled from helm.digit.org/digit3/cms
+#
+# Never layered onto test-lts.yaml: egov-config here would replace egov's.
+# Kargo (config/projects/cms-lts.yaml) writes each service's image.tag + chart-version
+# below. Images: egovio/*, built from egovernments/Citizen-Complaint-Resolution-System;
+# seeded at that repo's develop head (develop-bd4d7a00).
+#
+# The published charts carry only platform-neutral defaults; everything environment
+# specific is set here.
+
+# ==========================================================================
+#  GLOBAL
+#  Namespace, mode and public domain
+# ==========================================================================
+
+global:
+  domain: test-lts.digit.org
+  setup: fullsetup
+  namespace: cms
+  containerRegistry: egovio
+  # dev: each service runs the image.tag pinned below, not the chart appVersion (v2.20).
+  # In dev mode a db-migration image without its own tag falls back to `latest`, which
+  # is not published for any CMS image: every dbMigration below pins its tag too.
+  mode: dev
+# ==========================================================================
+#  CLUSTER-CONFIGS
+#  Namespace, shared config, service-host maps and secrets
+# ==========================================================================
+cluster-configs:
+  # The cluster-wide RBAC, root ingress and egov db Service belong to
+  # digit-lts-cluster-configs; switch them off here. CMS uses postgres.egov cross-ns.
+  cluster-roles:
+    enabled: false
+  root-ingress: null
+  db: null
+  nginx-errors: null
+  namespaces:
+    create: true
+    values: [cms]
+  configmaps:
+    egov-config:
+      name: egov-config
+      namespace: [cms]
+      data:
+        # Shared postgres in egov (CMS has no DB of its own). Reached cross-namespace.
+        db-url: jdbc:postgresql://postgres.egov:5432/postgres
+        db-host: postgres.egov:5432
+        db-name: postgres
+        db-port: "5432"
+        flyway-locations: "filesystem:/flyway/sql"
+        db-pool-max-size: "5"
+        db-pool-min-idle: "1"
+        db-pool-connection-timeout-ms: "30000"
+        domain: test-lts.digit.org
+        egov-services-fqdn-name: https://test-lts.digit.org/
+        state-level-tenant-id: "pg"
+        egov-state-level-tenant-id: "pg"
+        kafka-brokers: release-name-kafka-controller-headless.backbone:9092
+        redis-host: redis.backbone
+        redis-port: "6379"
+        server-tomcat-max-connections: "500"
+        server-tomcat-threads-max: "200"
+        server-tomcat-max-threads: "10"
+        spring-datasource-tomcat-initialSize: "1"
+        spring-datasource-tomcat-max-active: "2"
+        spring-jpa-show-sql: "false"
+        timezone: "Asia/Kolkata"
+    # Platform service hosts the CMS charts read via configMapKeyRef. Fully qualified
+    # (.egov): the short names in egov's own map resolve only inside namespace egov.
+    egov-service-host:
+      name: egov-service-host
+      namespace: [cms]
+      data:
+        boundary-service: http://boundary-service.egov:8080/
+        digit-user-preferences-service: http://digit-user-preferences-service.cms:8080/
+        egov-accesscontrol: http://egov-accesscontrol.egov:8080/
+        egov-enc-service: http://egov-enc-service.egov:8080/
+        egov-filestore: http://egov-filestore.egov:8080/
+        egov-hrms: http://egov-hrms.egov:8080/
+        egov-idgen: http://egov-idgen.egov:8080/
+        egov-localization: http://egov-localization.egov:8080/
+        egov-location: http://egov-location.egov:8080/
+        egov-searcher: http://egov-searcher.egov:8080/
+        egov-url-shortening: http://egov-url-shortening.egov:8080/
+        egov-user: http://egov-user.egov:8080/
+        egov-user-chatbot: http://egov-user-chatbot.egov:8080/
+        egov-workflow-v2: http://egov-workflow-v2.egov:8080/
+        mdms-service-v2: http://mdms-v2.egov:8080/
+        zuul: http://zuul.egov:8080/
+    hcm-moz-impl: null
+  secrets:
+    # name + namespace only; sensitive keys live in cms-lts-secrets.yaml (SOPS).
+    # identity-secrets, chatbot, egov-location and novu-bridge-novu-api-key are created
+    # there via the generic list.
+    db:
+      name: db
+      namespace: [cms]
+    # Off: chart defaults that belong to egov, not CMS.
+    kc-db: null
+    kc-admin: null
+    egov-notification-sms: null
+    egov-notification-mail: null
+    wordpress: null
+    kafka-kraft: null
+    hmac-secret: null
+    minio: null
+# ==========================================================================
+#  CMS SERVICES
+#  Application charts (Kargo-promoted). chart-version pins the published chart;
+#  image.tag is the running build (global.mode: dev honours it). Java backends
+#  migrate via the dbMigration initContainer, pinned to the build.
+#
+#  gateway: true services sit behind kong via the cms kong-proxy ExternalName
+#  (gateway-sync namespaces include cms, see test-lts.yaml). route-auth mixed =
+#  dynamic-jwt + header-enrichment, no keycloak-rbac (CMS has no RBAC permissions
+#  registered), same as LPMS.
+#
+#  Flyway: common 3.5.0 no longer sets baseline/out-of-order/ignore-missing for the
+#  migration container (the CCRS common did); the shared postgres is not empty, so the
+#  charts that use the common migration env get them back via extraEnv.
+# ==========================================================================
+pgr-services:
+  chart-version: "3.0.3"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "develop-bd4d7a00"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "develop-bd4d7a00"
+  # CCRS deploys without the direct (gateway-bypassing) analytics Ingress.
+  publicAnalytics:
+    enabled: false
+digit-config-service:
+  chart-version: "3.0.3"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "develop-bd4d7a00"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "develop-bd4d7a00"
+      extraEnv: |
+        - name: FLYWAY_BASELINE_ON_MIGRATE
+          value: "true"
+        - name: FLYWAY_OUT_OF_ORDER
+          value: "true"
+        - name: FLYWAY_IGNORE_MIGRATION_PATTERNS
+          value: "*:missing"
+        - name: SCHEMA_NAME
+          value: "public"
+digit-user-preferences-service:
+  chart-version: "3.0.3"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "develop-bd4d7a00"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "develop-bd4d7a00"
+novu-bridge:
+  chart-version: "3.0.3"
+  image:
+    tag: "develop-bd4d7a00"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "develop-bd4d7a00"
+      extraEnv: |
+        - name: FLYWAY_BASELINE_ON_MIGRATE
+          value: "true"
+        - name: FLYWAY_OUT_OF_ORDER
+          value: "true"
+        - name: FLYWAY_IGNORE_MIGRATION_PATTERNS
+          value: "*:missing"
+        - name: SCHEMA_NAME
+          value: "public"
+xstate-chatbot:
+  chart-version: "3.0.3"
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: mixed
+  image:
+    tag: "develop-bd4d7a00"
+  initContainers:
+    dbMigration:
+      image:
+        tag: "develop-bd4d7a00"
+      extraEnv: |
+        - name: FLYWAY_BASELINE_ON_MIGRATE
+          value: "true"
+        - name: FLYWAY_OUT_OF_ORDER
+          value: "true"
+        - name: FLYWAY_IGNORE_MIGRATION_PATTERNS
+          value: "*:missing"
+        - name: SCHEMA_NAME
+          value: "public"
+  # /xstate-chatbot/health answers 503 with the default in-memory repo provider, so the
+  # probes would restart the pod forever. CCRS runs it with probes off.
+  healthChecks:
+    enabled: false
+identity-bff:
+  chart-version: "3.0.3"
+  image:
+    tag: "develop-bd4d7a00"
+  identity:
+    # digit-lts runs one shared Keycloak in namespace keycloak, served at /keycloak.
+    keycloak:
+      service: keycloak
+      namespace: keycloak
+      httpPort: 8080
+  # Keys: see cluster-configs.secrets.generic identity-secrets in cms-lts-secrets.yaml.
+  secret:
+    existingSecret: identity-secrets
+  config:
+    # identity-bootstrap (and CCRS cms-saas) create IDENTITY_ADMIN; the chart default is ADMIN.
+    DIGIT_ADMIN_USERNAME: IDENTITY_ADMIN
+digit-ui:
+  chart-version: "3.0.3"
+  image:
+    tag: "develop-bd4d7a00"
+configurator:
+  chart-version: "3.0.3"
+  image:
+    tag: "develop-bd4d7a00"

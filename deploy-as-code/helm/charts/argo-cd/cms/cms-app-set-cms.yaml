@@ -1,0 +1,91 @@
+## CMS services (namespace cms), one Application cms-<name> each. Their ConfigMaps
+## and Secrets come from Application digit-lts-cluster-configs-cms.
+##
+## Argo CD deploys; Kargo (config/projects/cms-lts.yaml) discovers builds and writes
+## each service's image.tag + chart-version into the SINGLE env file
+## environments/cms-lts.yaml by git-push. One env file per environment.
+##
+## Charts come from https://helm.digit.org/digit3/cms and read plain ROOT values
+## (.Values.image.tag, .Values.global). A git files generator reads cms-lts.yaml, and
+## templatePatch hands each service `global` plus its own section as the root values
+## (the "root" layout). chart-version pins the published chart; image.tag is the running
+## build (global.mode: dev honours it).
+##
+## identity-bootstrap is deliberately not listed: it is a Job chart that creates the
+## Keycloak database and accounts, which on digit-lts belong to the shared Keycloak in
+## namespace keycloak, not to this module.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: digit-lts-cms-appset-cms
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - matrix:
+        generators:
+          - list:
+              elements:
+                - name: pgr-services
+                - name: identity-bff
+                - name: digit-config-service
+                - name: digit-user-preferences-service
+                - name: novu-bridge
+                - name: xstate-chatbot
+                - name: digit-ui
+                - name: configurator
+          - git:
+              repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+              revision: digit-lts
+              files:
+                - path: deploy-as-code/helm/environments/cms-lts.yaml
+              requeueAfterSeconds: 60
+
+  template:
+    metadata:
+      name: 'cms-{{ .name }}'
+
+    spec:
+      project: cms-project
+
+      source:
+        repoURL: https://helm.digit.org/digit3/cms
+        chart: '{{ .name }}'
+        targetRevision: '{{ index . .name "chart-version" }}'
+        helm:
+          releaseName: '{{ .name }}'
+
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: 'cms'
+
+      syncPolicy:
+        automated:
+          prune: false
+          selfHeal: true
+        syncOptions:
+          - ApplyOutOfSyncOnly=true
+          - ServerSideApply=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 5s
+            factor: 2
+            maxDuration: 3m0s
+
+      ignoreDifferences:
+        - group: apps
+          kind: Deployment
+          jsonPointers:
+            - /spec/replicas
+
+  # Values as an object: `global` plus this service's section (minus chart-version) as
+  # the chart's ROOT values. toJson keeps every value a literal.
+  templatePatch: |
+    {{- $v := omit (index . .name) "chart-version" -}}
+    {{- $_ := set $v "global" .global -}}
+    spec:
+      source:
+        helm:
+          valuesObject: {{ toJson $v }}

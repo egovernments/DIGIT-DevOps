@@ -1,0 +1,43 @@
+## DHIS2 (empty instance) on unified-dev: https://dhis2.unified-dev.digit.org
+##
+## Not in backbone-app-set-backbone.yaml on purpose: that appset feeds every chart
+## the whole unified-dev.yaml and no secrets file, but this chart reads top-level
+## keys (image, ingress, global, ...) and takes its PostgreSQL password only from
+## values. So it gets its own values file plus a SOPS file.
+##
+## Chart: DHIS2 SRE dhis2 1.5.0, vendored (see the chart's VENDORED.md).
+## Needs the CloudNativePG operator (cloudnative-pg-operator-application.yaml).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: dhis2
+  namespace: argocd
+spec:
+  project: backbone-project
+  source:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+    targetRevision: unified-dev
+    path: deploy-as-code/helm/charts/backbone-services/dhis2
+    helm:
+      releaseName: dhis2
+      valueFiles:
+        - values.yaml
+        - ../../../environments/unified-dhis2-dev.yaml
+        - secrets://../../../environments/unified-dhis2-dev-secrets.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: dhis2
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m0s

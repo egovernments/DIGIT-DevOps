@@ -1,0 +1,85 @@
+# Common Labels
+labels:
+  app: "campaign-data-connector"
+  group: "health"
+
+namespace: health
+
+# Ingress Configs
+# The API has no login of its own, so it is reachable only inside the cluster
+ingress:
+  enabled: false
+  zuul: false
+  context: "campaign-data-connector"
+
+# Init Containers Configs
+initContainers:
+  dbMigration:
+    enabled: true
+    schemaTable: "campaign_data_connector_schema"
+    image:
+      repository: "campaign-data-connector-db"
+  gitSync:
+    enabled: true
+    repo: "git@github.com:egovernments/configs"
+    branch: "master"
+
+# Container Configs
+image:
+  repository: "campaign-data-connector"
+replicas: "1"
+healthChecks:
+  enabled: true
+  livenessProbePath: "/campaign-data-connector/health"
+  readinessProbePath: "/campaign-data-connector/health"
+appType: "java-spring"
+central-instance-name: health
+central-instance-build: true
+central-instance-enabled: false
+heap: "-Xmx384m -Xms128m -XX:+ExitOnOutOfMemoryError"
+memory_requests: "384Mi"
+memory_limits: "768Mi"
+cpu_limits: "1000m"
+
+config-dir: "/work-dir/configs/health/campaign-data-connector"
+clickhouse-url: "http://clickhouse-clickstack-clickhouse-clickhouse-headless.clickhouse:8123"
+clickhouse-database: "analytics"
+
+# One entry per target.credentials used in the config repo. DEMO_DHIS2 gives the pod DEMO_DHIS2_URL, _USERNAME, _PASSWORD and
+# _TOKEN from the keys demo-dhis2-url, -username, -password and -token of the secret. A key that isn't there is left out
+target-credentials: []
+
+# Additional Container Envs
+env: |
+  - name: SERVER_PORT
+    value: "8080"
+  - name: JAVA_OPTS
+    value: {{ index .Values "heap" | quote }}
+  - name: CONFIG_DIR
+    value: {{ index .Values "config-dir" | quote }}
+  - name: CLICKHOUSE_URL
+    value: {{ index .Values "clickhouse-url" | quote }}
+  - name: CLICKHOUSE_DATABASE
+    value: {{ index .Values "clickhouse-database" | quote }}
+  - name: CLICKHOUSE_USERNAME
+    valueFrom:
+      secretKeyRef:
+        name: campaign-data-connector
+        key: clickhouse-username
+        optional: true
+  - name: CLICKHOUSE_PASSWORD
+    valueFrom:
+      secretKeyRef:
+        name: campaign-data-connector
+        key: clickhouse-password
+        optional: true
+  {{- range $target := index .Values "target-credentials" }}
+  {{- range $part := list "url" "username" "password" "token" }}
+  - name: {{ printf "%s_%s" $target (upper $part) }}
+    valueFrom:
+      secretKeyRef:
+        name: campaign-data-connector
+        key: {{ printf "%s-%s" ($target | lower | replace "_" "-") $part }}
+        optional: true
+  {{- end }}
+  {{- end }}

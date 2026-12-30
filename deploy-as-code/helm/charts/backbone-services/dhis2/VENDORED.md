@@ -16,6 +16,10 @@ including its packaged `minio` and `doris` subcharts (both disabled here).
    password recovery, OIDC redirects and links in emails. Same fix as
    health-campaign-devops (`fix(dhis2): server.base.url without trailing slash`).
 
+2. The subcharts' `README.md` files (`charts/minio`, `charts/minio/charts/common`,
+   `charts/doris`) are removed: documentation only, and minio's contains an example
+   `BEGIN RSA PRIVATE KEY` block that the repo's secret scanner (env-guard) blocks.
+
 Nothing else differs from upstream: values for this environment live in
 `environments/unified-dhis2-dev.yaml` (+ `-secrets.yaml`).
 

@@ -1814,6 +1814,84 @@ temporal:
     # On AKS Elasticsearch runs in the backbone namespace; this matches
     # egov-config.es-host in the temporal namespace on this cluster.
     host: elasticsearch-master.backbone
+# Overrides for the dhis2 chart (charts/backbone-services/dhis2, Argo app `dhis2`).
+# The block is passed to the vendored DHIS2 SRE chart in its charts/dhis2,
+# whose values.yaml holds the defaults. PostgreSQL password: the `dhis2:` block of
+# unified-dev-secrets.yaml (SOPS).
+#
+# Empty DHIS2 2.42 at https://dhis2.unified-dev.digit.org (namespace dhis2): the first
+# start creates the schema in an empty database and the default admin account
+# admin / district. Change that password right after the first start.
+dhis2:
+  # Database: dhis2 on the shared postgresql-18 (backbone-3-0), role dhis. Role and
+  # database (with PostGIS) are created by CNPG from environments/digit-3.0/core-3.0.yaml.
+  # The chart's helpers read global.postgresql.auth first; password in unified-dev-secrets.yaml
+  # (the same value as postgresql-18-dhis2 in core-3.0-secrets.yaml).
+  global:
+    postgresql:
+      auth:
+        username: dhis
+        database: dhis2
+        # password: unified-dev-secrets.yaml
+  postgresql:
+    enabled: false
+  database:
+    hostname: postgresql-18-rw.backbone-3-0
+    username: dhis
+    database: dhis2
+  # postgresql-18 allows 300 connections and ~200 are in use by DIGIT 3.0; DHIS2's
+  # default pool (80) would crowd it, so cap it.
+  customConfigSnippet: |
+    connection.pool.max_size = 20
+  minio:
+    enabled: false
+  dorisCluster:
+    enabled: false
+  # File resources (uploads, app bundles) on a ReadWriteOnce disk.
+  storage:
+    type: filesystem
+    className: managed-csi
+    volumeSize: 8Gi
+  image:
+    repository: dhis2/core
+    tag: "2.42"
+  replicaCount: 1
+  # The ReadWriteOnce disk can't attach to a second pod on another node, so
+  # RollingUpdate deadlocks on FailedAttachVolume (same as hcm-demo-v2).
+  strategy:
+    type: Recreate
+  # First start runs the Flyway migrations on an empty database, far longer than
+  # the chart's 130s default. 180 x 5s = 15 min.
+  startupProbe:
+    failureThreshold: 180
+    periodSeconds: 5
+  # hcm-demo-v2 runs at about 1.1Gi. mainpool memory is mostly reserved, so the
+  # request stays small.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "1"
+      memory: 2Gi
+  ingress:
+    enabled: true
+    className: nginx
+    hostname: dhis2.unified-dev.digit.org
+    path: /
+    certIssuer: letsencrypt-prod
+    annotations:
+      # File-resource and app uploads exceed nginx's 1m default.
+      nginx.ingress.kubernetes.io/proxy-body-size: "50m"
+  # Helper jobs (install apps, analytics, enable demo users) stay off.
+  jobs:
+    installApps:
+      enabled: false
+    generateAnalytics:
+      enabled: false
+    enableUsers:
+      enabled: false
+
 # Overrides for the posthog chart (charts/backbone-services/posthog). The block
 # is passed to the vendored community chart in its charts/posthog, whose
 # values.yaml holds the defaults.

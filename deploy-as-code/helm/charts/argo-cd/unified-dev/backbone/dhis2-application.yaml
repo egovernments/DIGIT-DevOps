@@ -1,0 +1,44 @@
+## DHIS2 (empty instance) on unified-dev: https://dhis2.unified-dev.digit.org
+##
+## Values: the `dhis2:` blocks of unified-dev.yaml and unified-dev-secrets.yaml (SOPS,
+## PostgreSQL password). Not in backbone-app-set-backbone.yaml only because that
+## appset loads no secrets file, and the chart takes its database password from values.
+##
+## Chart: wrapper around the vendored DHIS2 SRE chart 1.5.0 (see the chart's VENDORED.md).
+## Database: dhis2 on the shared postgresql-18 (backbone-3-0); its role and database
+## are defined in environments/digit-3.0/core-3.0.yaml. Until they exist the pod
+## restarts on connection errors, then starts on its own.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: dhis2
+  namespace: argocd
+spec:
+  project: backbone-project
+  source:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+    targetRevision: unified-dev
+    path: deploy-as-code/helm/charts/backbone-services/dhis2
+    helm:
+      releaseName: dhis2
+      valueFiles:
+        - values.yaml
+        - ../../../environments/unified-dev.yaml
+        - secrets://../../../environments/unified-dev-secrets.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: dhis2
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ApplyOutOfSyncOnly=true
+      - ServerSideApply=true
+    retry:
+      limit: 10
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m0s

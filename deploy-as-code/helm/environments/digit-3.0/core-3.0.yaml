@@ -129,6 +129,13 @@ cluster-configs:
       name: postgresql-18-studio-analytics-db
       type: kubernetes.io/basic-auth
       namespace: [backbone-3-0]
+    # Login of DHIS2 (namespace dhis2, database dhis2); CNPG sets role dhis's password from
+    # this Secret. Value in core-3.0-secrets.yaml; the same password as the `dhis2:` block
+    # of unified-dev-secrets.yaml, which the DHIS2 pod uses.
+    postgresql-18-dhis2:
+      name: postgresql-18-dhis2-db
+      type: kubernetes.io/basic-auth
+      namespace: [backbone-3-0]
     # KRaft cluster id; value in core-3.0-secrets.yaml.
     kafka-kraft-cluster-id:
       name: kafka-kraft-cluster-id
@@ -752,6 +759,12 @@ postgresql-18: # In-cluster Postgres 18
       login: true
       passwordSecret:
         name: postgresql-18-studio-analytics-db
+    # DHIS2's login (charts/backbone-services/dhis2, Argo app dhis2): owns database dhis2 below.
+    - name: dhis
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgresql-18-dhis2-db
     initdb:
       # owner MUST equal the username in postgresql-18-db; initdb runs ONCE.
       database: coredb
@@ -777,6 +790,13 @@ postgresql-18: # In-cluster Postgres 18
   databases:
   - name: coredb
     owner: coredev
+    extensions:
+    - name: postgis
+      version: "3.7.0"
+  # DHIS2's database. PostGIS must be created by a superuser, so CNPG creates it here;
+  # pg_trgm and btree_gin are created by DHIS2's own migrations (trusted extensions).
+  - name: dhis2
+    owner: dhis
     extensions:
     - name: postgis
       version: "3.7.0"

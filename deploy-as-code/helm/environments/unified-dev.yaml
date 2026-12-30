@@ -1819,33 +1819,30 @@ temporal:
 # whose values.yaml holds the defaults. PostgreSQL password: the `dhis2:` block of
 # unified-dev-secrets.yaml (SOPS).
 #
-# Empty DHIS2 2.42 at https://dhis2.unified-dev.digit.org (namespace dhis2): no seed
-# database, so the first start creates the schema and the default admin account
+# Empty DHIS2 2.42 at https://dhis2.unified-dev.digit.org (namespace dhis2): the first
+# start creates the schema in an empty database and the default admin account
 # admin / district. Change that password right after the first start.
 dhis2:
+  # Database: dhis2 on the shared postgresql-18 (backbone-3-0), role dhis. Role and
+  # database (with PostGIS) are created by CNPG from environments/digit-3.0/core-3.0.yaml.
+  # The chart's helpers read global.postgresql.auth first; password in unified-dev-secrets.yaml
+  # (the same value as postgresql-18-dhis2 in core-3.0-secrets.yaml).
   global:
     postgresql:
       auth:
         username: dhis
         database: dhis2
         # password: unified-dev-secrets.yaml
-  # PostGIS cluster created by the CloudNativePG operator already in cnpg-system.
-  # No PodDisruptionBudget is created for a single instance, so the nightly
-  # mainpool drain is not blocked (same as postgresql-18).
   postgresql:
-    enabled: true
-    instances: 1
-    storageSize: 20Gi
-    storageClass: managed-csi
-    seed:
-      enabled: false
-    resources:
-      requests:
-        cpu: 250m
-        memory: 512Mi
-      limits:
-        cpu: "1"
-        memory: 2Gi
+    enabled: false
+  database:
+    hostname: postgresql-18-rw.backbone-3-0
+    username: dhis
+    database: dhis2
+  # postgresql-18 allows 300 connections and ~200 are in use by DIGIT 3.0; DHIS2's
+  # default pool (80) would crowd it, so cap it.
+  customConfigSnippet: |
+    connection.pool.max_size = 20
   minio:
     enabled: false
   dorisCluster:

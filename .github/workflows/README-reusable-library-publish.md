@@ -58,7 +58,7 @@ and the commit it came from.
 | `allow_version_jump` | `false` | See above |
 | `settings_path` | `<library_path>/settings.xml`, else generated | Maven settings. A generated file has one `<server>` per `distributionManagement` id, with `${nexus.user}`/`${nexus.password}`. |
 | `java_version` / `java_distribution` | `17` / `temurin` | JDK |
-| `runs_on` | `ubuntu-latest` | Runner |
+| `runs_on` | `ubuntu-latest` | Runner. Maven is installed if the runner has none. |
 
 Secrets: `NEXUS_USERNAME` and `NEXUS_PASSWORD`, which are passed to Maven as
 `-Dnexus.user` and `-Dnexus.password`.

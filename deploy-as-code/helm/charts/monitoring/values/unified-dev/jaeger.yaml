@@ -1,39 +1,124 @@
-# jaeger — unified-dev (Azure AKS) overlay
+# jaeger — unified-dev values (Kubernetes: AWS EKS or Azure AKS)
 #
-# IMPORTANT: written against chart 4.4.7, the version pinned in
-# monitoring-applications.yaml. That chart is Jaeger **v2** (appVersion 2.14.1)
-# and its values schema is unrelated to values/jaeger.yaml, which was written
-# for chart 0.35.0 (Jaeger v1). In 4.4.7 there are no agent / collector / query
-# components — it renders a single Deployment — and storage.elasticsearch
-# accepts only `tls` and `url`.
+# Chart 4.4.7, the version pinned in monitoring-applications.yaml: Jaeger **v2**
+# (appVersion 2.14.1), one Deployment that receives, stores and serves traces.
+# This is the only values file of the monitoring-jaeger Application. The shared
+# values/jaeger.yaml is for chart 0.35.0 (Jaeger v1); 4.4.7 ignores its keys,
+# so the Application no longer reads it. The helmfile still uses it for other
+# environments.
 #
-# Consequence: almost everything in the base values/jaeger.yaml is silently
-# IGNORED by this chart (Helm does not error on unknown keys), including
-# agent/collector/query settings, storage.elasticsearch.host/port/user and
-# collector.samplingConfig. Do not assume those are in effect.
+# Decisions (they were open in the earlier header of this file):
+#   1. Jaeger on: yes. Argo CD deploys monitoring on unified-dev, not
+#      monitoring-helmfile.yaml, so `installed: false` there has no effect here.
+#      The helmfile is shared with unified-qa and stays as it is.
+#   2. Keep chart 4.4.7 (Jaeger v2; v1 is end of life) and stop reading
+#      values/jaeger.yaml. Everything this Application uses is in this file.
 #
-# Two open decisions, called out because neither is fixable here:
-#   1. monitoring-helmfile.yaml has this release `installed: false` (namespace
-#      es-cluster). Jaeger was deliberately off in this environment — confirm
-#      it is wanted before syncing.
-#   2. Either keep 4.4.7 and retire values/jaeger.yaml (it no longer applies),
-#      or pin the Application back to a 0.x chart that matches those values.
-#      Mixing the two gives a Jaeger that starts with defaults and looks fine.
+# Why `userconfig` is required: without it, the container starts with
+# Jaeger's built-in all-in-one config. That config keeps traces in MEMORY
+# (100,000 traces, lost at each restart). `storage.elasticsearch` below does
+# not change it: in 4.4.7 it configures only the maintenance jobs.
+#
+# Senders (see `common.extraEnv.jaeger` in environments/unified-dev.yaml):
+#   - Services on tracer 2.1.x and older (jaeger-client 0.31): Thrift compact
+#     over UDP to jaeger.monitoring:6831 -> the `jaeger` receiver below.
+#   - Services on tracer 2.9 (OpenTelemetry Spring Boot starter): OTLP to the
+#     OpenTelemetry collector, which exports to jaeger:4317 -> `otlp` below.
 
+userconfig:
+  service:
+    extensions: [jaeger_storage, jaeger_query, healthcheckv2]
+    pipelines:
+      traces:
+        receivers: [otlp, jaeger]
+        processors: [batch]
+        exporters: [jaeger_storage_exporter]
+    telemetry:
+      resource:
+        service.name: jaeger
+      metrics:
+        level: detailed
+        readers:
+          - pull:
+              exporter:
+                prometheus:
+                  host: 0.0.0.0
+                  port: 8888
+
+  extensions:
+    # The chart's liveness and readiness probes call /status on 13133.
+    healthcheckv2:
+      use_v2: true
+      http:
+        endpoint: 0.0.0.0:13133
+
+    # Query API and UI on 16686, base path "/". No ingress (see below), so
+    # in-cluster readers use http://jaeger.monitoring:16686.
+    jaeger_query:
+      storage:
+        traces: es_main
+
+    jaeger_storage:
+      backends:
+        es_main:
+          elasticsearch:
+            # Internal cluster ES 8 (xpack security on). Cross-namespace, so
+            # the .backbone suffix is required.
+            server_urls:
+              - http://elasticsearch-master.backbone:9200
+            # Read from the environment of the container at start
+            # (jaeger.extraEnv below), so no password is in git.
+            auth:
+              basic:
+                username: ${env:ES_USERNAME}
+                password: ${env:ES_PASSWORD}
+            # Daily indices jaeger-span-YYYY-MM-DD etc. One primary shard per
+            # index: the volume of a dev environment does not need more.
+            indices:
+              spans:
+                shards: 1
+                replicas: 1
+              services:
+                shards: 1
+                replicas: 1
+              dependencies:
+                shards: 1
+                replicas: 1
+              sampling:
+                shards: 1
+                replicas: 1
+
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+    # The agent protocol of the old jaeger-client (emitBatch, Thrift compact).
+    # The chart's Service already publishes 6831/UDP (jg-compact-trft).
+    jaeger:
+      protocols:
+        thrift_compact:
+          endpoint: 0.0.0.0:6831
+
+  processors:
+    batch: {}
+
+  exporters:
+    jaeger_storage_exporter:
+      trace_storage: es_main
+
+# Used only by the chart's maintenance jobs (all off). Kept for reference.
 storage:
   type: elasticsearch
   elasticsearch:
-    # Internal cluster ES. Cross-namespace, so the .backbone suffix is required.
-    # Verified reachable from the monitoring namespace (HTTP 401 = up, auth on).
     url: http://elasticsearch-master.backbone:9200
 
 jaeger:
   extraEnv:
-    # ES has xpack.security.enabled=true, and this chart exposes no user/password
-    # fields — so credentials are injected as environment variables instead of
-    # being embedded in the URL, which would put the password in git.
-    # elasticsearch-master-credentials is rendered into the monitoring namespace
-    # by cluster-configs (cluster-configs.secrets.elasticsearch-master-creds).
+    # elasticsearch-master-credentials is rendered into the monitoring
+    # namespace by cluster-configs (cluster-configs.secrets.elasticsearch-master-creds).
     - name: ES_USERNAME
       value: elastic
     - name: ES_PASSWORD
@@ -41,7 +126,73 @@ jaeger:
         secretKeyRef:
           name: elasticsearch-master-credentials
           key: password
+  # The Jaeger container (chart 4.4.7: jaeger.resources). Services sample 10%
+  # of traces (common.extraEnv.jaeger in environments/unified-dev.yaml).
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  # OFF. In 4.4.7 the ingress sends path "/" of every host to the UI, so on
+  # unified-dev.digit.org it would take the site root, with no login in front
+  # of the trace data. Open the UI with:
+  #   kubectl -n monitoring port-forward svc/jaeger 16686
   ingress:
-    enabled: true
-    hosts:
-      - unified-dev.digit.org
+    enabled: false
+
+# Retention: delete Jaeger's daily indices older than 7 days, every night.
+# Not the chart's esIndexCleaner: it puts ES_PASSWORD in the manifest as a plain
+# value from storage.elasticsearch.password, and Server-Side Apply refuses a
+# second ES_PASSWORD from a Secret. This CronJob runs the same image (same
+# version as Jaeger) and reads the password from the Secret.
+extraObjects:
+  - apiVersion: batch/v1
+    kind: CronJob
+    metadata:
+      name: jaeger-es-index-cleaner
+      labels:
+        app.kubernetes.io/name: jaeger
+        app.kubernetes.io/instance: jaeger
+        app.kubernetes.io/component: es-index-cleaner
+    spec:
+      schedule: "55 23 * * *"
+      concurrencyPolicy: Forbid
+      successfulJobsHistoryLimit: 3
+      failedJobsHistoryLimit: 3
+      jobTemplate:
+        spec:
+          backoffLimit: 2
+          template:
+            metadata:
+              labels:
+                app.kubernetes.io/name: jaeger
+                app.kubernetes.io/instance: jaeger
+                app.kubernetes.io/component: es-index-cleaner
+            spec:
+              restartPolicy: OnFailure
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 10001
+              containers:
+                - name: es-index-cleaner
+                  image: jaegertracing/jaeger-es-index-cleaner:2.14.1
+                  args:
+                    - "7"
+                    - http://elasticsearch-master.backbone:9200
+                  env:
+                    - name: ES_USERNAME
+                      value: elastic
+                    - name: ES_PASSWORD
+                      valueFrom:
+                        secretKeyRef:
+                          name: elasticsearch-master-credentials
+                          key: password
+                  resources:
+                    requests:
+                      cpu: 10m
+                      memory: 32Mi
+                    limits:
+                      cpu: 200m
+                      memory: 128Mi

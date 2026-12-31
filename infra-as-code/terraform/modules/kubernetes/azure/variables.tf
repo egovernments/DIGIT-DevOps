@@ -23,3 +23,9 @@ variable "main_vnet_subnet_id" {}
 variable "runners_vm_size" {}
 variable "runners_max_count" {}
 variable "runners_os_disk_size_gb" {}
+
+variable "network_policy" {
+  description = "Network policy engine of the AKS cluster: calico, azure, cilium or null (none). Changing it from null replaces the cluster in Terraform: install the engine with `az aks update --network-policy` first."
+  type        = string
+  default     = null
+}

@@ -125,6 +125,25 @@ module "kubernetes" {
   os_disk_size_gb    = var.os_disk_size_gb
   kubernetes_version = var.kubernetes_version
 
+  # Calico enforces Kubernetes NetworkPolicies. Without an engine, a NetworkPolicy
+  # has no effect. Sherlog (monitoring-sherlog) needs it: its NetworkPolicy keeps
+  # the agent away from Loki, Prometheus and Jaeger, so all data goes through the
+  # redacting proxy.
+  #
+  # WARNING, read before you apply:
+  # - Install Calico OUT-OF-BAND FIRST, the same way as OIDC above:
+  #     az aks update -g unified-dev-rg -n <cluster> --network-policy calico
+  #   This reimages all node pools at the same time (like a version upgrade).
+  #   Only then apply this line. From no policy, azurerm REPLACES the cluster
+  #   to set network_policy: `terraform plan` must show an in-place update or no
+  #   change for the cluster, never "must be replaced".
+  # - When Calico starts, the cluster also enforces the NetworkPolicies that exist
+  #   today. Find them with `kubectl get networkpolicy -A` before the update, and
+  #   test those workloads after it.
+  # - Do not remove this line later: from calico to null also replaces the
+  #   cluster. Upgrading calico -> cilium is in place (azurerm and az aks update).
+  network_policy = "calico"
+
   # Always-on System pool (default_node_pool), tainted CriticalAddonsOnly. Also
   # hosts the 24/7 CI/CD control plane: Kargo, ingress-nginx, ARC controller/listeners.
   system_vm_size   = var.system_vm_size

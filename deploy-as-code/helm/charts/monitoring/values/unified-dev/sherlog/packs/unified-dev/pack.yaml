@@ -1,0 +1,33 @@
+# Sherlog pack for unified-dev (Kubernetes: AWS EKS or Azure AKS). Tells Sherlog where to find the service name and the error lines.
+# After a change: render again (see ../../values.yaml, "Render").
+name: unified-dev
+description: DIGIT services on the unified-dev Kubernetes cluster. Logs in Loki 2.9.3 through promtail (loki-stack 2.10.1).
+
+labels:
+  # promtail sets `app` from the pod label app.kubernetes.io/name, else `app`. DIGIT charts (common library) set
+  # app=<service name>, for example egov-user.
+  loki_service: app
+  # Prometheus: the scrape job (blackbox-exporter, redis-exporter, ...).
+  prometheus_service: job
+
+# What each service depends on. Postgres is a managed PostgreSQL (Amazon RDS on EKS, Azure Database for PostgreSQL
+# on AKS; no exporter), Kafka is kafka-kraft in the backbone namespace (metrics off), Redis and Elasticsearch are in
+# backbone. The pre-checks say "unavailable"
+# for a dependency without metrics; the list still tells the agent where to look.
+topology:
+  "*": [postgres, kafka]
+  egov-indexer: [kafka, elasticsearch]
+  inbox: [elasticsearch, egov-indexer, egov-user, egov-workflow-v2]
+  egov-persister: [postgres, kafka]
+  egov-user: [postgres, redis, egov-enc-service, egov-otp]
+  egov-workflow-v2: [postgres, kafka, egov-user]
+
+# Loki 2.9 has no detected_level. DIGIT services on unified-dev log in plain text (no `production` Spring profile):
+#   2026-12-11 10:00:00.000+0000 ERROR [...]
+# The second pattern also catches the JSON format of the `production` profile.
+error_filter: '|~ " ERROR |\"level\":\"ERROR\""'
+
+# No repository access for the agent.
+repository:
+  url: ""
+  ref: master

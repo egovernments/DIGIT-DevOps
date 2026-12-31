@@ -1,0 +1,80 @@
+# crest-3-0 Kargo pipeline: CREST (portable work records, payments and credentials) on
+# unified-dev, the same two services as digit-lts (config/projects/crest-lts.yaml on that
+# branch): crest (API) and crest-ui. Charts from helm.digit.org/digit3/crest.
+#
+# Routed like the other DIGIT 3.0 products, on the platform host digit-3.unified-dev.digit.org
+# (no subdomain): the API at /crest through core-3-0's kong (gateway-sync), the UI at the host
+# root (see crest-3.0.yaml for why). Reuses backbone-3-0 (postgresql-18: database crest) and
+# core-3-0 (kong, keycloak, filestore, boundary, notify).
+#
+# Dev-only for now: the qa/uat stages are added once those clusters carry crest-3.0.yaml.
+kargo:
+  project: crest-3-0
+  registry: docker.io/egovio
+  argocdAppPrefix: digit3-
+  argocd:
+    project: crest-3-0-project
+    namespace: crest-3-0
+    namespaces: [crest-3-0]
+    # The CREST charts read plain root values (.Values.image.tag, .Values.global), not a
+    # <service>: section, so their env sections carry their own `global`.
+    layout: root
+  envFileWrite: merge
+  git:
+    repoURL: https://github.com/egovernments/DIGIT-DevOps.git
+  chartRepo: https://helm.digit.org/digit3/crest
+  chartSemver: "^3.0.0"
+  # Same builds as digit-lts: main-<sha> / master-<sha>.
+  allowTags: '^(main|master)-.*[0-9a-f]{7,}$'
+  verify:
+    enabled: true
+    namespace: crest-3-0
+
+  services:
+    - name: crest
+      chart: crest
+      dbMigration: true
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    - name: crest-ui
+      chart: crest-ui
+      freightCreationPolicy: Manual
+      imageSelectionStrategy: NewestBuild
+      cacheByTag: true
+      discoveryLimit: 20
+      interval: 5m0s
+    # Chart-only: CREST's ConfigMaps/Secrets, rendered into crest-3-0.
+    - name: cluster-configs
+      image: false
+      chart: cluster-configs
+      chartRepo: https://helm.digit.org/digit3/cluster-configs
+      valuesKey: cluster-configs
+      deploy:
+        layout: configs
+        app: crest-3-0-cluster-configs
+        releaseName: crest-3-0-cluster-configs
+      freightCreationPolicy: Manual
+      discoveryLimit: 20
+      interval: 5m0s
+
+  stages:
+    - name: dev
+      color: "#3BA9C2"
+      branch: unified-dev
+      envFile: deploy-as-code/helm/environments/digit-3.0/crest-3.0.yaml
+      autoPromotion: false
+      verifyKubeconfigSecret: verify-kubeconfig-dev
+
+  # Same GitHub teams as CREST on digit-lts.
+  teams:
+    - name: devops
+      role: admin
+      groups: [egovernments:micro-service-devops]
+    - name: kargo-crest
+      role: promoter
+      promoteStages: [dev]
+      manageFreight: true
+      groups: [egovernments:kargo-crest, egovernments:crest]

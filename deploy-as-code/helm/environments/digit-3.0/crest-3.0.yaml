@@ -1,0 +1,231 @@
+# DIGIT 3.0 (unified-dev) env values for the crest-3-0 Kargo project: CREST, the same two
+# services as digit-lts (environments/crest-lts.yaml on that branch), from
+# helm.digit.org/digit3/crest:
+#   crest      API, at https://digit-3.unified-dev.digit.org/crest through core-3-0's kong
+#   crest-ui   worker + console web apps, at https://digit-3.unified-dev.digit.org/
+# Secrets in crest-3.0-secrets.yaml (SOPS).
+#
+# Routing: the platform host, like lpms-3-0 and studio-3-0 (no crest.* subdomain). The API sits
+# behind kong exactly as the other modules' services do (gateway: true, gateway-sync adds the
+# route). The UI cannot take a sub-path yet: its bundle has no Vite base, so it loads
+# /config.js and /assets/* from the host root and its routes (/worker/*, ...) live there too.
+# It therefore takes "/" on this host -- every longer path (/license, /keycloak, ...) still goes
+# to its own service, nginx picks the longest prefix. Move it to /crest-ui once the image is
+# built with a base path.
+#
+# Reuses backbone-3-0 (postgresql-18: role + database crest, in core-3.0.yaml) and core-3-0
+# (kong, keycloak, filestore, boundary, notify).
+#
+# Layout "root": the charts read plain root values, so each service section below is handed
+# to its chart as the root values and carries its own `global`.
+
+# ==========================================================================
+#  GLOBAL
+#  Not read by the root-layout charts (each section has its own global), kept so this file
+#  describes the environment like the other 3.0 env files.
+# ==========================================================================
+
+global:
+  namespace: crest-3-0
+  mode: dev
+  domain: digit-3.unified-dev.digit.org
+# ==========================================================================
+#  CLUSTER-CONFIGS
+#  Shared config, service-host maps and secrets, all in crest-3-0
+# ==========================================================================
+cluster-configs:
+  chart-version: "3.1.1"
+  namespaces:
+    create: false
+  configmaps:
+    egov-config:
+      namespace: [crest-3-0]
+      data:
+        # CREST's own database on the shared backbone-3-0 postgresql-18 (its migrations need
+        # Postgres 18's built-in uuidv7()). Public schema: CREST owns the whole database.
+        db-host: postgresql-18-rw.backbone-3-0
+        db-port: "5432"
+        db-name: crest
+        db-ssl-mode: disable
+        db-url: jdbc:postgresql://postgresql-18-rw.backbone-3-0:5432/crest
+        # The crest-db image ships its migrations at /flyway/sql.
+        flyway-locations: "filesystem:/flyway/sql"
+        timezone: Asia/Kolkata
+        # crest-ui's runtime settings, mounted as /config.js (see crest-ui below). One UI image
+        # runs everywhere; only this file differs per environment. Same origin as the API, so
+        # no CORS. keycloak: console signs in with the employee client, worker with citizen,
+        # both in realm CREST of core-3-0's Keycloak.
+        config.js: |
+          window.crestConfig = {
+            apiBaseUrl: 'https://digit-3.unified-dev.digit.org/crest',
+            keycloak: {
+              url: 'https://digit-3.unified-dev.digit.org/keycloak',
+              realm: 'CREST',
+              consoleClientId: 'employee',
+              workerClientId: 'citizen',
+            },
+          };
+    # Platform service hosts CREST reads via configMapKeyRef (cross-ns to core-3-0 / backbone-3-0).
+    egov-service-host:
+      namespace: [crest-3-0]
+      data:
+        notification: http://notify.core-3-0:8080
+        localization: http://localization.core-3-0:8080
+        filestore: http://filestore.core-3-0:8080
+        boundary: http://boundary.core-3-0:8080
+        registry: http://registry.core-3-0:8080
+        vault: http://vault.backbone-3-0:8200
+  secrets:
+    # name + namespace only; the keys live in crest-3.0-secrets.yaml (SOPS).
+    # db: username, password, flyway-username, flyway-password (role crest on postgresql-18).
+    db:
+      namespace: [crest-3-0]
+    # crest: openai-api-key, keycloak-client-secret (client crest-backend), ingestion-fake-token.
+    crest:
+      namespace: [crest-3-0]
+# ==========================================================================
+#  CREST SERVICES
+#  Application charts (Kargo-promoted). chart-version pins the published chart;
+#  image.tag is the running build (global.mode: dev honours it). Versions mirror digit-lts;
+#  Kargo promotes newer builds thereafter.
+# ==========================================================================
+crest:
+  chart-version: "3.0.5"
+  global:
+    namespace: crest-3-0
+    mode: dev
+    domain: digit-3.unified-dev.digit.org
+    setup: fullsetup
+    containerRegistry: egovio
+  image:
+    tag: "main-7b7b4ec"
+  # dev mode defaults the migration image to "latest"; pin it to the backend build.
+  initContainers:
+    dbMigration:
+      image:
+        tag: "main-7b7b4ec"
+  # Behind core-3-0's kong like every other 3.0 API: path /crest, backend the local kong-proxy
+  # ExternalName gateway-sync creates; the route and auth plugins come from the Service
+  # annotations below.
+  ingress:
+    gateway: true
+    context: crest
+  # As on digit-lts. Adapter submissions carry CREST's connection token, not a Keycloak JWT;
+  # invitees, verifiers, API-doc readers, video players and PawaPay callbacks have no token
+  # either. Everything else under /crest stays protected.
+  service:
+    additionalAnnotations: |
+      gateway/route-auth: protected
+      gateway/open-paths: "~/crest/api/v1/invitations/resolve$ (POST), ~/crest/api/v1/invitations/account$ (POST), ~/crest/api/v1/ingestion/[^/]+/submissions(/[^/]+(/retry)?)?$ (GET,POST), ~/crest/api/swagger-ui[.]html$ (GET), ~/crest/api/swagger-ui/.+$ (GET), ~/crest/api/v3/api-docs(/swagger-config)?$ (GET), ~/crest/api/v1/did[.]json$ (GET), ~/crest/api/v1/issuers/[^/]+/did[.]json$ (GET), ~/crest/api/v1/contexts/.+$ (GET), ~/crest/api/v1/schemas/.+$ (GET), ~/crest/api/v1/render/.+$ (GET), ~/crest/api/v1/status-lists/[^/]+$ (GET), ~/crest/api/v1/trusted-issuers$ (GET), ~/crest/api/v1/how-to-verify$ (GET), ~/crest/api/v1/credentials/[^/]+/status$ (GET), ~/crest/api/v1/summarised-credentials/[^/]+/status$ (GET), ~/crest/api/v1/work-definitions-summary/[^/]+$ (GET), ~/crest/api/v1/explainer-videos/[^/]+$ (GET), ~/crest/api/v1/verification-visits$ (POST), ~/crest/integrations/pawapay/payouts/callback$ (POST)"
+  # Probes hit the pod directly; context-path /crest moves them under /crest.
+  healthChecks:
+    enabled: true
+    livenessProbe: |
+      httpGet:
+        path: "/crest/health/liveness"
+        port: {{ .Values.httpPort }}
+      initialDelaySeconds: 30
+      timeoutSeconds: 3
+      periodSeconds: 60
+      failureThreshold: 5
+    readinessProbe: |
+      httpGet:
+        path: "/crest/health/readiness"
+        port: {{ .Values.httpPort }}
+      initialDelaySeconds: 30
+      timeoutSeconds: 3
+      periodSeconds: 30
+      failureThreshold: 5
+  # Merged onto the chart's own env by name (last wins). As on digit-lts, with this cluster's
+  # hosts. No vault-approle: CREST's Vault login is optional and backbone-3-0's Vault has no
+  # CREST role yet. No explainer-video ids: those are digit-lts filestore ids.
+  extraEnv:
+    app: |
+      - name: CREST_OPENAI_API_KEY
+        valueFrom:
+          secretKeyRef:
+            name: crest
+            key: openai-api-key
+      - name: CREST_INGESTION_FAKE_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: crest
+            key: ingestion-fake-token
+            optional: true
+      - name: CREST_VAULT_URL
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: vault
+      - name: SERVER_SERVLET_CONTEXT_PATH
+        value: /crest
+      - name: CREST_DIGIT_FILESTORE_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: filestore
+      - name: CREST_DIGIT_FILESTORE_URL
+        value: "$(CREST_DIGIT_FILESTORE_HOST)/filestore"
+      - name: CREST_DIGIT_BOUNDARY_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: boundary
+      - name: CREST_DIGIT_BOUNDARY_URL
+        value: "$(CREST_DIGIT_BOUNDARY_HOST)/boundary"
+      - name: CREST_DIGIT_TENANT_ID
+        value: CREST
+      - name: CREST_NOTIFY_HOST
+        valueFrom:
+          configMapKeyRef:
+            name: egov-service-host
+            key: notification
+      - name: CREST_NOTIFY_URL
+        value: "$(CREST_NOTIFY_HOST)/notify"
+      - name: CREST_NOTIFY_INVITATION_TEMPLATE
+        value: crest-invitation
+      - name: CREST_KEYCLOAK_URL
+        value: http://keycloak.core-3-0:8080/keycloak
+      - name: CREST_KEYCLOAK_CLIENT_ID
+        value: crest-backend
+      - name: CREST_KEYCLOAK_CLIENT_SECRET
+        valueFrom:
+          secretKeyRef:
+            name: crest
+            key: keycloak-client-secret
+            optional: true
+      - name: CREST_KEYCLOAK_CONSOLE_CLIENT_ID
+        value: employee
+      - name: CREST_FRONTEND_URL
+        value: https://digit-3.unified-dev.digit.org
+      - name: CREST_ISSUER_BASE_URL
+        value: https://digit-3.unified-dev.digit.org/crest/api/v1
+crest-ui:
+  chart-version: "3.0.3"
+  global:
+    namespace: crest-3-0
+    mode: dev
+    domain: digit-3.unified-dev.digit.org
+    setup: fullsetup
+    containerRegistry: egovio
+  image:
+    tag: "main-7a1ab2f"
+  # Host root (context "", the chart default), see the header. No cert-manager annotation:
+  # the digit-3.unified-dev.digit.org certificate already exists (core-3-0), as for lpms-3-0.
+  ingress:
+    additionalAnnotations: ""
+  # Serve the environment's settings at /config.js from egov-config (rendered by
+  # cluster-configs above). subPath mounts do not follow ConfigMap edits: restart the pod
+  # after changing config.js.
+  extraVolumes: |
+    - name: runtime-config
+      configMap:
+        name: egov-config
+        items:
+          - key: config.js
+            path: config.js
+  extraVolumeMounts: |
+    - name: runtime-config
+      mountPath: /usr/share/nginx/html/config.js
+      subPath: config.js
+      readOnly: true

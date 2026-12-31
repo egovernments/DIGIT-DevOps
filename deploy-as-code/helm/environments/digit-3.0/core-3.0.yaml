@@ -143,6 +143,13 @@ cluster-configs:
       name: postgresql-18-metabase-db
       type: kubernetes.io/basic-auth
       namespace: [backbone-3-0]
+    # Login of CREST (namespace crest-3-0, database crest); CNPG sets role crest's password from
+    # this Secret. Value in core-3.0-secrets.yaml; the same password as cluster-configs.secrets.db
+    # in crest-3.0-secrets.yaml, which the crest pod and its flyway migration use.
+    postgresql-18-crest:
+      name: postgresql-18-crest-db
+      type: kubernetes.io/basic-auth
+      namespace: [backbone-3-0]
     # KRaft cluster id; value in core-3.0-secrets.yaml.
     kafka-kraft-cluster-id:
       name: kafka-kraft-cluster-id
@@ -629,6 +636,7 @@ kong: # API gateway (Kong)
     - studio-3-0
     - utilities-3-0
     - lpms-3-0
+    - crest-3-0
 # ==========================================================================
 #  BACKBONE
 #  Datastores and secrets backing the module
@@ -778,6 +786,12 @@ postgresql-18: # In-cluster Postgres 18
       login: true
       passwordSecret:
         name: postgresql-18-metabase-db
+    # CREST's login (crest-3.0.yaml): owns database crest below and runs its flyway migrations.
+    - name: crest
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgresql-18-crest-db
     initdb:
       # owner MUST equal the username in postgresql-18-db; initdb runs ONCE.
       database: coredb
@@ -816,6 +830,10 @@ postgresql-18: # In-cluster Postgres 18
   # LPMS metabase's application database (its own settings, users and dashboards).
   - name: metabase_db
     owner: metabase
+  # CREST's own database (public schema). Its migrations use uuidv7(), built in from Postgres 18,
+  # which is why CREST runs on postgresql-18 (as on digit-lts).
+  - name: crest
+    owner: crest
   reconciler:
     enabled: false
 vault: # Secrets (Vault)

@@ -136,6 +136,13 @@ cluster-configs:
       name: postgresql-18-dhis2-db
       type: kubernetes.io/basic-auth
       namespace: [backbone-3-0]
+    # Login of LPMS metabase (namespace lpms-3-0, database metabase_db); CNPG sets role
+    # metabase's password from this Secret. Value in core-3.0-secrets.yaml; the same password as
+    # cluster-configs.secrets.metabase in lpms-3.0-secrets.yaml, which the metabase pod uses.
+    postgresql-18-metabase:
+      name: postgresql-18-metabase-db
+      type: kubernetes.io/basic-auth
+      namespace: [backbone-3-0]
     # KRaft cluster id; value in core-3.0-secrets.yaml.
     kafka-kraft-cluster-id:
       name: kafka-kraft-cluster-id
@@ -765,6 +772,12 @@ postgresql-18: # In-cluster Postgres 18
       login: true
       passwordSecret:
         name: postgresql-18-dhis2-db
+    # LPMS metabase's login (lpms-3.0.yaml `metabase:`): owns database metabase_db below.
+    - name: metabase
+      ensure: present
+      login: true
+      passwordSecret:
+        name: postgresql-18-metabase-db
     initdb:
       # owner MUST equal the username in postgresql-18-db; initdb runs ONCE.
       database: coredb
@@ -800,6 +813,9 @@ postgresql-18: # In-cluster Postgres 18
     extensions:
     - name: postgis
       version: "3.7.0"
+  # LPMS metabase's application database (its own settings, users and dashboards).
+  - name: metabase_db
+    owner: metabase
   reconciler:
     enabled: false
 vault: # Secrets (Vault)

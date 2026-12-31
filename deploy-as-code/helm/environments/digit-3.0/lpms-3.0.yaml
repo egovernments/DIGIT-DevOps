@@ -106,11 +106,12 @@ cluster-configs:
 #  Application charts (Kargo-promoted). chart-version pins the published chart;
 #  image.tag is the running build (global.mode: dev honours it). Java backends
 #  migrate via the dbMigration initContainer, pinned to the build.
-#  Tags mirror the digit-lts set (v0.7.1); Kargo discovers newer builds thereafter.
+#  Versions mirror digit-lts (lpms-lts.yaml) as of 2026-12-31. No Kargo project feeds
+#  lpms-3-0 yet, so bump chart-version + image.tag here.
 # ==========================================================================
 
 license-certificate:
-  chart-version: "3.0.3"
+  chart-version: "3.0.10"
   # calculator, schema-registry and vc are shared platform services provided by core-3-0
   # (reused, not duplicated in lpms-3-0); point the licence backend at those instances.
   calculator-host: "http://calculator.core-3-0:8080"
@@ -123,11 +124,11 @@ license-certificate:
     additionalAnnotations: |
       gateway/route-auth: mixed
   image:
-    tag: "v0.7.1"
+    tag: "v0.7.5"
   initContainers:
     dbMigration:
       image:
-        tag: "v0.7.1"
+        tag: "v0.7.5"
   # Env-specific values kept out of the chart (tenant, metabase instance, log level).
   # TODO(unified-dev): EGOV_METABASE_* point at a metabase dashboard/collection that must
   # exist on this env's metabase; tune after metabase is seeded.
@@ -151,21 +152,21 @@ ui-access-control:
     tag: "v0.7.1"
 
 license-admin:
-  chart-version: "3.0.3"
+  chart-version: "3.0.15"
   image:
-    tag: "v0.7.1"
+    tag: "v0.7.12"
   masterTenantId: "BASETENANT"
 
 license-citizen:
-  chart-version: "3.0.3"
+  chart-version: "3.0.9"
   image:
-    tag: "v0.7.1"
+    tag: "v0.7.5"
   tenantId: "ESMAGICO401"
 
 license-employee:
-  chart-version: "3.0.3"
+  chart-version: "3.0.9"
   image:
-    tag: "v0.7.1"
+    tag: "v0.7.5"
   tenantId: "ESMAGICO401"
 
 license-validator:
@@ -196,7 +197,7 @@ telemetry-dashboard:
   headline-environment: "dev"
 
 pdf-v3: # PDF generation (Playwright); studio-pdf-helper saves designs as pdf-v3 templates
-  chart-version: "3.0.0"
+  chart-version: "3.0.1"
   replicas: 1
   image:
     tag: 'dev-0abe325-8'
@@ -228,13 +229,13 @@ pdf-v3: # PDF generation (Playwright); studio-pdf-helper saves designs as pdf-v3
 metabase:
   chart-version: "3.0.0"
   # Metabase serves from root and has its own login, so it needs no DIGIT gateway auth.
-  # Take it off the gateway (gateway:false) and strip /metabase in nginx, routing straight to
-  # the metabase Service. Done with a configuration-snippet rewrite (not a regex path), so
-  # pathType stays Prefix and context stays "metabase" (pod probes /metabase/{livez,readyz}).
+  # digit-lts strips /metabase with an nginx configuration-snippet; unified-dev's ingress-nginx
+  # disables snippets (the webhook rejected the Ingress, leaving the app OutOfSync), and the
+  # chart's Prefix path cannot carry a regex rewrite. No public route until the metabase chart
+  # supports one: in-cluster http://metabase.lpms-3-0:8080, or kubectl port-forward.
+  # Context stays "metabase" (pod probes /metabase/{livez,readyz}).
   ingress:
+    enabled: false
     gateway: false
-    additionalAnnotations: |
-      nginx.ingress.kubernetes.io/configuration-snippet: |
-        rewrite ^/metabase/?(.*)$ /$1 break;
   # Metabase's own app DB on the shared backbone-3-0 postgres.
   db-host: postgresql-18-rw.backbone-3-0
